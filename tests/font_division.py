@@ -48,5 +48,36 @@ def division():
     check("bad-binding", limited.format(10).replace("n=n", "x=n"), [18], False)
 
 
+def labels():
+    original = Path("dist/complete/suite/all.lua").read_text().splitlines()
+    # Lines 91-104 verbatim. The real entry defines the function; these
+    # extra call sites exercise the saved code in independent chunks.
+    program = "local p,format = print,string.format\n" + "\n".join(original[90:104])
+    args = [0, 999, 1000, 1001, 1300, 999999, 1000000, 1000009, 1000011, 1234567, 9999999]
+    check("original", program, args)
+    altered = program.replace("1000", "100").replace('"K"', '" low"').replace('"M"', '" high"')
+    check("alter", altered, [99, 100, 102, 9999, 10000, 11000, 11999])
+    for i, offset in enumerate(["0.0", "0.04999", "0.05001", "0.44999", "1.26", "9.99999"]):
+        # Independent thresholds, assignment and expression divisors.
+        custom = (
+            program.replace("round", "scale")
+            .replace("0.04999", offset)
+            .replace("m < 1000", "m < 47", 1)
+            .replace("m < 1000", "m > 123")
+            .replace("m / 1000", "m / 100")
+            .replace("m/1000", "m/10")
+            .replace('"K"', '"value!?"')
+            .replace('"M"', '""')
+        )
+        check(f"custom-{i}", custom, [0, 46, 47, 1000, 1100, 12300, 12301, 99998, 9999998])
+        if offset == "1.26":
+            check("tie-after-add", custom, [99999], False)
+    check("tie", program, [1000010], False)
+    check("long-label", program.replace('"K"', '"123456789"'), [1000], False)
+    check("other-binding", program.replace("round(m)..", "round(7).."), [1001], False)
+    check("other-divisor", program.replace("m/1000", "m/3"), [1234567], False)
+
+
 if __name__ == "__main__":
     division()
+    labels()

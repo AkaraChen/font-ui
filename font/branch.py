@@ -7,6 +7,7 @@ return the original argument, a literal, or continue with a rescaled copy.
 from string import digits
 from typing import NamedTuple
 
+import suffix
 from machine import group, key
 
 WIDTH = 7
@@ -52,7 +53,8 @@ def number(m, prefix, start, end):
     return columns
 
 
-def condition(m, names, params, heads, atoms, prefix):
+def condition(m, names, params, heads, atoms, prefix, inner=None):
+    records = []
     begin = m.mark(prefix + "Start")
     variable = m.mark(prefix + "Variable")
     ops = m.array(prefix + "Relation", len(OPERATORS))
@@ -82,13 +84,17 @@ def condition(m, names, params, heads, atoms, prefix):
         m.lookup(
             f"{prefix}ArmValues{i}", [f"sub {ret} {group(atoms)}' by {group(branches[i][:-1])};"]
         )
+        ends = list(branches[i])
+        if inner:
+            records.append(suffix.define(m, i, ret, names, inner, params, PLACES))
+            ends.append(f"Label{i}End")
         if i == 0:
-            m.lookup(prefix + "ElseIntro", [f"sub {group(branches[0])} kwelse' by {alt};"])
-    return Condition(prefix, ops, threshold, branches)
+            m.lookup(prefix + "ElseIntro", [f"sub {group(ends)} kwelse' by {alt};"])
+    return Condition(prefix, ops, threshold, branches), records
 
 
-def define(m, names, params, heads, atoms):
-    outer = condition(m, names, params, heads, atoms, "outerIf")
+def define(m, names, params, heads, atoms, children):
+    outer, _ = condition(m, names, params, heads, atoms, "outerIf")
     # Require both reads and writes to refer to the same formal.
     dest = m.mark("divideParameter")
     m.lookup(
@@ -113,11 +119,11 @@ def define(m, names, params, heads, atoms):
         [f"sub {p} {tail} {n}' by {identity};" for p, n in zip(params, names)],
         [*params, tail, *names, *atoms, identity],
     )
-    inner = condition(m, names, params, powers, atoms, "innerIf")
+    inner, records = condition(m, names, params, powers, atoms, "innerIf", children)
     m.lookup(
         "InnerClose",
         [
-            f"sub {group(inner.branches[1])} kwend' kwend closeFunction by {m.mark('innerComplete')};"
+            f"sub {group(inner.branches[1] + ['Label1End'])} kwend' kwend closeFunction by {m.mark('innerComplete')};"
         ],
     )
     m.lookup(
@@ -127,7 +133,7 @@ def define(m, names, params, heads, atoms):
         ],
     )
     m.lookup("IfClose", [f"sub {done} closeFunction by {done};"])
-    return outer, powers, inner
+    return outer, powers, inner, records
 
 
 def compare(m, condition, points, end):
@@ -222,7 +228,7 @@ def shift(m, prefix, start, digits, size, shifts, end):
 
 
 def invoke(m, target, code, atoms):
-    outer, powers, inner = code
+    outer, powers, inner, records = code
     call = m.mark("compareCall")
     m.lookup("IfSite", [f"sub ifComplete {target}' by {call};"], ["ifComplete", target])
     start = m.mark("ifArgument")
@@ -268,6 +274,12 @@ def invoke(m, target, code, atoms):
     m.lookup(
         "KeepQuotient", [f"rsub {group(nested)}' {group([plain, *direct])} by {group(direct * 3)};"]
     )
+    rescale = m.array("scaledBy", PLACES + 1)
+    suffix.select(m, arms, records, rescale)
+    stop = m.mark("displayEnd")
+    padded, scaled = shift(m, "Rescale", padded, nested, WIDTH + PLACES, rescale, stop)
+    display = m.mark("displayStart")
+    m.lookup("Display", [f"sub {padded}' {group(scaled[0])} by {display};"])
     m.lookup("ClearTest", [f"sub {v} by NULL;" for v in nested])
     # Print the shortest exact decimal with at least one fractional digit.
     # A separate token prevents numeric returns becoming string operands.
@@ -282,9 +294,11 @@ def invoke(m, target, code, atoms):
     m.lookup("ClearDecimal", [f"sub {g} by NULL;" for g in [padded, plain, zero]])
     m.lookup("DecimalDigits", [f"sub {group(direct)} by {group(DECIMAL)};"])
 
+    return display, scaled, stop
+
 
 def enter(advance, code):
-    outer, powers, inner = code
+    outer, powers, inner, records = code
     for cond, start, prefix in [
         (outer, ["execFnBody", "execChildCode"], "exec"),
         (inner, ["execDivide"], "execInner"),
@@ -302,6 +316,7 @@ def enter(advance, code):
         advance([prefix + "ThenValue"], [key + "Else"], prefix + "Alternative")
         advance([prefix + "Alternative"], [key + "Return1"], prefix + "Negative")
         advance([prefix + "Negative"], cond.branches[1], prefix + "ElseValue")
+    suffix.enter(advance, records)
     advance(["execAlternative"], powers, "execDivide")
     advance(["execDivide"], ["divideReturn"], "execDivideReturn")
     advance(["execDivideReturn"], ["quotientReturn"], "execElseValue")

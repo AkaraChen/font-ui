@@ -8,7 +8,7 @@ carries the selected scalar in its result, never in the caller's name.
 from string import digits
 
 import branch
-from fraction import apply_offset, offset
+import fraction
 from machine import group, key
 
 
@@ -78,16 +78,15 @@ def functions(m, names):
             for v, g in zip(atoms + [same, capture], child)
         ],
     )
-    fixed = offset(m, names, formal)
+    coefficients = fraction.offset(m, names, formal)
+    fixed = ["fixedChild"]
     bodies = child + fixed
-    conditional = branch.define(m, names, param, [head, *bodies], atoms)
+    conditional = branch.define(m, names, param, [head, *bodies], atoms, inner)
     m.lookup("OuterBody", [f"sub {group([head, *bodies])} kwreturn' by {m.mark('fnReturn')};"])
     m.lookup(
         "ChildReference",
-        [
-            f"sub {f} k40 {group(formal)} childHead {group(bodies)} fnReturn {n}' by {ref};"
-            for n, f in zip(names, inner)
-        ],
+        [f"sub {f} {group(bodies)} fnReturn {n}' by {ref};" for n, f in zip(names, inner)],
+        [*inner, *bodies, "fnReturn", *names, ref],
     )
     m.lookup(
         "OuterReference",
@@ -111,7 +110,7 @@ def functions(m, names):
             for g in [direct[terms.index(v if body == same else arg if body == capture else body)]]
         ],
     )
-    addition = m.array("fixedCode", len(fixed))
+    addition = [m.mark("fixedCode")]
     m.lookup(
         "ForwardCall",
         [
@@ -122,7 +121,7 @@ def functions(m, names):
     target = m.mark("functionUse")
     for i, (ident, d) in enumerate(zip(names, outer)):
         m.lookup(f"LocalFn{i}", [f"sub {d} {ident}' by {target};"], [ident, d, "closeDo"])
-    branch.invoke(m, target, conditional, atoms)
+    scaled = branch.invoke(m, target, conditional, atoms)
     allcode = direct + curry + addition
     instruction = m.array("unaryCall", len(allcode))
     m.lookup(
@@ -140,7 +139,7 @@ def functions(m, names):
                 result = unary[j] if index == len(child) - 1 else unary[index]
             invoke.append(f"sub {g} k40 {v} k41 by {result};")
     m.lookup("CallOuter", invoke)
-    apply_offset(m, instruction[-len(addition) :])
+    fraction.apply_offset(m, instruction[-1], coefficients, scaled)
     m.lookup(
         "CallInner",
         [
@@ -152,11 +151,12 @@ def functions(m, names):
     )
     m.lookup("ImmediateCall", [f"sub {group(unary)}' lookup CallInner;"])
     # Preserve the distinct declaration markers for the statement trace.
-    return unary, (outer, param, inner, formal, bodies, allcode, conditional)
+    return unary, (outer, param, inner, formal, child, direct + curry, conditional, coefficients)
 
 
 def enter(advance, ready, code):
-    outer, param, inner, formal, child, allcode, conditional = code
+    outer, param, inner, formal, child, allcode, conditional, coefficients = code
+    fraction.enter(advance, coefficients)
     branch.enter(advance, conditional)
     advance(ready, ["firstFn"], "execLocalFn")
     advance(["execLocalFn"], outer, "execFnName")

@@ -1,10 +1,10 @@
 """Nonnegative fixed-point addition with %.1f in a unary function.
 
-An integral argument translates the decimal point by a whole number, so
-the rounding direction is independent of that argument away from ties.
-Reject exact half-way inputs: binary64 representation matters there.
+Keep all six operand digits until invocation. A scaled argument may cross
+a rounding boundary, so rounding the literal alone would lose information.
 """
 
+from itertools import pairwise
 from string import digits
 
 from machine import BODY, group, key
@@ -19,24 +19,12 @@ def offset(m, names, formals):
         [f"sub {p} childHead {v}' k61 {v} k43 by {match};" for p, v in zip(formals, names)],
     )
     m.lookup("Plus", [f"sub {match} k61 {group(names)} k43 by {plus};"])
-    whole = m.array("offsetInt", 10)
-    tenth = m.array("tenth", 10)
-    # Track below / at / above one half of a tenth while scanning the
-    # remaining digits, supporting one through five fractional positions.
-    scan = [
-        f"sub {plus} {group(d)}' k46 by {group(whole)};",
-        f"sub {group(whole)} k46 {group(d)}' by {group(tenth)};",
-    ]
-    residue = [m.array(f"residue{i}x", 3) for i in range(4)]
-    for i, parts in enumerate(residue):
-        prev = [tenth] if i == 0 else [[g] for g in residue[i - 1]]
-        for j, src in enumerate(prev):
-            lookup = [
-                parts[(k > 5) + (k >= 5) if i == 0 else j + int(j == 1 and k != 0)]
-                for k in range(10)
-            ]
-            scan.append(f"sub {group(src)} {group(d)}' by {group(lookup)};")
-    m.lookup("FractionDigits", scan)
+    columns = [m.array(f"offset{i}x", 10) for i in range(6)]
+    m.lookup("OffsetPoint", [f"sub {plus} {a} k46 by {b};" for a, b in zip(d, columns[0])])
+    m.lookup(
+        "FractionDigits",
+        [f"sub {group(prev)} {group(d)}' by {group(row)};" for prev, row in pairwise(columns)],
+    )
     fmt = m.mark("returnFixed")
     tail = m.mark("returnParameter")
     done = m.mark("endOffset")
@@ -50,68 +38,109 @@ def offset(m, names, formals):
         [*formals, fmt, tail, "closeFunction", *names],
     )
     m.lookup("FixedClose", [f"sub {fmt} {tail} k41 closeFunction by {done};"])
-    rest = group(g for r in residue for g in r)
-    discard = m.mark("oldResidue")
-    m.lookup("LastResidue", [f"sub {rest}' {rest} by {discard};"])
-    m.lookup("DropResidue", [f"sub {discard} by NULL;"])
-    intercept = m.array("intercept", 100)
-    code = m.array("fixedChild", 101)
+    pad = m.array("offsetPadding", 5)
     m.lookup(
-        "JoinTenths",
+        "OffsetWidth", [f"sub {group(bank)} {done}' by {g};" for bank, g in zip(columns[1:], pad)]
+    )
+    m.lookup(
+        "OffsetPad",
         [
-            f"sub {plus} {a} k46 {b} by {intercept[i * 10 + j]};"
-            for i, a in enumerate(whole)
-            for j, b in enumerate(tenth)
+            f"sub {g} by "
+            + " ".join([*(r[0] for r in columns[i + 2 :]), m.mark("fixedChild")])
+            + ";"
+            for i, g in enumerate(pad)
         ],
     )
-    # Keep ties unresolved. At this scale any other residue is at least
-    # 1e-5 away from the boundary across the entire supported input range.
+    return columns
+
+
+def carry(m, prefix, values, stops):
+    """Propagate a carry from low to high, retaining the decimal digit."""
+    result = m.array(prefix + "Result", 20)
     m.lookup(
-        "RoundTenths",
-        [f"sub {v} {done} by {code[i]};" for i, v in enumerate(intercept)]
-        + [
-            f"sub {v} {s} {done} by {code[i + carry]};"
-            for i, v in enumerate(intercept)
-            for carry in range(2)
-            for s in [group(r[2 * carry] for r in residue)]
+        prefix + "Carry",
+        [
+            f"rsub {group(values)}' {group(stops[bit] + result[10 * bit : 10 * bit + 10])} by {group(result[bit : bit + len(values)])};"
+            for bit in (0, 1)
         ],
     )
-    return code
+    out = m.array(prefix + "Digit", 10)
+    m.lookup(prefix + "Keep", [f"sub {group(result)} by {group(out * 2)};"])
+    return out
 
 
-def apply_offset(m, instructions):
-    # Split the operand into integer part and tenths. The argument
-    # contributes only to the whole-number addition.
-    base = m.array("offsetBase", 11)
-    tail = m.array("offsetTail", 10)
-    sums = m.array("fixedSum", 20)
+def apply_offset(m, instruction, offset, scaled):
+    start, columns, end = scaled
+    # A direct unscaled call shares the exact same adder as a divided
+    # argument. Six fractional and seven integral places cover both paths.
+    unit = len(columns) - 7
+    direct = m.array("fixedInput", 10)
     m.lookup(
         "OffsetCall",
-        [f"sub {v} by {tail[i % 10]} {base[i // 10]};" for i, v in enumerate(instructions)],
+        [f"sub {instruction} k40 {key(str(i))} k41 by {g};" for i, g in enumerate(direct)],
     )
     m.lookup(
-        "ApplyOffset",
+        "OffsetArgument",
         [
-            f"sub {a} k40 {key(b)} k41 by {sums[i + int(b)]};"
-            for i, a in enumerate(base)
-            for b in digits
+            f"sub {direct[i]} by {start} "
+            + " ".join(r[i if j == unit else 0] for j, r in enumerate(columns))
+            + f" {end};"
+            for i in range(10)
         ],
     )
-    result = m.array("fixedText", 200)
+    sums = m.array("columnSum", 19)
+    for i, bank in enumerate(offset):
+        row = columns[unit + i]
+        m.lookup(
+            f"AddCoefficient{i}",
+            [f"sub {g} {group(row)}' by {group(sums[k : k + 10])};" for k, g in enumerate(bank)],
+            [*bank, *row],
+        )
     m.lookup(
-        "GatherDecimal",
+        "NoCoefficient",
+        [f"sub {group(row)} by {group(sums[:10])};" for row in [*columns[:unit], columns[-1]]],
+    )
+    decimal = carry(m, "Offset", sums, [[end], []])
+    # Round once, after addition. A binary64 half-way result cannot
+    # generally be inferred from its base-ten spelling. Reject the tie.
+    lower = m.mark("roundDown")
+    higher = m.mark("roundUp")
+    tail = (group(decimal) + " ") * 4 + end
+    m.lookup(
+        "GuardDigit",
         [
-            f"sub {frac} {s} by {result[10 * i + j]};"
-            for i, s in enumerate(sums)
-            for j, frac in enumerate(tail)
+            f"sub {decimal[5]}' " + (decimal[0] + " ") * 4 + f"{end} by bad;",
+            f"sub {group(decimal[:5])}' {tail} by {lower};",
+            f"sub {group(decimal[5:])}' {tail} by {higher};",
         ],
     )
+    rounded = carry(m, "Rounded", decimal, [[lower], [higher]])
+    m.lookup("ClearGuard", [f"sub {guard} by NULL;" for guard in [lower, higher, *decimal]])
+    pad = m.mark("fixedLeading")
+    m.lookup(
+        "FixedLeading",
+        [f"sub [{start} {pad}] {rounded[0]}' {group(rounded)} {group(rounded)} by {pad};"],
+    )
+    tenth = m.array("lastTenth", 10)
+    m.lookup("FinalTenth", [f"sub {group(rounded)}' {end} by {group(tenth)};"])
+    nums = [m.chars[BODY.index(c)] for c in digits]
     m.lookup(
         "FixedText",
         [
-            f"sub {v} by openString "
-            + " ".join(m.chars[BODY.index(c)] for c in f"{i // 10}.{i % 10}")
-            + " closeString;"
-            for i, v in enumerate(result)
+            f"sub {start} by openString;",
+            f"sub {pad} by NULL;",
+            f"sub {end} by closeString;",
+            *[f"sub {g} by {v};" for g, v in zip(rounded, nums)],
+            *[f"sub {g} by {m.chars[BODY.index('.')]} {v};" for g, v in zip(tenth, nums)],
         ],
     )
+
+
+def enter(advance, offset):
+    prev = "execChildBody"
+    for i, bank in enumerate(offset):
+        curr = f"execOffset{i}"
+        advance([prev], bank, curr)
+        prev = curr
+    advance([prev], ["fixedChild"], "execChildCode")
+    advance([prev], ["fixedCode"], "execFunction")
