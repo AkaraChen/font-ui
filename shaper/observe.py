@@ -120,6 +120,11 @@ if jobs:
             (
                 "static void addfield (lua_State *L, luaL_Buffer *b, lua_Integer i) {",
                 "  work_tick();",
-            )
+            ),
+            (
+                "  for (; i < e; i++) {  /* push arg[i..e - 1] (to avoid overflows) */",
+                "    if (!(i & 7)) work_tick();",
+            ),
+            ("static int sort_comp (lua_State *L, int a, int b) {", "  work_tick();"),
         ],
     )

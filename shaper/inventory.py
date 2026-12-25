@@ -103,9 +103,14 @@ def inventory(entry, probe_status, log, mode):
                 final = True
             if message.startswith(">>>") and message.endswith("<<<"):
                 text = message[3:-3].strip()
-                skips.append((active, text))
-                if active:
-                    files[active]["skips"].append(text)
+            elif "skipping " in message.lower():
+                # files.lua also uses Message without the usual delimiters.
+                text = message
+            else:
+                continue
+            skips.append((active, text))
+            if active:
+                files[active]["skips"].append(text)
 
     for name, row in files.items():
         if row["entered"] and "file" not in row["origin"]:
@@ -119,6 +124,8 @@ def inventory(entry, probe_status, log, mode):
         gaps.append(f"{len(entered)} enters and {len(completed)} returns, expected 30 in order")
     if skips != (NO_TEST_C if mode == "complete" else []):
         gaps.append("incomplete or unexpected skip inventory")
+    if mode == "internal" and (probe_status != 0 or not files["code.lua"].get("assert_calls")):
+        gaps.append("missing internal probe or opcode assertions")
     if not final or "@stdin" not in entry["returned"]:
         gaps.append("missing final OK or entry return")
     if entry["lua_status"] != 0 or entry["host_exit"] != 0:

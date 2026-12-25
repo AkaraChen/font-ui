@@ -1,8 +1,31 @@
 # 从字体的 Wasm 表执行 Lua 5.5.1
 
-**调用链已验证，官方套件仍失败。** 在启用实验性 Wasm shaper 的 HarfBuzz 上，同一份字体可以接收翻倍组件和原版 `all.lua`。原版 HarfBuzz 的 32 KiB Wasm 操作数栈在第一个子文件中溢出。只扩大到 512 KiB 后，最初在 `main.lua:562` 缺少后台管道。新增后台调度后，两版都完成 main.lua 并在 gc.lua 耗尽单次排版的指令预算。未启用裁剪选项。这个独立实验不改变[网页的 GSUB 路径](direct.md)，也不要求浏览器支持这个 shaper。
+**调用链已验证，官方套件仍失败。** 在启用实验性 Wasm shaper 的 HarfBuzz 上，同一份字体可以接收翻倍组件和原版 `all.lua`。原版 HarfBuzz 的 32 KiB Wasm 操作数栈在第一个子文件中溢出。只扩大到 512 KiB 后，最初在 `main.lua:562` 缺少后台管道。新增后台调度和分段排版后，两版都完成 main.lua、gc.lua 和 db.lua。后文列出各构建实测进度。未启用裁剪选项。这个独立实验不改变[网页的 GSUB 路径](direct.md)，也不要求浏览器支持这个 shaper。
 
-## 复现
+## 复现当前的分段执行
+
+在 Linux x86-64 安装下方工具及 glibc 的 locales 包。每轮都校验压缩包和入口 SHA-256。完整模式和开启 ltests 的内部模式并行执行。打印 Shaper controls passed 仅表示差分探针通过。最后的状态和命令退出码才包含原版入口。
+
+```sh
+python3 -m pip install -r requirements.txt
+bash lua/build.sh --test
+bash shaper/runtime.sh
+bash shaper/stack.sh 8192
+bash shaper/cache.sh 16384 8192
+bash shaper/build.sh --wide
+python3 shaper/check.py --wide --cache 16384 --slice 262144 --suite
+```
+
+在 `test-results/shaper/wide/deep/cache-16384/slice-262144/{complete,internal}/` 查看 entry.lua、entry.log、entry.glyphs、inventory.json 和 results.json。单独检查控件、断言和删表反证时，省略 `--slice 262144 --suite`。若已生成 raster 程序，可附加 `--raster`。直接从客户端复验入口可执行以下命令。
+
+```sh
+s=dist/shaper
+"$s/shape-deep-16384" --slice 262144 "$s/wide/complete/experiment.ttf" wasm "$s/wide/files.bin" <dist/complete/suite/all.lua
+```
+
+此配置把 HarfBuzz 的 Wasm 操作数栈设为 8192 KiB，允许的模块初始内存上限为 128 MiB。模块实际固定 120 MiB，不启用动态增长。主 C 栈 512 KiB。指令计量保持开启。只在独立测试进程运行可信输入。运行器为原入口每模式设 900 秒超时。宿主异常终止保留进程返回码和已取得的检查点。缺少最终状态、字形或完成证据不能作为成功。
+
+## 复现早期栈配置
 
 在 Linux x86-64 上安装 Git、g++、CMake、make、curl、libreadline-dev、Python 3.13、Emscripten 7.0.5（含同版本工具链的 wasm-dis 和 wasm-as）。实测 g++ 和 CMake 使用系统版本。下列命令在仓库根执行。
 
@@ -47,7 +70,7 @@ sha256sum "$f" "$s/complete/linked.wasm" dist/complete/suite/all.lua
 2. [字体构建](../shaper/build.sh) 取和原生组件编译器相同的校验后源码树，把 Lua 5.5.1 核心、标准库和 [shape 入口](../shaper/shape.c) 静态链接在一个模块中。[子命令入口](../shaper/cli.c) 直接编入同一发行版的 lua.c，每次调用创建独立的 Lua 状态。internal 另用同版 ltests.c、ltests.h、调试分配器和 luai_openlibs 注册 T。编译过程不读取应用。Emscripten 的默认 _initialize 导出会导致 HarfBuzz 拒绝模块。[链接适配](../shaper/adapt.py) 去掉自动入口导出，在模块内提供冻结的时钟，未适配的文件描述符接口返回 ENOSYS。保留的 11 个导入均为 HarfBuzz 的缓冲区、字体、表和调试接口，见每个构建的 imports.log。
 3. [打包](../shaper/pack.py) 复用 LuaUI 的 COLR 和字形，在私用区增加行内字形映射，把模块原样装入大小写敏感的 `Wasm` 表。对照字体只删除该表并更新校验。检查脚本逐表核对其余内容。Lua 许可证见[上游 lua.h](https://www.lua.org/source/5.5/lua.h.html)，发布字体应附带源码包中 lua.h 末尾的版权许可及字体的 OFL。
 4. [宿主](../shaper/host.cc) 读取标准输入，只传入字体、原始 UTF-8 缓冲区以及可选文件表。只指定一个 shaper，直接调用 `hb_shape_full`。没有链接 Lua，没有取出字节码另行运行。HarfBuzz 自行寻找字体表、加载模块、调用 shape 并收回字形。可用 `nm -C dist/shaper/shape` 检查客户端依赖。
-5. 字体模块使用 `luaL_loadfilex` 和内存文件加载原始输入。Lua 自己处理首行 # 和 BOM 规则，当前输入通道只接受 ASCII。根程序返回渲染函数时，模块解析最后的 `--ABC` 式注释作为行地址，每次调用对应的 onClick 后重新调用根函数。状态、回调、标签和行顺序均由字体里的 Lua 执行。模块选择端帽、填充、文案，按字体度量在缓冲区内纵排。当前支持单个 Column 的 1–3 行，每行 1–15 个可打印 ASCII 字符，排除双引号和反斜线。输入上限 131071 字节，print 日志保留前 8191 字节。没有浏览器事件适配器。
+5. 字体模块使用 `luaL_loadfilex` 和内存文件加载原始输入。Lua 自己处理首行 # 和 BOM 规则，当前输入通道只接受 ASCII。根程序返回渲染函数时，模块解析最后的 `--ABC` 式注释作为行地址，每次调用对应的 onClick 后重新调用根函数。状态、回调、标签和行顺序均由字体里的 Lua 执行。模块选择端帽、填充、文案，按字体度量在缓冲区内纵排。当前支持单个 Column 的 1–3 行，每行 1–15 个可打印 ASCII 字符，排除双引号和反斜线。输入上限 131071 字节，早期构建的 print 日志保留前 8191 字节，分段构建持续输出。没有浏览器事件适配器。
 6. [只读夹具](../shaper/files.py) 从校验后的官方测试包逐字节打包除 all.lua 外的 33 个 Lua 文件。宿主可挂载虚拟 FSys 表，不修改字体。模块内的 fopen 读取这些字节。[内存文件](../shaper/virtual.c) 支持临时文件、二进制读写、定位、删除和重定向。所有文件限于本次排版。宿主不提供 shell、网络、文件写入或本机动态库。
 7. [命令通道](../shaper/command.c) 支持串行管道、单双引号、env、echo、lua、输入输出重定向和错误流合并。参数上限 128，环境从空表开始，禁用嵌套命令。支持的命令由字体执行，未知命令退出 127。子状态共用同一模块和 C 静态存储，internal 的内存账本按命令保存恢复。没有完整进程隔离，ltests 的静态警告配置可能跨调用保留。没有宿主子进程。
 8. [模块表](../shaper/modules.c) 提供基于 stdio 的行输入和 5 个静态链接的官方 C 模块。`.so` 路径读取的是注册键，dlopen/dlsym 在字体内解析白名单，lib22.c 与 lib2.c 的同名入口分开链接。直接验证真实 C 函数调用，不能证明原生共享库装载或卸载行为。
@@ -55,13 +78,13 @@ sha256sum "$f" "$s/complete/linked.wasm" dist/complete/suite/all.lua
 
 ## 可证伪的结果
 
-- 完整版 TTF 的 SHA-256 为 `76a6416dd9674a8f739b931394bdbddd59461112478078111cb86df7f8d34f6e`。内部版为 `a61a2c42407bf07d289c27142082591128924de01de4b834e9fce5b08c998c16`。每个版本都用同一文件执行组件和入口。
+- 50e1c26 完整版 TTF 的 SHA-256 为 `76a6416dd9674a8f739b931394bdbddd59461112478078111cb86df7f8d34f6e`。内部版为 `a61a2c42407bf07d289c27142082591128924de01de4b834e9fce5b08c998c16`。每个版本都用同一文件执行组件和入口。
 - [翻倍组件](../shaper/double.lua) 初值 1、3。追加 A、AB、ABA，依次得到 2/3、2/6、4/6。输出包含 34 个控件字形。二行相对偏移为 −11400、−3400。改成乘 3 和新标签后得到 Triple 9、Triple 9。共享示例 CAB 得到 14/2/14。指定 ot 返回 ERROR。删表再指定 wasm，两个输入均排版失败。反例排除了回退到 GSUB。
 - 原版入口为 7047 字节，SHA-256 为 `f1b8b8075a71e7abc40260f6b9112e8d2a1057772f26374df4bc800d10296309`。最初直接 loadbuffer 在第一行 # 失败。改用 Lua 文件入口后，无夹具时在第 152 行缺少 main.lua。挂载文件后实际执行 loadfile、string.dump、load 和第一个子文件。在 6b83ea7 两版均停在 main.lua 第 14 行，4 调用、3 返回。接入命令通道后，扩大栈实测先停在 207 行查找 readline，再接入模块表后停在 562 行的 io.popen。complete 主状态断言 290 调用、290 返回，internal 为 296、296，子命令均为 8、8。正式入口实际加载 lib2-v2。主状态进入 1/30，完成 0/30，另外 29 个和 heavy.lua 未执行。默认栈两版均溢出，没有最终计数或错误字形。
 - [行钩子](../shaper/hooks.lua) 和[子命令](../shaper/commands.lua) 使用扩大栈。原生和两份字体均触发 4 次行事件，清除后停止。追加故意失败的断言会在第 14 行得到 5 次调用、4 次返回。子命令测试外层 20/20，子状态 2/1。单独的 [C 模块探针](../shaper/libraries.lua) 在两个栈配置中都调用 5 个库。
 - internal 单独通过了 [T.testC 探针](../shaper/testC.lua)，普通版按预期报告 T 不存在。探针不能替代内部套件。[原生套件](lua.md)、[纯 GSUB 文件实验](font-suite.md)和这里的 Wasm shaper 分别报告。
 
-[CI 的 Wasm shaper controls](../.github/workflows/lua.yml) 在 Ubuntu 24.04 重新构建引擎和两份字体，在两种栈配置下验证组件、钩子与命令对照、testC 探针、去表、指定 ot 和不挂载文件的反证。下载 wasm-shaper-glyphs 可见两份实验字体、去表对照、输入、字形和 PNG。这个作业只做差分，完整文件夹具仍需用前面的 `--suite` 命令单独验证。
+[CI 的 Wasm shaper controls](../.github/workflows/lua.yml) 在 Ubuntu 24.04 重新构建引擎和两份字体，在两种栈配置下验证组件、钩子与命令对照、testC 探针、去表、指定 ot 和不挂载文件的反证。新作业还重建 30 和 120 MiB 两组，并验证实际剥离、强制中断及大源码解析。下载 wasm-shaper-glyphs 可见实验字体、去表对照、输入、字形和 PNG。这个作业只做差分，完整文件夹具仍需用前面的 `--suite` 命令单独验证。
 
 ## 后台命令和单次排版的指令限额
 
@@ -103,7 +126,7 @@ python3 shaper/check.py --jobs --deep --cache 16384 --raster
 python3 shaper/check.py --jobs --deep --cache 16384 --slice 262144 --suite
 ```
 
-[客户端](../shaper/host.cc) 只复用同一个 face、重送相同的原始缓冲区和两个 HarfBuzz feature（调用序号 slic、调度间隔 tick）。仅在收到单个 U+E002 对应的度量字形时才继续，最多 256 次。字体拒绝中途换源码、乱序或换掉实例后的续跑。根执行的 C 栈和 Asyncify 栈各 512 KiB，全部 Lua 对象和文件留在模块中。每次排版仍受相同的引擎预算和资源限制。普通排版不会开启续跑。切分点仅在主状态执行 Lua 指令时生效，长 C 调用仍可能触及引擎限额。每次附加切分都会计算调度步数，不保证每步成本相同。
+[客户端](../shaper/host.cc) 只复用同一个 face、重送相同的原始缓冲区和两个 HarfBuzz feature（调用序号 slic、调度间隔 tick）。仅在收到单个 U+E002 对应的度量字形时才继续，最初最多 256 次，30c799c 起上限 4096 次。字体拒绝中途换源码、乱序或换掉实例后的续跑。根执行的 C 栈和 Asyncify 栈各 512 KiB，全部 Lua 对象和文件留在模块中。每次排版仍受相同的引擎预算和资源限制。普通排版不会开启续跑。最初切分点仅在主状态执行 Lua 指令时生效，长 C 调用仍可能触及引擎限额。每次附加切分都会计算调度步数，不保证每步成本相同。
 
 - 用间隔 17 运行翻倍组件 --ABA，34 个字形、推进与偏移和单次排版一致。
 - 用间隔 262144 运行 7047 字节的 all.lua。最初 complete 在 calls.lua 遇到 512 KiB 操作数栈上限，internal 在 gc.lua 构造 20 万项链表时 16 MiB 内存不足。单独取 calls.lua 第 162–169 行，用默认增大版仍栈溢出，`--deep` 的 8192 KiB 栈允许 Lua 自己捕获预期错误。这个测试故意多次让 assert 抛错，断言调用数与正常返回数的差不能当作套件失败数。
@@ -112,3 +135,28 @@ python3 shaper/check.py --jobs --deep --cache 16384 --slice 262144 --suite
 ## 语言数据
 
 `--jobs` 另需安装 glibc 的 locales 包和 localedef。构建夹具时，[提取器](../shaper/locale-data.c) 只遍历 pt_BR.iso88591 的 256 个字节，保存字符分类、大小写映射、排序权重与小数点。8961 字节的数据随 FSys 提供，不含源码或预期结果。[字体内适配](../shaper/radix.c) 逐层比较排序键，处理 Lua 使用的数字转换和单个数值格式化。只支持 C 和单字节 pt_BR.iso88591（pt_BR 映射到同一份表），不实现完整 libc、跨字节排序规则、货币或日期翻译。无数据时请求这个区域设置会失败。[差分](../shaper/locale.lua) 测试重音、大小写、逗号与句点、十六进制和复原 C 区域，完整入口仍按原文件自行选择区域。
+
+## 资源与分文件验证
+
+- 751da2e 通过 strings.lua，但在 attrib.lua:142 搜索包含 ./ 的路径失败。993dc26 把重复分隔符和相对段规范化限制在文件系统内，保留 Lua 可见的搜索拼写。[路径测试](../shaper/paths.lua) 在 512 和 8192 KiB 两种操作数栈通过 15/15。内部版 32 KiB 下嵌套 dofile 会栈溢出，未在该配置要求通过这个探针。
+- 30 MiB 的 complete 在 locals.lua:662 失败，internal 在 constructs.lua 内存不足。动态扩容实验两次进程退出 134。7b51bbb 采用固定 120 MiB。[递归测试](../shaper/depth.lua) 的深度分别达到 999987、67987，捕获 Lua 自身的 stack overflow，关闭变量后的结果为 87。未改 Lua 自己的栈深度限制。首次 complete 运行 154.814 秒，进入 big.lua 后单次预算耗尽。旧 internal 在 180 秒停止，未完成 constructs.lua。
+- 缩小到 big.lua 前 14、19、22 行。前两次返回，第三次在 load 内触及预算。30c799c 在词法分析和 table.concat 中也加入调度点。每次排版最多处理 65536 次这类 C 工作点，独立于 Lua 指令切分间隔。两版对原始前 22 行均已返回。整套仍可能因其他 C 调用超限。
+- 30c799c 在 `--slice 65536` 时，complete 189.348 秒，25 项进入，24 项返回，13 条跳过。code.lua 有 file、dump、reload、enter、return，0 次断言，明确跳过 opcode 测试。goto.lua 正常返回 100/100。big.lua 正常返回 12/12。进入 errors.lua 后指令预算耗尽，余下 math、sort、bitwise、verybig、files 没有执行证据。internal 99.413 秒，11 项进入，10 项返回，在 constructs.lua 期间第 151 段报 unreachable，已打印一条 %a 跳过消息。两种模式都退出 2。另一次间隔 262144 的 internal 在 104 段后中断，旧运行器没有保存该次进程状态，不能推断原因。
+
+### 剥离信息、调试钩子与审计
+
+[对象关联](../shaper/provenance.c) 在文件成功加载后以 Proto 对象为键，跟踪 string.dump 的实际长字符串对象和 load 对该对象产生的新原型。GC 释放前删除相应键。没有强引用、调试钩子或对 Proto.source 的写入。最多 256 组同时存活的映射，超过容量会明确报缺口。仅追踪以同一字符串对象直接重新加载的路径，不从文件名、内容相等、打开顺序或自报的 @name 推断。首条指令与正常返回分别由 VM 记录。即使 all.lua 在 code、goto、sort、verybig 四处剥离源信息，仍能分辨执行与返回。
+
+[反证](../shaper/stripped.lua) 用内容相同的两个文件，逆序加载后正序执行。Lua 仍读到 =?。只打开、只加载、伪造 @名均未计入执行。[中断测试](../shaper/interrupted.lua) 先输出 9200 字节，再调用真实 code.lua，最后用无限循环触发排版限额。在中断前即可读到 opcode 跳过信息。分段构建对已写入捕获流的内容按行记录，每 500 字节切分，制表符和可打印 ASCII 保留，其余非换行字节用问号表示。不会把调试输出写回 Lua 的文件。
+
+[审计清单](../shaper/inventory.py) 单列各文件的实际进入、返回、外层断言增量、跳过消息和装载链。辅助文件、子命令的断言和单独的 heavy.lua 不增加主清单数量。主状态计数包含其同步子文件。子状态由字体内的 CLI 创建，另列调用与成功返回次数。最终要求按顺序进入并返回 30 项，剥离路径可核验，跳过清单符合模式，入口返回并打印 final OK，Lua 与排版均成功。普通模式的 13 条无 T 消息逐项比对，内部模式有任何跳过都保留缺口。任何缺口都不能凭退出 0 通过。中途停止时未观察到的跳过不能算已验证。
+
+### errors.lua 的大批量返回值
+
+最后一次行号采样在 errors.lua:605。只取第 13–16 行的检查函数和第 605–613 行递归可以正常返回。换成第 615–618 行的 table.unpack 单跑超限。两段一起共 501 字节，间隔 262144 和 65536 均失败。在批量解包中每 8 个元素记一个 C 调度点，排序每次比较记一个。没有改变检查函数、数据规模和 Lua 的返回值限制。用以下命令复验，complete 的 5 个断言都正常返回，148 次排版共 42.184 秒。
+
+```sh
+s=dist/shaper
+sed -n '13,16p;605,618p' dist/complete/suite/errors.lua |
+  "$s/shape-deep-16384" --slice 262144 "$s/wide/complete/experiment.ttf" wasm
+```
