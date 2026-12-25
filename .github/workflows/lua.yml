@@ -37,3 +37,25 @@ jobs:
           bash lua/generate.sh
           python tests/direct.py
           { cat web/direct/share.lua; printf -- '--CAB'; } | python tests/standalone.py >test-results/standalone.json
+  font-regressions:
+    name: GSUB differential cases
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y libreadline-dev
+          python -m pip install -r requirements.txt
+          bash lua/font-regressions.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gsub-differential-glyphs
+          path: test-results/suite/
+          retention-days: 7

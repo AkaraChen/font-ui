@@ -22,7 +22,7 @@ python3 tests/font_suite.py dist/complete/suite/all.lua \
   --out test-results/suite/one.json
 ```
 
-`bash lua/font-test.sh` 会先执行最小复现和原生差分检查，最后调用同一个独立入口。任一检查异常会中断。单文件退出 0 表示游标完成，1 表示字体产生断言失败，2 表示不支持或执行未完成。查看 `test-results/suite/` 中的 `all.json`、`all-woff2.json` 和 `inventory.json`。每项字形依次记录零起算的 UTF-8 字节簇、字形名和推进量。`unsupported` 标记首个未消耗的词法单元。遇到折叠后的调用、无效声明或分段输入时，簇可能指向整个结构的起点。
+`bash lua/font-test.sh` 会先执行最小复现和原生差分检查，最后调用同一个独立入口。任一检查异常会中断。[CI](../.github/workflows/lua.yml) 的 GSUB differential cases 只运行独立的 `bash lua/font-regressions.sh` 并保存字形，不含完整官方入口。原生 suite、组件 shaping 和差分检查通过均不能证明字体通过官方套件。单文件退出 0 表示游标完成，1 表示字体产生断言失败，2 表示不支持或执行未完成。查看 `test-results/suite/` 中的 `all.json`、`all-woff2.json` 和 `inventory.json`。每项字形依次记录零起算的 UTF-8 字节簇、字形名和推进量。`unsupported` 标记首个未消耗的词法单元。遇到折叠后的调用、无效声明或分段输入时，簇可能指向整个结构的起点。
 
 ## 执行分工
 
