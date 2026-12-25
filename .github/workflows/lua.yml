@@ -109,12 +109,19 @@ jobs:
         run: |
           python shaper/check.py --all-profiles --cache 16384 --slice 32768 --suite --raster
           python shaper/test_inventory.py test-results/shaper/wide/deep/cache-16384/slice-32768/complete
+      - name: Replay screenshot clicks in an offline Chromium worker with the complete font
+        run: |
+          bash shaper/browser/build.sh
+          npm ci
+          npx playwright install --with-deps chromium
+          node tests/shaper-browser.mjs
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: wasm-shaper-glyphs
           path: |
             test-results/shaper/
+            dist/browser/
             dist/shaper/complete/*.ttf
             dist/shaper/internal/*.ttf
             dist/shaper/jobs/complete/*.ttf

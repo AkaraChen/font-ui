@@ -1,6 +1,26 @@
 # 从字体的 Wasm 表执行 Lua 5.5.1
 
-**每个模式用同一份含 Wasm 表的通用字体执行翻倍组件和官方原版 `all.lua`。** 使用独立 HarfBuzz，未启用裁剪选项。普通版与原始 ltests 版分别有 13 条 testC 跳过与 1 条格式化跳过，另有使用生产格式化器的 ltests 构建。复核时看三份逐项清单，历史失败和修正见文末。浏览器继续走[纯 GSUB 路径](direct.md)，无法据此推断网页也跑过这套测试。
+**每个模式用同一份含 Wasm 表的通用字体执行翻倍组件和官方原版 `all.lua`。** 使用独立 HarfBuzz，未启用裁剪选项。普通版与原始 ltests 版分别有 13 条 testC 跳过与 1 条格式化跳过，另有使用生产格式化器的 ltests 构建。复核时看三份逐项清单，历史失败和修正见文末。[浏览器实验](#浏览器内的翻倍组件)加载普通版的同一份 TTF，完整套件由独立进程运行。原有[纯 GSUB 路径](direct.md)仍单独保留。
+
+## 浏览器内的翻倍组件
+
+完成下一节至 `bash shaper/build.sh --wide` 的步骤后，保留原始 TTF 与独立排版器。使用同一 Emscripten 7.0.5、Node.js 24 和 npm。
+
+```sh
+bash shaper/browser/build.sh
+npm ci
+npx playwright install chromium
+node tests/shaper-browser.mjs
+python3 -m http.server 8195 --bind 127.0.0.1 --directory dist/browser
+```
+
+打开 [本机预览](http://127.0.0.1:8195/)。上、下、上得到 Value 4 和 Value 6。将 `* 2` 改为 `* 3`，把 `Value ` 改为 `Triple `，点「运行源码」后重复操作得到 Triple 9 和 Triple 9。关闭 Wasm 表后同一输入应明确失败，重新打开恢复历史。只发布 `dist/browser/` 的静态文件。运行时无需上传编辑内容，也没有远程求值接口。
+
+- [构建](../shaper/browser/build.sh)直接复制 wide/complete/experiment.ttf。已验证版本的 SHA-256 为 `b389cd244c383f2704fc4667471c8ab7e7c9ca304b0ddacebcc1851c191434f1`。引擎单独编译为 engine.wasm，包含 HarfBuzz 和 WAMR。只有 TTF 内含 Lua。此页面需要专用的浏览器内排版器，普通 CSS 字体加载不会调用它。
+- [页面](../shaper/browser/site/app.mjs)把原文与行地址注释送入[独立 Worker](../shaper/browser/site/worker.mjs)。[排版入口](../shaper/browser/display.cc)以原 TTF 新建 face，将完整 UTF-8 输入交给 `hb_shape_full`，只允许 wasm。HarfBuzz 从表内加载并调用 shape。禁表对照仅将该 face 的 Wasm 表读取替换成空表，仍调用同一个 API。每次排版后释放 face，避免程序之间共用虚拟机状态。
+- 输出按字形位置和 COLR 色层提取轮廓。SVG 直接绘制这些曲线，同一纵向偏移上的轮廓共用命中和键盘焦点。页面按行发出 A、B、C。宽度改变时重送相同输入，错误保留最近的成功源码与事件。当前协议只支持水平前进、纵向偏移的单列按钮。ASCII 与长度限制见下文。
+- [构建副本](../shaper/browser/port.py)使用 WAMR 32 位 C 解释器和 Emscripten 的 WASI 类型声明。WebAssembly 对间接调用做签名校验，通用寄存器桥在浏览器触发签名不匹配。[调用桥](../shaper/browser/dispatch.h)按 HarfBuzz 导入区分空返回值和 i32 返回值。另关闭 Linux 的大页对齐，避免 Emscripten 拒绝分段 munmap 导致连续两次排版后内存耗尽。保留软件边界检查和指令计量。外层 Worker 初始 192 MiB，上限 384 MiB。单次请求含加载限时 15 秒，超时终止 Worker。此页不挂载官方测试文件或导入系统命令。
+- [浏览器回归](../tests/shaper-browser.mjs)按响应字节比对套件 TTF，加载后断网。从截图蓝色区域取偏心点，覆盖改源码、改宽度、点间隙、Tab、空格、回车、禁表和错误恢复。截取实际 Worker 输入、输出，再启动独立 Linux HarfBuzz 逐项核对 GID、簇、推进量与偏移。输出在 `test-results/shaper/browser/`，可指定 `PREVIEW` 为带末尾斜杠的静态预览地址。
 
 ## 复现当前的分段执行
 
@@ -79,7 +99,7 @@ sha256sum "$f" "$s/complete/linked.wasm" dist/complete/suite/all.lua
 2. [字体构建](../shaper/build.sh) 取和原生组件编译器相同的校验后源码树，把 Lua 5.5.1 核心、标准库和 [shape 入口](../shaper/shape.c) 静态链接在一个模块中。[子命令入口](../shaper/cli.c) 直接编入同一发行版的 lua.c，每次调用创建独立的 Lua 状态。internal 另用同版 ltests.c、ltests.h、调试分配器和 luai_openlibs 注册 T。编译过程不读取应用。Emscripten 的默认 _initialize 导出会导致 HarfBuzz 拒绝模块。[链接适配](../shaper/adapt.py) 去掉自动入口导出，在模块内提供冻结的时钟，未适配的文件描述符接口返回 ENOSYS。保留的 11 个导入均为 HarfBuzz 的缓冲区、字体、表和调试接口，见每个构建的 imports.log。
 3. [打包](../shaper/pack.py) 复用 LuaUI 的 COLR 和字形，在私用区增加行内字形映射，把模块原样装入大小写敏感的 `Wasm` 表。对照字体只删除该表并更新校验。检查脚本逐表核对其余内容。Lua 许可证见[上游 lua.h](https://www.lua.org/source/5.5/lua.h.html)，发布字体应附带源码包中 lua.h 末尾的版权许可及字体的 OFL。
 4. [宿主](../shaper/host.cc) 读取标准输入，只传入字体、原始 UTF-8 缓冲区以及可选文件表。只指定一个 shaper，直接调用 `hb_shape_full`。没有链接 Lua，没有取出字节码另行运行。HarfBuzz 自行寻找字体表、加载模块、调用 shape 并收回字形。可用 `nm -C dist/shaper/shape` 检查客户端依赖。
-5. 字体模块使用 `luaL_loadfilex` 和内存文件加载原始输入。Lua 自己处理首行 # 和 BOM 规则，当前输入通道只接受 ASCII。根程序返回渲染函数时，模块解析最后的 `--ABC` 式注释作为行地址，每次调用对应的 onClick 后重新调用根函数。状态、回调、标签和行顺序均由字体里的 Lua 执行。模块选择端帽、填充、文案，按字体度量在缓冲区内纵排。当前支持单个 Column 的 1–3 行，每行 1–15 个可打印 ASCII 字符，排除双引号和反斜线。输入上限 131071 字节，早期构建的 print 日志保留前 8191 字节，分段构建持续输出。没有浏览器事件适配器。
+5. 字体模块使用 `luaL_loadfilex` 和内存文件加载原始输入。Lua 自己处理首行 # 和 BOM 规则，当前输入通道只接受 ASCII。根程序返回渲染函数时，模块解析最后的 `--ABC` 式注释作为行地址，每次调用对应的 onClick 后重新调用根函数。状态、回调、标签和行顺序均由字体里的 Lua 执行。模块选择端帽、填充、文案，按字体度量在缓冲区内纵排。当前支持单个 Column 的 1–3 行，每行 1–15 个可打印 ASCII 字符，排除双引号和反斜线。输入上限 131071 字节，早期构建的 print 日志保留前 8191 字节，分段构建持续输出。浏览器实验按同一协议发送原文和事件。
 6. [只读夹具](../shaper/files.py) 从校验后的官方测试包逐字节打包除 all.lua 外的 33 个 Lua 文件。宿主可挂载虚拟 FSys 表，不修改字体。模块内的 fopen 读取这些字节。[内存文件](../shaper/virtual.c) 支持临时文件、二进制读写、定位、删除和重定向。所有文件限于本次排版。宿主不提供 shell、网络、文件写入或本机动态库。
 7. [命令通道](../shaper/command.c) 支持串行管道、单双引号、env、echo、lua、输入输出重定向和错误流合并。参数上限 128，环境从空表开始，禁用嵌套命令。支持的命令由字体执行，未知命令退出 127。子状态共用同一模块和 C 静态存储，internal 的内存账本按命令保存恢复。没有完整进程隔离，ltests 的静态警告配置可能跨调用保留。没有宿主子进程。
 8. [模块表](../shaper/modules.c) 提供基于 stdio 的行输入和 5 个静态链接的官方 C 模块。`.so` 路径读取的是注册键，dlopen/dlsym 在字体内解析白名单，lib22.c 与 lib2.c 的同名入口分开链接。直接验证真实 C 函数调用，不能证明原生共享库装载或卸载行为。
@@ -93,7 +113,7 @@ sha256sum "$f" "$s/complete/linked.wasm" dist/complete/suite/all.lua
 - [行钩子](../shaper/hooks.lua) 和[子命令](../shaper/commands.lua) 使用扩大栈。原生和两份字体均触发 4 次行事件，清除后停止。追加故意失败的断言会在第 14 行得到 5 次调用、4 次返回。子命令测试外层 20/20，子状态 2/1。单独的 [C 模块探针](../shaper/libraries.lua) 在两个栈配置中都调用 5 个库。
 - internal 单独通过了 [T.testC 探针](../shaper/testC.lua)，普通版按预期报告 T 不存在。探针不能替代内部套件。[原生套件](lua.md)、[纯 GSUB 文件实验](font-suite.md)和这里的 Wasm shaper 分别报告。
 
-[CI 的 Wasm shaper controls](../.github/workflows/lua.yml) 在 Ubuntu 24.04 重新构建引擎和两份字体，在两种栈配置下验证组件、钩子与命令对照、testC 探针、去表、指定 ot 和不挂载文件的反证。新作业还重建 30 和 120 MiB 两组，并验证实际剥离、强制中断及大源码解析。下载 wasm-shaper-glyphs 可见实验字体、去表对照、输入、字形和 PNG。这个作业只做差分，完整文件夹具仍需用前面的 `--suite` 命令单独验证。
+[CI 的 Wasm shaper controls](../.github/workflows/lua.yml) 在 Ubuntu 24.04 重新构建引擎和两份字体，在两种栈配置下验证组件、钩子与命令对照、testC 探针、去表、指定 ot 和不挂载文件的反证。新作业还重建 30 和 120 MiB 两组，并验证实际剥离、强制中断及大源码解析。下载 wasm-shaper-glyphs 可见实验字体、去表对照、输入、字形和 PNG。该作业还使用 `--all-profiles --cache 16384 --slice 32768 --suite --raster` 实际执行三个模式的原版入口，并检查逐文件清单、配置跳过和审计反例。浏览器测试复用同一普通版字体。
 
 ## 后台命令和单次排版的指令限额
 
