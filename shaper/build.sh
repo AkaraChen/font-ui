@@ -9,10 +9,11 @@ g++ -std=c++17 -O1 -I$out/hb/src shaper/host.cc "$out/hb.o" "$out/runtime/libiwa
   -lm -pthread -ldl -o "$out/shape"
 emcc --version
 build() {
-  local mode=$1 dir=$out/$1 src=dist/$1/src
+  local mode=$1 dir=$out/$1 src=dist/$1/src memory=16777216
   local files=() extra=()
   if [[ $jobs ]]; then
     dir=$out/jobs/$mode
+    memory=31457280
     extra+=(-DFONTUI_JOBS -DLUA_USE_JUMPTABLE=0)
     files+=(shaper/jobs.c -Wl,--wrap=signal)
   fi
@@ -37,7 +38,7 @@ build() {
     -I"$out/hb/src" "${files[@]}" shaper/{shape,virtual,command,cli,modules}.c \
     "$libs"/lib{1,11,2,21}.c "$dir/version2.o" \
     -sWASM_LEGACY_EXCEPTIONS -sSUPPORT_LONGJMP=wasm -sERROR_ON_UNDEFINED_SYMBOLS=0 \
-    -sFILESYSTEM=0 -sSTACK_SIZE=524288 -sINITIAL_MEMORY=16777216 -sABORTING_MALLOC=0 \
+    -sFILESYSTEM=0 -sSTACK_SIZE=524288 -sINITIAL_MEMORY="$memory" -sABORTING_MALLOC=0 \
     --no-entry -o "$dir/main.wasm"
   wasm-dis "$dir/main.wasm" -o "$dir/main.wat"
   python3 shaper/adapt.py "$dir/main.wat" "$dir/linked.wat" > "$dir/adapter.log"

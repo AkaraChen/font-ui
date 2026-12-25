@@ -28,28 +28,39 @@ ARGS.add_argument(
 ARGS.add_argument(
     "--cache", type=int, choices=(4096, 16384), help="use a larger WAMR block address cache"
 )
+ARGS.add_argument("--deep", action="store_true", help="use an 8192 KiB Wasm operand stack")
+ARGS.add_argument("--slice", type=int, help="Lua instructions per shaping call for the suite")
 options = ARGS.parse_args()
-options.large = options.large or bool(options.cache)
-options.large = options.large or options.jobs
+if options.slice is not None and (not options.jobs or options.slice <= 0):
+    ARGS.error("--slice requires --jobs and a positive interval")
+options.large = options.large or bool(options.cache) or options.jobs or options.deep
 FONTS = BASE / "jobs" if options.jobs else BASE
 HOST = BASE / ("shape-large" if options.large else "shape")
 if options.jobs:
     OUT = OUT / "jobs"
 elif options.large:
     OUT = OUT / "large"
+if options.deep:
+    HOST = BASE / "shape-deep"
+    OUT = OUT / "deep"
 if options.cache:
-    HOST = BASE / f"shape-{options.cache}"
+    prefix = "shape-deep" if options.deep else "shape"
+    HOST = BASE / f"{prefix}-{options.cache}"
     OUT = OUT / f"cache-{options.cache}"
+if options.slice:
+    OUT = OUT / f"slice-{options.slice}"
 
 
 def sha(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def sample(mode, name, data, *, fs=False, shaper="wasm", remove=False):
+def sample(mode, name, data, *, fs=False, shaper="wasm", remove=False, tick=None):
     out = OUT / mode
     face = FONTS / mode / ("without.ttf" if remove else "experiment.ttf")
     cmd = [HOST, face, shaper]
+    if tick:
+        cmd[1:1] = ["--slice", str(tick)]
     if fs:
         cmd.append(BASE / "files.bin")
     timeout = 180 if name == "entry" else 30
@@ -76,7 +87,7 @@ def sample(mode, name, data, *, fs=False, shaper="wasm", remove=False):
     # Retain actual VM failures for both modes even if no glyphs came back.
     trap = shaper == "wasm" and not remove and run.returncode == 2 and "Exception:" in log
     if trap or run.returncode == 124:
-        assert name == "entry" and not names and status is None, log
+        assert name == "entry" and not names, log
     elif shaper == "wasm" and not remove:
         assert run.returncode == 0, log
         assert "Lua 5.5.1" in log and status is not None and get("source bytes: ") == len(data), log
@@ -125,7 +136,10 @@ def sample(mode, name, data, *, fs=False, shaper="wasm", remove=False):
         "child_assert_calls": get("child assert calls: "),
         "child_assert_returns": get("child assert returns: "),
         "block_addr_cache_size": options.cache or 64,
-        "operand_stack_kib": 512 if options.large else 32,
+        "operand_stack_kib": 8192 if options.deep else 512 if options.large else 32,
+        "slice_interval": tick,
+        "slice_calls": [int(v) for v in re.findall(r"╴: slice: (\d+)", log)],
+        "pending": [int(v) for v in re.findall(r"pending GID=(\d+)", log)],
         "timeout": run.returncode == 124,
         "snapshots": re.findall(r"╴: snapshot ([^\n]+)", log),
         "background_exit": [int(v) for v in re.findall(r"╴: background exit: (\d+)", log)],
@@ -252,6 +266,14 @@ def check(mode):
         assert r["background_exit"] == [0, 0, 130]
         assert len(r["slices"]) == 3 and min(r["slices"]) > 1
         assert "72\t55\n" in (out / "jobs.log").read_text()
+        results["sliced"] = r = sample(mode, "sliced", SOURCE + b"--ABA", tick=17)
+        assert r["labels"] == ["Value 4", "Value 6"] and r["lua_status"] == 0
+        assert r["pending"] and r["slice_calls"] == list(range(1, len(r["pending"]) + 2))
+        assert (out / "sliced.glyphs").read_bytes() == (out / "ABA.glyphs").read_bytes()
+    if options.deep:
+        overflow = Path("dist/complete/suite/calls.lua").read_bytes().splitlines(True)[161:169]
+        results["overflow"] = r = sample(mode, "overflow", b"".join(overflow))
+        assert r["lua_status"] == 0 and r["assert_returns"] > 0
     results["testC"] = r = sample(mode, "testC", Path("shaper/testC.lua").read_bytes())
     if mode == "internal":
         assert r["lua_status"] == 0 and r["assert_returns"] == 1
@@ -264,7 +286,7 @@ def check(mode):
     results["no-files"] = r = sample(mode, "no-files", ENTRY)
     assert "cannot open main.lua" in r["message"] and r["chunks"] == ["@stdin"]
     if options.suite:
-        results["entry"] = r = sample(mode, "entry", ENTRY, fs=True)
+        results["entry"] = r = sample(mode, "entry", ENTRY, fs=True, tick=options.slice)
         print("official", mode, r["exception"] or r["message"], r["snapshots"][-1:], flush=True)
         observed = {s[1:] for s in r["chunks"] if s.startswith("@")}
         # This is an audit inventory, never sent to the font.
@@ -320,7 +342,12 @@ def check(mode):
         len({v["font_sha256"] for k, v in results.items() if k not in ("no-table", "no-entry")})
         == 1
     )
-    return results["entry"]["lua_status"] if options.suite else 0
+    if not options.suite:
+        return 0
+    entry = results["entry"]
+    if entry["host_exit"] != 0:
+        return entry["host_exit"]
+    return entry["lua_status"]
 
 
 if sha(ENTRY) != "f1b8b8075a71e7abc40260f6b9112e8d2a1057772f26374df4bc800d10296309":

@@ -22,6 +22,7 @@ def insert(name, digest, anchors):
             (
                 "    Instruction i;  /* instruction being executed */",
                 """    scheduler_tick();
+    if (!child && slice && !--slice) pause_child(&main_fiber);
     if (!child && !(++root_steps & 65535))
       observe_sample(cl->p->source ? getstr(cl->p->source) : NULL,
                      luaG_getfuncline(cl->p, cast_int(pc - cl->p->code)));""",

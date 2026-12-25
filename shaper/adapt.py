@@ -20,6 +20,7 @@ keep = {
     "blob_free",
     "pause_child",
     "drive_child",
+    "drive_root",
 }
 
 

@@ -90,3 +90,21 @@ python3 shaper/check.py --jobs --cache 16384 --suite
 | 16384 | 8.002 s | 8.211 s |
 
 三次均为原入口失败，已启动 2/30、完成 1/30。TTF 的 SHA-256 分别为 `65c6cc28abe52b36d7a95d1db644742a9e190afa9d500f44b8d3c0fbd922ac85` 和 `2309efe6fe8fe5b42f276433df16d038f80a33761e660376eb7026ff0ccc4cc9`。最后一次可观察的主状态检查点分别是 gc.lua 第 114 行的 5445/5445 和第 179 行的 5314/5314，子状态均为 8/8。行号是最后一次采样位置，没有断言失败证据。可在 `inventory.json` 核对另外 28 项未观察到的子文件。
+
+## 跨排版调用保存进度
+
+上面的单次排版数据对应 1ec124d。后续 `--jobs` 构建把初始线性内存从 16 MiB 调至 30 MiB，并支持分段排版。使用上面的引擎、Lua 代码树和字体构建工具，在根目录执行以下命令。
+
+```sh
+bash shaper/stack.sh 8192
+bash shaper/cache.sh 16384 8192
+bash shaper/build.sh --jobs
+python3 shaper/check.py --jobs --deep --cache 16384 --raster
+python3 shaper/check.py --jobs --deep --cache 16384 --slice 262144 --suite
+```
+
+[客户端](../shaper/host.cc) 只复用同一个 face、重送相同的原始缓冲区和两个 HarfBuzz feature（调用序号 slic、调度间隔 tick）。仅在收到单个 U+E002 对应的度量字形时才继续，最多 256 次。字体拒绝中途换源码、乱序或换掉实例后的续跑。根执行的 C 栈和 Asyncify 栈各 512 KiB，全部 Lua 对象和文件留在模块中。每次排版仍受相同的引擎预算和资源限制。普通排版不会开启续跑。切分点仅在主状态执行 Lua 指令时生效，长 C 调用仍可能触及引擎限额。每次附加切分都会计算调度步数，不保证每步成本相同。
+
+- 用间隔 17 运行翻倍组件 --ABA，34 个字形、推进与偏移和单次排版一致。
+- 用间隔 262144 运行 7047 字节的 all.lua。最初 complete 在 calls.lua 遇到 512 KiB 操作数栈上限，internal 在 gc.lua 构造 20 万项链表时 16 MiB 内存不足。单独取 calls.lua 第 162–169 行，用默认增大版仍栈溢出，`--deep` 的 8192 KiB 栈允许 Lua 自己捕获预期错误。这个测试故意多次让 assert 抛错，断言调用数与正常返回数的差不能当作套件失败数。
+- 两项调整后两版都正常返回 main.lua、gc.lua、db.lua 和 calls.lua。首次到达 strings.lua 时，Emscripten 的 setlocale 接受 ptb，但 strcoll 仍按字节比较，在第 442 行失败。原始错误可用未提供语言数据的文件夹具复验。每轮查看 `test-results/shaper/jobs/deep/cache-16384/slice-262144/{complete,internal}/`。

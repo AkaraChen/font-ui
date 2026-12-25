@@ -10,7 +10,15 @@
 #include "ltests.h"
 #endif
 #ifdef FONTUI_JOBS
-extern unsigned root_steps;
+typedef struct {
+  void *cursor, *limit, *sp;
+  unsigned resume;
+} Fiber;
+extern int drive_child(Fiber *);
+extern void pause_child(Fiber *);
+extern int drive_root(Fiber *);
+extern unsigned root_steps, slice;
+extern Fiber main_fiber;
 void observe_sample(const char *file, int line);
 extern int running_job;
 extern unsigned quantum;

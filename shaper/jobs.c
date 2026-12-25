@@ -9,12 +9,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-typedef struct {
-  void *cursor, *limit, *sp;
-  unsigned resume;
-} Fiber;
-extern int drive_child(Fiber *);
-extern void pause_child(Fiber *);
 typedef void (*Handler)(int);
 
 static _Alignas(16) char frames[262144], stack[262144];

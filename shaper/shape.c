@@ -163,6 +163,20 @@ static int glyph(buffer_contents_t *b, font_t *font, int i, unsigned cp, int x,
   return width;
 }
 
+#ifdef FONTUI_JOBS
+/* A metered continuation owns only module memory. No font or buffer handle
+ * survives shape(). The caller must reuse the face and repeat identical input.
+ */
+static _Alignas(16) char frames[524288], stack[524288];
+static lua_State *paused;
+static unsigned sequence;
+unsigned slice;
+Fiber main_fiber;
+__attribute__((export_name("root_main"))) int root_main(void) {
+  return lua_pcall(paused, 0, 0, 0);
+}
+#endif
+
 __attribute__((export_name("shape"))) bool_t shape(void *plan, font_t *font,
                                                    buffer_t *buffer,
                                                    const feature_t *features,
@@ -170,31 +184,83 @@ __attribute__((export_name("shape"))) bool_t shape(void *plan, font_t *font,
   buffer_contents_t b = BUFFER_CONTENTS_INIT;
   if (!buffer_copy_contents(buffer, &b))
     return 0;
-  rows = child = used = 0;
+  lua_State *L;
+  int rc;
 #ifdef FONTUI_JOBS
-  root_steps = 0;
-#endif
-  memset(assertions, 0, sizeof assertions);
-  memset(chunks, 0, sizeof chunks);
-  printed[0] = 0;
-  length = b.length;
-  if (length >= sizeof source)
-    return 0;
-  for (size_t i = 0; i < length; ++i) {
-    if (b.info[i].codepoint > 127)
-      return 0;
-    source[i] = b.info[i].codepoint;
+  unsigned request = 0;
+  slice = 0;
+  for (unsigned i = 0; i < count; i++) {
+    if (features[i].tag == TAG('s', 'l', 'i', 'c'))
+      request = features[i].value;
+    if (features[i].tag == TAG('t', 'i', 'c', 'k'))
+      slice = features[i].value;
   }
-  files = (blob_t)BLOB_INIT;
-  if (!face_copy_table(font_get_face(font), TAG('F', 'S', 'y', 's'), &files))
+  if (!request)
+    slice = 0;
+  if (request && !slice)
     return 0;
-  debugprint(LUA_RELEASE);
-  debugprint1("source bytes", length);
-  lua_State *L = luaL_newstate();
-  if (!L || !start_io())
-    return 0;
-  lua_pushcfunction(L, run);
-  int rc = lua_pcall(L, 0, 0, 0);
+  if (paused) {
+    if (request != sequence + 1 || b.length != length)
+      return 0;
+    for (size_t i = 0; i < length; i++)
+      if (b.info[i].codepoint != (unsigned)source[i])
+        return 0;
+    L = paused;
+  } else {
+    if (request > 1)
+      return 0;
+#endif
+    rows = child = used = 0;
+#ifdef FONTUI_JOBS
+    root_steps = 0;
+#endif
+    memset(assertions, 0, sizeof assertions);
+    memset(chunks, 0, sizeof chunks);
+    printed[0] = 0;
+    length = b.length;
+    if (length >= sizeof source)
+      return 0;
+    for (size_t i = 0; i < length; ++i) {
+      if (b.info[i].codepoint > 127)
+        return 0;
+      source[i] = b.info[i].codepoint;
+    }
+    files = (blob_t)BLOB_INIT;
+    if (!face_copy_table(font_get_face(font), TAG('F', 'S', 'y', 's'), &files))
+      return 0;
+    debugprint(LUA_RELEASE);
+    debugprint1("source bytes", length);
+    L = luaL_newstate();
+    if (!L || !start_io())
+      return 0;
+    lua_pushcfunction(L, run);
+
+#ifdef FONTUI_JOBS
+    if (request) {
+      main_fiber =
+          (Fiber){frames, frames + sizeof frames, stack + sizeof stack, 0};
+      paused = L;
+    }
+  }
+  if (request) {
+    sequence = request;
+    debugprint1("slice", request);
+    rc = drive_root(&main_fiber);
+    if (rc == -1) {
+      observe_sample("suspended", 0);
+      glyph(&b, font, 0, 0xe002, 0, 0);
+      unsigned capacity = b.length;
+      b.length = 1;
+      bool_t result = buffer_set_contents(buffer, &b);
+      b.length = capacity;
+      buffer_contents_free(&b);
+      return result;
+    }
+    paused = NULL;
+    slice = 0;
+  } else
+#endif
+    rc = lua_pcall(L, 0, 0, 0);
   debugprint1("assert calls", assertions[0][0]);
   debugprint1("assert returns", assertions[0][1]);
   debugprint1("child assert calls", assertions[1][0]);
