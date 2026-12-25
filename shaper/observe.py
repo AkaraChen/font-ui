@@ -17,6 +17,13 @@ def insert(name, digest, anchors):
     if hashlib.sha256(data).hexdigest() != digest:
         raise ValueError(f"{name} is not the Lua 5.5.1 release")
     text = data.decode()
+    if jobs and name == "lbaselib.c":
+        anchors.append(
+            (
+                "    status = luaL_loadbufferx(L, s, l, chunkname, mode);",
+                "    if (status == LUA_OK) origins_load(L);",
+            )
+        )
     if jobs and name == "lvm.c":
         anchors.append(
             (
@@ -58,14 +65,14 @@ insert(
             "  k = cl->p->k;\n  pc = ci->u.l.savedpc;",
             (
                 "  if (cl->p->linedefined == 0 && pc == cl->p->code)\n"
-                "    observe_chunk(0, cl->p->source ? getstr(cl->p->source) : NULL);"
+                "    observe_chunk(0, origins_name(cl->p, cl->p->source ? getstr(cl->p->source) : NULL));"
             ),
         ),
         (
             "ret:  /* return from a Lua function */",
             (
                 "        if (cl->p->linedefined == 0)\n"
-                "          observe_chunk(1, cl->p->source ? getstr(cl->p->source) : NULL);"
+                "          observe_chunk(1, origins_name(cl->p, cl->p->source ? getstr(cl->p->source) : NULL));"
             ),
         ),
     ],
@@ -75,5 +82,44 @@ if jobs:
     insert(
         "lstrlib.c",
         "a8de67c6e3dfb773fdc0a599f887f559864a7061c1e633ec48a4e093fbd5dd72",
-        [("                        const char *ep) {", "  scheduler_tick();")],
+        [
+            ("                        const char *ep) {", "  scheduler_tick();"),
+            ("  state.init = 0;", "  const void *origin = origins_function(L);"),
+            ("  lua_dump(L, writer, &state, strip);", "  origins_dump(L, origin);"),
+        ],
+    )
+    insert(
+        "lauxlib.c",
+        "12479bc0ada905452185278dc681d72eb865e1fc247a0143227c210bc3f9dd78",
+        [
+            (
+                "  }\n  lua_remove(L, fnameindex);",
+                "  if (status == LUA_OK) origins_file(L, filename);",
+            )
+        ],
+    )
+    insert(
+        "lgc.c",
+        "fdbeb7246deebb353fc0d462a9712a7e34983b37340be4877c621535e3b1baa3",
+        [
+            (
+                "static void freeobj (lua_State *L, GCObject *o) {",
+                "  if (o->tt == LUA_VPROTO || o->tt == LUA_VLNGSTR) origins_free(o);",
+            )
+        ],
+    )
+    insert(
+        "llex.c",
+        "f24fe0ca1cd3c1050c8b229c26a4d31b4abd21bf3b352234efb6b0d7059e1c56",
+        [("void luaX_next (LexState *ls) {", "  work_tick();")],
+    )
+    insert(
+        "ltablib.c",
+        "4bde576ca5012b03161d4bf38b4d8fc2aab1bbed1993eb6e629620f1f5eb0f4c",
+        [
+            (
+                "static void addfield (lua_State *L, luaL_Buffer *b, lua_Integer i) {",
+                "  work_tick();",
+            )
+        ],
     )

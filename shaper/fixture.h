@@ -34,3 +34,20 @@ int job_close(FILE *);
 #define l_popen(L, c, m) job_open((c), (m))
 #define l_pclose(L, f) job_close(f)
 #endif
+#ifdef FONTUI_JOBS
+void origins_reset(void);
+void origins_free(const void *);
+void origins_file(lua_State *, const char *);
+const void *origins_function(lua_State *);
+void origins_dump(lua_State *, const void *);
+void origins_load(lua_State *);
+const char *origins_name(const void *, const char *);
+extern unsigned c_budget;
+#define work_tick()                                                            \
+  do {                                                                         \
+    if (!child && slice && !--c_budget)                                        \
+      pause_child(&main_fiber);                                                \
+  } while (0)
+#else
+#define origins_name(p, fallback) (fallback)
+#endif

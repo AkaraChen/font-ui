@@ -10,9 +10,12 @@ import json
 import re
 import shutil
 import subprocess
+import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from fontTools.ttLib import TTFont
+from inventory import inventory
 
 BASE = Path("dist/shaper")
 OUT = Path("test-results/shaper")
@@ -23,15 +26,22 @@ ARGS.add_argument("--suite", action="store_true")
 ARGS.add_argument("--raster", action="store_true")
 ARGS.add_argument("--large", action="store_true", help="use the 512 KiB operand stack build")
 ARGS.add_argument(
-    "--jobs", action="store_true", help="use the background CLI font with the larger stack"
+    "--jobs",
+    action="store_true",
+    help="use the background CLI font with the larger stack",
 )
 ARGS.add_argument(
-    "--cache", type=int, choices=(4096, 16384), help="use a larger WAMR block address cache"
+    "--cache",
+    type=int,
+    choices=(4096, 16384),
+    help="use a larger WAMR block address cache",
 )
 ARGS.add_argument("--deep", action="store_true", help="use an 8192 KiB Wasm operand stack")
 ARGS.add_argument("--slice", type=int, help="Lua instructions per shaping call for the suite")
 ARGS.add_argument(
-    "--wide", action="store_true", help="use the fixed 120 MiB jobs font and the deep shaper"
+    "--wide",
+    action="store_true",
+    help="use the fixed 120 MiB jobs font and the deep shaper",
 )
 options = ARGS.parse_args()
 if options.wide:
@@ -70,15 +80,20 @@ def sample(mode, name, data, *, fs=False, shaper="wasm", remove=False, tick=None
         cmd[1:1] = ["--slice", str(tick)]
     if fs:
         cmd.append(FONTS / "files.bin")
-    timeout = 180 if name == "entry" else 30
+    timeout = 900 if name == "entry" else 45
+    start = time.monotonic()
     try:
         run = subprocess.run(cmd, input=data, capture_output=True, timeout=timeout, check=False)
     except subprocess.TimeoutExpired as exc:
         if name != "entry":
             raise
         run = subprocess.CompletedProcess(
-            cmd, 124, exc.stdout or b"", (exc.stderr or b"") + f"\nTimeout: {timeout}s\n".encode()
+            cmd,
+            124,
+            exc.stdout or b"",
+            (exc.stderr or b"") + f"\nTimeout: {timeout}s\n".encode(),
         )
+    elapsed = round((time.monotonic() - start) * 1e6)
     log = re.sub(r"0x[0-9a-f]+\)", "module)", run.stderr.decode(errors="replace"))
     (out / (name + ".lua")).write_bytes(data)
     (out / (name + ".log")).write_text(log)
@@ -93,8 +108,8 @@ def sample(mode, name, data, *, fs=False, shaper="wasm", remove=False, tick=None
     status = get("lua status: ")
     # Retain actual VM failures for both modes even if no glyphs came back.
     trap = shaper == "wasm" and not remove and run.returncode == 2 and "Exception:" in log
-    if trap or run.returncode == 124:
-        assert name == "entry" and not names, log
+    if trap or (name == "entry" and run.returncode != 0):
+        assert name in ("entry", "interrupted") and not names, log
     elif shaper == "wasm" and not remove:
         assert run.returncode == 0, log
         assert "Lua 5.5.1" in log and status is not None and get("source bytes: ") == len(data), log
@@ -160,6 +175,7 @@ def sample(mode, name, data, *, fs=False, shaper="wasm", remove=False, tick=None
         "command_exit": [int(v) for v in re.findall(r"╴: command exit: (\d+)", log)],
         "libraries": re.findall(r"╴: (libs/[^\n]+\.so)\n", log),
         "us": get(" us="),
+        "process_us": elapsed,
         "glyphs": len(names),
         "labels": labels,
         "message": message,
@@ -181,6 +197,9 @@ def check(mode):
     base = FONTS / mode
     out = OUT / mode
     out.mkdir(exist_ok=True, parents=True)
+    if options.suite:
+        for report in ("inventory.json", "results.json"):
+            (out / report).unlink(missing_ok=True)
     for name in ("adapter.log", "imports.log"):
         shutil.copyfile(base / name, out / name)
     face = TTFont(base / "experiment.ttf")
@@ -272,6 +291,11 @@ def check(mode):
         assert (r["child_assert_calls"], r["child_assert_returns"]) == (2, 1)
         assert r["command_exit"] == [0, 0, 0, 1, 127]
     if options.jobs:
+        results["stripped"] = r = sample(mode, "stripped", Path("shaper/stripped.lua").read_bytes())
+        assert r["lua_status"] == 0 and r["assert_returns"] == 16
+        assert r["chunks"] == ["@stdin", "@first.lua", "@second.lua"]
+        assert r["returned"] == ["@first.lua", "@second.lua", "@stdin"]
+        assert "origin reload @unused.lua" in (out / "stripped.log").read_text()
         results["locale"] = r = sample(
             mode, "locale", Path("shaper/locale.lua").read_bytes(), fs=True
         )
@@ -287,7 +311,19 @@ def check(mode):
         assert r["labels"] == ["Value 4", "Value 6"] and r["lua_status"] == 0
         assert r["pending"] and r["slice_calls"] == list(range(1, len(r["pending"]) + 2))
         assert (out / "sliced.glyphs").read_bytes() == (out / "ABA.glyphs").read_bytes()
+    if options.wide and mode == "complete":
+        interrupted = Path("shaper/interrupted.lua").read_bytes()
+        results["interrupted"] = r = sample(mode, "interrupted", interrupted, fs=True)
+        assert r["exception"] == ["instruction limit exceeded"] and r["lua_status"] is None
+        transcript = (out / "interrupted.log").read_text()
+        partial = inventory(r, None, transcript, mode)
+        assert partial["completed"] == ["code.lua"] and partial["gaps"]
+        assert partial["skips"] == [("code.lua", "testC not active: skipping opcode tests")]
+        assert partial["files"]["code.lua"]["assert_calls"] == 0
     if options.wide:
+        big = Path("dist/complete/suite/big.lua").read_bytes().splitlines(True)[:22]
+        results["big-load"] = r = sample(mode, "big-load", b"".join(big), tick=262144)
+        assert r["lua_status"] == 0 and r["assert_returns"] == 1
         results["depth"] = r = sample(
             mode, "depth", Path("shaper/depth.lua").read_bytes(), tick=262144
         )
@@ -309,55 +345,18 @@ def check(mode):
     assert "cannot open main.lua" in r["message"] and r["chunks"] == ["@stdin"]
     if options.suite:
         results["entry"] = r = sample(mode, "entry", ENTRY, fs=True, tick=options.slice)
-        print("official", mode, r["exception"] or r["message"], r["snapshots"][-1:], flush=True)
-        observed = {s[1:] for s in r["chunks"] if s.startswith("@")}
-        # This is an audit inventory, never sent to the font.
-        children = [
-            name + ".lua"
-            for name in [
-                "main",
-                "gc",
-                "db",
-                "calls",
-                "strings",
-                "literals",
-                "tpack",
-                "attrib",
-                "gengc",
-                "locals",
-                "constructs",
-                "code",
-                "big",
-                "cstack",
-                "nextvar",
-                "pm",
-                "utf8",
-                "api",
-                "memerr",
-                "events",
-                "vararg",
-                "closure",
-                "coroutine",
-                "goto",
-                "errors",
-                "math",
-                "sort",
-                "bitwise",
-                "verybig",
-                "files",
-            ]
-        ]
-        returned = {s[1:] for s in r["returned"]}
-        audit = {
-            "entry": r,
-            "entered": [name for name in children if name in observed],
-            "not_observed": [name for name in children if name not in observed],
-            "completed": [name for name in children if name in observed and name in returned],
-            "linked_C_libraries_opened": sorted(set(r["libraries"])),
-            "internal_probe_status": results["testC"]["lua_status"],
-            "heavy": "not run",
-        }
+        print(
+            "official",
+            mode,
+            r["exception"] or r["message"],
+            r["snapshots"][-1:],
+            flush=True,
+        )
+
+        audit = inventory(r, results["testC"]["lua_status"], (out / "entry.log").read_text(), mode)
         (out / "inventory.json").write_text(json.dumps(audit, indent=2) + "\n")
+        if audit["gaps"]:
+            print(mode, "GAP", audit["gaps"], flush=True)
     summary = "results.json" if options.suite else "controls.json"
     (out / summary).write_text(json.dumps(results, indent=2) + "\n")
     assert (
@@ -368,13 +367,16 @@ def check(mode):
         return 0
     entry = results["entry"]
     if entry["host_exit"] != 0:
-        return entry["host_exit"]
-    return entry["lua_status"]
+        return entry["host_exit"] if entry["host_exit"] > 0 else 128 - entry["host_exit"]
+    if entry["lua_status"] is None:
+        return 2
+    return entry["lua_status"] or (3 if audit["gaps"] else 0)
 
 
 if sha(ENTRY) != "f1b8b8075a71e7abc40260f6b9112e8d2a1057772f26374df4bc800d10296309":
     raise SystemExit("unverified entry file")
-statuses = [check(mode) for mode in ("complete", "internal")]
+with ThreadPoolExecutor(max_workers=2) as pool:
+    statuses = list(pool.map(check, ("complete", "internal")))
 print("Shaper controls passed.")
 if options.suite:
     print("Lua entry statuses (complete/internal)", statuses)

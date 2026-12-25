@@ -16,14 +16,14 @@ build() {
     memory=31457280
     if [[ $variant == wide ]]; then memory=125829120; fi
     extra+=(-DFONTUI_JOBS -DLUA_USE_JUMPTABLE=0)
-    files+=(shaper/jobs.c shaper/radix.c -Wl,--wrap=signal,--wrap=setlocale,--wrap=strcoll,--wrap=snprintf)
+    files+=(shaper/jobs.c shaper/radix.c shaper/provenance.c -Wl,--wrap=signal,--wrap=setlocale,--wrap=strcoll,--wrap=snprintf)
   fi
   mkdir -p "$dir"
   python3 shaper/observe.py "$src" "$dir" $jobs
   for f in "$src"/*.c; do
     case ${f##*/} in
       lua.c|luac.c) continue;;
-      lstrlib.c) if [[ $jobs ]]; then f="$dir/lstrlib.c"; fi;;
+      lstrlib.c|lauxlib.c|lgc.c|llex.c|ltablib.c) if [[ $jobs ]]; then f="$dir/${f##*/}"; fi;;
       lvm.c|lbaselib.c) f="$dir/${f##*/}";;
     esac
     files+=("$f")

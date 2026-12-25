@@ -49,7 +49,7 @@ int main(int argc, char **argv) {
   if (tick && !hb_font_get_nominal_glyph(font, 0xe002, &pending))
     return 65;
   bool ok = false;
-  for (unsigned seq = 1; seq <= 256; seq++) {
+  for (unsigned seq = 1; seq <= 4096; seq++) {
     hb_buffer_clear_contents(buffer);
     hb_buffer_add_utf8(buffer, input.data(), input.size(), 0, input.size());
     hb_buffer_guess_segment_properties(buffer);

@@ -17,6 +17,28 @@ static unsigned chunks[2][2];
 int child;
 static blob_t files;
 
+#ifdef FONTUI_JOBS
+/* Preserve complete lines even when the VM is killed before final status.
+ * Bound each record, not the length of the transcript. */
+static void flush_line(void) {
+  if (used) {
+    char line[512];
+    snprintf(line, sizeof line, "print %.*s", (int)used, printed);
+    debugprint(line);
+    used = 0;
+  }
+}
+
+void output(const char *s, size_t n) {
+  for (size_t i = 0; i < n; ++i) {
+    unsigned char c = s[i];
+    if (c != '\n')
+      printed[used++] = (c >= 32 && c <= 126) || c == '\t' ? c : '?';
+    if (c == '\n' || used == 500)
+      flush_line();
+  }
+}
+#else
 void output(const char *s, size_t n) {
   if (n > sizeof(printed) - 1 - used)
     n = sizeof(printed) - 1 - used;
@@ -24,6 +46,7 @@ void output(const char *s, size_t n) {
   used += n;
   printed[used] = 0;
 }
+#endif
 
 /* Read-only input files come from the buffer and the optional FSys table. */
 FILE *archive_open(const char *name) {
@@ -170,7 +193,7 @@ static int glyph(buffer_contents_t *b, font_t *font, int i, unsigned cp, int x,
 static _Alignas(16) char frames[524288], stack[524288];
 static lua_State *paused;
 static unsigned sequence;
-unsigned slice;
+unsigned slice, c_budget;
 Fiber main_fiber;
 __attribute__((export_name("root_main"))) int root_main(void) {
   return lua_pcall(paused, 0, 0, 0);
@@ -188,6 +211,7 @@ __attribute__((export_name("shape"))) bool_t shape(void *plan, font_t *font,
   int rc;
 #ifdef FONTUI_JOBS
   unsigned request = 0;
+  c_budget = 65536;
   slice = 0;
   for (unsigned i = 0; i < count; i++) {
     if (features[i].tag == TAG('s', 'l', 'i', 'c'))
@@ -213,6 +237,7 @@ __attribute__((export_name("shape"))) bool_t shape(void *plan, font_t *font,
     rows = child = used = 0;
 #ifdef FONTUI_JOBS
     root_steps = 0;
+    origins_reset();
     locale_reset();
 #endif
     memset(assertions, 0, sizeof assertions);
@@ -272,8 +297,12 @@ __attribute__((export_name("shape"))) bool_t shape(void *plan, font_t *font,
   debugprint1("child returns", chunks[1][1]);
   debugprint1("lua status", rc);
   fflush(NULL);
+#ifdef FONTUI_JOBS
+  flush_line();
+#else
   if (used)
     debugprint(printed);
+#endif
   const char *msg = rc ? lua_tostring(L, -1) : "LUA OK";
   if (!msg)
     msg = "Lua error";
