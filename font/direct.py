@@ -3,12 +3,14 @@
 from string import digits
 
 from components import NAMES, SLOTS, WORDS, components
+from loadfile import CHARS, scan
 from machine import ASCII, BODY, LETTERS, Machine, group, key, text, tile
+from statements import KEYWORDS, execute
 
 
 def lex(m):
     # Bound a run exactly once. Input remains readable with calt disabled.
-    raw = group(map(text, ASCII))
+    raw = group(map(text, CHARS))
     m.mark("beginRun")
     m.mark("endRun")
     for start in [True, False]:
@@ -17,34 +19,19 @@ def lex(m):
             name,
             [
                 f"sub {g} by " + (f"beginRun {g};" if start else f"{g} endRun;")
-                for g in map(text, ASCII)
+                for g in map(text, CHARS)
             ],
             feature=None,
         )
         context = f"{raw} {raw}'" if start else f"{raw}' {raw}"
         m.lookup(name + "Run", [f"ignore sub {context}; sub {raw}' lookup {name};"])
-    m.lookup("Keys", [f"sub {raw} by {group(m.mark(key(c)) for c in ASCII)};"])
-    m.chars = m.array("literal", len(BODY))
-    # Scan quoted bytes before interpreting spaces, operators or keywords.
-    inside = group(["openString", *m.chars])
-    quote = key('"')
-    m.mark("openString")
-    m.mark("closeString")
-    m.lookup(
-        "Strings",
-        [
-            f"sub {inside} {quote}' by closeString;",
-            f"sub {inside} {group(map(key, BODY))}' by {group(m.chars)};",
-            f"sub {quote}' by openString;",
-        ],
-    )
+    m.lookup("Keys", [f"sub {raw} by {group(m.mark(key(c)) for c in CHARS)};"])
+    scan(m)
     m.lookup(
         "Symbols",
-        [
-            f"sub {key(c)} {key(c)} by {m.mark(n)};"
-            for c, n in [("-", "tape"), ("=", "equal"), (".", "concat")]
-        ],
+        [f"sub {key(c)} {key(c)} by {m.mark(n)};" for c, n in [("=", "equal"), (".", "concat")]],
     )
+    m.lookup("NotEqual", [f"sub {key('~')} {key('=')} by {m.mark('unequal')};"])
     events = [m.mark("raw" + str(i)) for i in SLOTS]
     m.lookup(
         "Tape", [f"sub {group(['tape', *events])} {key(c)}' by {e};" for c, e in zip("ABC", events)]
@@ -69,7 +56,9 @@ def lex(m):
     def word(s):
         return " ".join([key(s[0])] + [tail[(LETTERS + digits).index(c)] for c in s[1:]])
 
-    m.lookup("Keywords", [f"sub {word(s)} by {m.mark('kw' + s)};" for s in WORDS + NAMES])
+    m.lookup(
+        "Keywords", [f"sub {word(s)} by {m.mark('kw' + s)};" for s in WORDS + NAMES + KEYWORDS]
+    )
     m.lookup("Space", [f"sub {key(' ')} by NULL;", "sub afterNumber by NULL;"])
 
 
@@ -118,7 +107,12 @@ def expression(m):
 
 def reveal(m):
     m.lookup(
-        "Print", ["sub expr by action;", "sub beginRun by " + " ".join(map(text, "ERROR")) + ";"]
+        "Print",
+        [
+            "sub expr by action;",
+            "sub failed by " + " ".join(map(text, "ASSERT")) + ";",
+            "sub beginRun by " + " ".join(map(text, "ERROR")) + ";",
+        ],
     )
     m.lookup(
         "Reveal",
@@ -134,6 +128,7 @@ if __name__ == "__main__":
     machine = Machine()
     lex(machine)
     expression(machine)
+    execute(machine)
     components(machine)
     reveal(machine)
     machine.make()

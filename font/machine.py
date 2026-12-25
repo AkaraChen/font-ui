@@ -64,6 +64,15 @@ class Machine:
         from column import artwork
 
         artwork(font)
+        from loadfile import SPACE
+
+        for c in SPACE:
+            glyph = text(c)
+            font["glyf"][glyph] = TTGlyphPen(None).glyph()
+            font["hmtx"][glyph] = (0, 0)
+            for table in font["cmap"].tables:
+                if table.isUnicode():
+                    table.cmap[ord(c)] = glyph
         for name in self.hidden:
             assert name not in font["glyf"], name
             font["glyf"][name] = TTGlyphPen(None).glyph()
