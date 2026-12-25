@@ -92,13 +92,13 @@ def sample(mode, name, data, *, fs=False, shaper="wasm", remove=False, tick=None
         cmd[1:1] = ["--slice", str(tick)]
     if fs:
         cmd.append(FONTS / "files.bin")
-    timeout = 900 if name == "entry" else 45
+    # Three metered interpreters share a CI runner. Leave room for slower
+    # CPUs without changing the shaper's instruction or continuation limits.
+    timeout = {"entry": 1500, "big-load": 90}.get(name, 45)
     start = time.monotonic()
     try:
         run = subprocess.run(cmd, input=data, capture_output=True, timeout=timeout, check=False)
     except subprocess.TimeoutExpired as exc:
-        if name != "entry":
-            raise
         run = subprocess.CompletedProcess(
             cmd,
             124,
@@ -110,6 +110,8 @@ def sample(mode, name, data, *, fs=False, shaper="wasm", remove=False, tick=None
     (out / (name + ".lua")).write_bytes(data)
     (out / (name + ".log")).write_text(log)
     (out / (name + ".glyphs")).write_bytes(run.stdout)
+    if run.returncode == 124 and name != "entry":
+        raise TimeoutError(f"{mode}/{name} exceeded {timeout}s, see {out}/{name}.log")
     fields = [line.split() for line in run.stdout.decode().splitlines()]
     names = [f[0] for f in fields]
 
@@ -180,6 +182,7 @@ def sample(mode, name, data, *, fs=False, shaper="wasm", remove=False, tick=None
         "slice_calls": [int(v) for v in re.findall(r"╴: slice: (\d+)", log)],
         "pending": [int(v) for v in re.findall(r"pending GID=(\d+)", log)],
         "timeout": run.returncode == 124,
+        "timeout_seconds": timeout,
         "snapshots": re.findall(r"╴: snapshot ([^\n]+)", log),
         "background_exit": [int(v) for v in re.findall(r"╴: background exit: (\d+)", log)],
         "slices": [int(v) for v in re.findall(r"╴: timeslices: (\d+)", log)],

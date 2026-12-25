@@ -62,7 +62,8 @@ jobs:
   wasm-shaper:
     name: Wasm shaper controls
     runs-on: ubuntu-24.04
-    timeout-minutes: 35
+    # Allow for setup and artifact upload around the parallel 25-minute entries.
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
         with:
