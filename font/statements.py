@@ -6,6 +6,7 @@ assertion failure or advance the cursor. An incomplete prefix remains ERROR.
 
 from string import digits
 
+import functions
 import parallel
 from blocks import blocks, tables
 from components import NAMES
@@ -17,6 +18,12 @@ from randomstate import randomseed
 from system_values import CLOCKS, clock_calls, display_time
 
 VARIABLES = [
+    "outer",
+    "inner",
+    "round",
+    "identity",
+    "wrap",
+    "scale",
     "Message",
     "Show",
     "Check",
@@ -72,7 +79,6 @@ def locals_and_constants(m, names, values):
     # After the UI recognizer, unmatched chunks can use ordinary scalar
     # locals. Keep the two string classes distinct only for comparisons with
     # the built-in version. Equality of two other strings stays unsupported.
-    m.lookup("UndoPrefix", ["sub beginRun p0' by kwlocal;"])
     prefix = m.mark("scalarQuote")
     m.lookup(
         "StringArgument",
@@ -180,7 +186,7 @@ def operators(m, values, false, clocks):
     return reduce
 
 
-def scalars(m, head, procedure, layout):
+def scalars(m, head, procedure, layout, closures):
     false = ["kwnil", "kwfalse"]
     true = ["kwtrue", *map(key, digits), m.mark("stringVersion"), m.mark("stringOther")]
     true.extend([m.mark("debugTable"), m.mark("argvTable")])
@@ -212,7 +218,8 @@ def scalars(m, head, procedure, layout):
     reduce = operators(m, values + layout[-1], false, clocks)
     declared, targets, reads = environment(m)
     reduce("Literal")
-    defs, registers = locals_and_constants(m, head, values)
+    defs, registers = locals_and_constants(m, head, values + closures)
+    m.lookup("BoundCall", [f"sub {group(closures)}' lookup CallInner;"])
     reduce("Local")
     stored = commit(m, values, targets, reads, false)
     cells = parallel.resolve(m, layout)
@@ -231,10 +238,11 @@ def execute(m):
     head = [*map(key, LETTERS), *["kw" + n for n in NAMES + VARIABLES]]
     blocks(m)
     procedure, body = procedures(m, head)
+    closures, fncode = functions.functions(m, head)
     rng = randomseed(m)
     layout = parallel.declare(m, head)
     true, false, defs, registers, cells, (declared, targets, stored) = scalars(
-        m, head, procedure, layout
+        m, head, procedure, layout, closures
     )
     ready += ["execLocalValue", "execJoin", "execPrint", "execBlock"]
     tail = m.array("tail", len(LETTERS + digits))
@@ -245,7 +253,8 @@ def execute(m):
         rules.append(f"sub {group(prev)} {group(inputs)}' {after} by {state};")
 
     ready.extend(["execStored", "execSeeded", "execFmtEnd", "execBlockEnd"])
-    ready.extend(["execSaved", "execBound"])
+    ready.extend(["execSaved", "execBound", "execFunction"])
+    functions.enter(advance, ready, fncode)
     parallel.statements(advance, ready, cells)
     advance(ready, ["procedure"], "execDefinition")
     code = m.array("execCode", len(body))

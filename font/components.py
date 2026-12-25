@@ -102,7 +102,13 @@ def parse(m):
         name = name or f"p{len(states)}"
         if name not in states:
             states[name] = m.array(name + "_", len(keys)) if len(keys) > 1 else [m.mark(name)]
-        rules.append(f"sub {group(before)} {group(keys)}' by {group(states[name])};")
+        # Do not consume a shared "local function" prefix until the
+        # component-specific state declaration is visible. Ordinary local
+        # functions must still reach the file evaluator with names intact.
+        follows = ""
+        if before == ["beginRun"]:
+            follows = f"kwfunction {group(identifiers)} k40 {group(identifiers)} k41 kwlocal {group(identifiers)} k61"
+        rules.append(f"sub {group(before)} {group(keys)}' {follows} by {group(states[name])};")
         return states[name]
 
     def seq(before, *tokens):
