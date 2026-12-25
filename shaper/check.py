@@ -340,6 +340,10 @@ def check(mode):
         assert (
             r["returned"][-1] == "@stdin" and "testing date/time" in (out / "files.log").read_text()
         )
+        if mode != "complete":
+            transcript = (out / "files.log").read_text()
+            assert "pipe nonblocking: 1" in transcript and "pipe short write: 65432" in transcript
+            assert r["child_assert_calls"] == r["child_assert_returns"] == 2
         big = Path("dist/complete/suite/big.lua").read_bytes().splitlines(True)[:22]
         results["big-load"] = r = sample(mode, "big-load", b"".join(big), tick=262144)
         assert r["lua_status"] == 0 and r["assert_returns"] == 1

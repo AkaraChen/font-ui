@@ -4,8 +4,10 @@
 #include "command.h"
 #include "lua.h"
 #include <errno.h>
+#include <fcntl.h>
 #include <setjmp.h>
 #include <signal.h>
+#include <stdarg.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -136,10 +138,59 @@ static void dispose(void) {
 /* A synchronous pipeline uses a private, unlinked file as its spool.
  * Complete a reader before returning it, and run a writer at pclose. */
 static struct {
-  FILE *pipe;
+  FILE *pipe, *spool;
   char *command;
-  int status;
+  int status, flags;
+  size_t written;
 } foreground;
+
+/* File descriptors here belong only to the per-shape virtual pipe.
+ * ltests.c uses the ordinary fileno / F_GETFL / F_SETFL sequence. */
+int pipe_fileno(FILE *stream) {
+  if (stream && stream == foreground.pipe)
+    return 3;
+  errno = EBADF;
+  return -1;
+}
+
+int pipe_fcntl(int fd, int command, ...) {
+  if (fd != 3 || !foreground.pipe) {
+    errno = EBADF;
+    return -1;
+  }
+  if (command == F_GETFL)
+    return foreground.flags;
+  if (command == F_SETFL) {
+    va_list ap;
+    va_start(ap, command);
+    foreground.flags = va_arg(ap, int);
+    va_end(ap);
+    debugprint1("pipe nonblocking", !!(foreground.flags & O_NONBLOCK));
+    return 0;
+  }
+  errno = EINVAL;
+  return -1;
+}
+
+static ssize_t send_bytes(void *ptr, const char *bytes, size_t count) {
+  size_t available = count;
+  if (foreground.flags & O_NONBLOCK) {
+    size_t capacity = 65536;
+    size_t space =
+        foreground.written < capacity ? capacity - foreground.written : 0;
+    if (available > space)
+      available = space;
+  }
+  size_t sent = fwrite(bytes, 1, available, foreground.spool);
+  foreground.written += sent;
+  if (available < count) {
+    debugprint1("pipe short write", sent);
+    errno = EAGAIN;
+    if (!sent)
+      return -1;
+  }
+  return sent;
+}
 
 static FILE *open_foreground(const char *command, int write) {
   FILE *pipe = tmpfile();
@@ -147,10 +198,17 @@ static FILE *open_foreground(const char *command, int write) {
     return NULL;
   if (write) {
     foreground.command = strdup(command);
-    if (!foreground.command) {
-      fclose(pipe);
+    foreground.spool = pipe;
+    pipe = fopencookie(NULL, "w", (cookie_io_functions_t){.write = send_bytes});
+    if (!pipe || !foreground.command) {
+      if (pipe)
+        fclose(pipe);
+      fclose(foreground.spool);
+      free(foreground.command);
+      memset(&foreground, 0, sizeof foreground);
       return NULL;
     }
+    foreground.flags = O_WRONLY;
   } else {
     FILE *parent = stdout;
     stdout = pipe;
@@ -205,16 +263,18 @@ FILE *job_open(const char *command, const char *mode) {
 int job_close(FILE *pipe) {
   if (pipe && pipe == foreground.pipe) {
     int status = foreground.status;
+    int error = fclose(pipe);
     if (foreground.command) {
-      rewind(pipe);
+      rewind(foreground.spool);
       FILE *parent = stdin;
-      stdin = pipe;
+      stdin = foreground.spool;
       status = system(foreground.command);
       stdin = parent;
+      error |= fclose(foreground.spool);
       free(foreground.command);
     }
     memset(&foreground, 0, sizeof foreground);
-    if (fclose(pipe))
+    if (error)
       return -1;
     errno = 0;
     return status;

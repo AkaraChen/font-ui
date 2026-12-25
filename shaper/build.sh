@@ -26,6 +26,7 @@ build() {
   for f in "$src"/*.c; do
     case ${f##*/} in
       lua.c|luac.c) continue;;
+      ltests.c) if [[ $jobs ]]; then continue; fi;;
       lstrlib.c|lauxlib.c|lgc.c|llex.c|ltablib.c) if [[ $jobs ]]; then f="$dir/${f##*/}"; fi;;
       lvm.c|lbaselib.c) f="$dir/${f##*/}";;
     esac
@@ -35,6 +36,13 @@ build() {
   if [[ $mode == internal-c99 ]]; then extra+=(-DFONTUI_C99); fi
   local libs=dist/$mode/suite/libs
   local flags=(-Oz -DFONTUI_MEMORY="$memory" -Ishaper -I"$src" -DLUA_USER_H='"fixture.h"' "${extra[@]}")
+  if [[ $jobs && $mode != complete ]]; then
+    # Only the test library needs POSIX file flags. Leave the Lua core's
+    # non-POSIX C library configuration unchanged.
+    emcc "${flags[@]}" -sWASM_LEGACY_EXCEPTIONS -sSUPPORT_LONGJMP=wasm -DLUA_USE_POSIX -Dfileno=pipe_fileno -Dfcntl=pipe_fcntl \
+      -c "$src/ltests.c" -o "$dir/testlib.o"
+    files+=("$dir/testlib.o")
+  fi
   emcc "${flags[@]}" -Dluaopen_lib2=luaopen_version2 -c "$libs/lib22.c" -o "$dir/version2.o"
   emcc "${flags[@]}" -DLUA_USE_DLOPEN -DLUA_READLINELIB='"stdio-readline"' \
     -Wl,--wrap=dlopen,--wrap=dlclose,--wrap=dlsym,--wrap=dlerror \

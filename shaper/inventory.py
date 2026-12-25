@@ -61,6 +61,8 @@ NO_TEST_C = [
 def inventory(entry, probe_status, log, mode):
     files = {name: {"origin": [], "entered": 0, "returned": 0, "skips": []} for name in FILES}
     active = None
+    nonblocking = False
+    short_writes = []
     checkpoint = None
     skips, gaps, entered, completed = [], [], [], []
     final = False
@@ -71,6 +73,11 @@ def inventory(entry, probe_status, log, mode):
         origin = re.fullmatch(r"origin (file|dump|reload) @(.+)", event)
         if origin and origin[2] in files:
             files[origin[2]]["origin"].append(origin[1])
+        if active == "files.lua":
+            if event == "pipe nonblocking: 1":
+                nonblocking = True
+            if short := re.fullmatch(r"pipe short write: (\d+)", event):
+                short_writes.append(int(short[1]))
         if event == "origin capacity exceeded":
             gaps.append(event)
         chunk = re.fullmatch(r"root (enter|return) @(.+)", event)
@@ -131,6 +138,10 @@ def inventory(entry, probe_status, log, mode):
         gaps.append("incomplete or unexpected skip inventory")
     if mode != "complete" and (probe_status != 0 or not files["code.lua"].get("assert_calls")):
         gaps.append("missing internal probe or opcode assertions")
+    if mode != "complete" and not (nonblocking and short_writes):
+        gaps.append("nonblocking write branch not observed")
+    if not {"libs/lib1.so", "libs/lib11.so", "libs/lib2-v2.so"}.issubset(entry["libraries"]):
+        gaps.append("missing C library loads")
     if not final or "@stdin" not in entry["returned"]:
         gaps.append("missing final OK or entry return")
     if entry["lua_status"] != 0 or entry["host_exit"] != 0:
@@ -143,6 +154,8 @@ def inventory(entry, probe_status, log, mode):
         "not_observed": [name for name in FILES if name not in entered],
         "skips": skips,
         "final_ok": final,
+        "nonblocking": nonblocking,
+        "short_writes": short_writes,
         "gaps": gaps,
         "linked_C_libraries_opened": sorted(set(entry["libraries"])),
         "internal_probe_status": probe_status,
