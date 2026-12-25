@@ -30,13 +30,13 @@ build() {
   done
   if [[ $mode == internal ]]; then extra+=(-DFONTUI_INTERNAL); fi
   local libs=dist/$mode/suite/libs
-  local flags=(-Oz -Ishaper -I"$src" -DLUA_USER_H='"fixture.h"' "${extra[@]}")
+  local flags=(-Oz -DFONTUI_MEMORY="$memory" -Ishaper -I"$src" -DLUA_USER_H='"fixture.h"' "${extra[@]}")
   emcc "${flags[@]}" -Dluaopen_lib2=luaopen_version2 -c "$libs/lib22.c" -o "$dir/version2.o"
   emcc "${flags[@]}" -DLUA_USE_DLOPEN -DLUA_READLINELIB='"stdio-readline"' \
     -Wl,--wrap=dlopen,--wrap=dlclose,--wrap=dlsym,--wrap=dlerror \
     -Wl,--wrap=fopen,--wrap=freopen,--wrap=tmpnam,--wrap=tmpfile,--wrap=remove,--wrap=rename \
     -Wl,--wrap=system,--wrap=getenv,--wrap=exit \
-    -I"$out/hb/src" "${files[@]}" shaper/{shape,virtual,command,cli,modules}.c \
+    -I"$out/hb/src" "${files[@]}" shaper/{shape,virtual,command,cli,modules,heap}.c \
     "$libs"/lib{1,11,2,21}.c "$dir/version2.o" \
     -sWASM_LEGACY_EXCEPTIONS -sSUPPORT_LONGJMP=wasm -sERROR_ON_UNDEFINED_SYMBOLS=0 \
     -sFILESYSTEM=0 -sSTACK_SIZE=524288 -sINITIAL_MEMORY="$memory" -sABORTING_MALLOC=0 \
@@ -53,6 +53,10 @@ build() {
     wasm-as --all-features --disable-compact-imports "$dir/jobs.wat" -o "$dir/linked.wasm"
   fi
   wasm-dis "$dir/linked.wasm" -o "$dir/final.wat"
+  if grep -Eq '\(memory\.(size|grow)' "$dir/final.wat"; then
+    echo "expected fixed, private libc heap extent" >&2
+    exit 1
+  fi
   grep -E '^ \((import|export)' "$dir/final.wat" > "$dir/imports.log"
   python3 shaper/pack.py "$dir/linked.wasm" "$dir/experiment.ttf" "$dir/without.ttf"
   sha256sum "$dir"/{experiment.ttf,without.ttf,linked.wasm}
