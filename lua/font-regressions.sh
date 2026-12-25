@@ -19,5 +19,6 @@ python3 tests/font_parallel.py
 python3 tests/font_functions.py
 python3 tests/font_fraction.py
 python3 tests/font_branch.py
+python3 tests/font_division.py
 python3 tests/precedence.py
 python3 tests/font_seed.py

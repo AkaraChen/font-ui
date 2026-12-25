@@ -287,6 +287,8 @@ def execute(m):
     rules.append(
         f"sub {group(['execPrintArgs', *numout])} {group(map(key, digits))}' by {group(numout)};"
     )
+    advance(numout, ["printFloat"], "execOut46")
+    rules.append(f"sub execOut46 {group(map(key, digits))}' by {group(numout)};")
     advance(numout, [key(")")], "execPrint")
     outputs = m.array("execScalar", len(printable))
     rules.append(f"sub execPrintArgs {group(printable)}' by {group(outputs)};")
@@ -366,7 +368,7 @@ def execute(m):
     # Limit direct decimal printing to the same width as the integer
     # comparisons. Longer literals can lose precision in Lua.
     decimal = group(map(key, digits))
-    m.lookup("PrintWidth", [f"sub kwprint k40 {decimal}' " + (decimal + " ") * 4 + "by bad;"])
+    m.lookup("PrintWidth", [f"sub kwprint k40 {decimal}' " + (decimal + " ") * 7 + "by bad;"])
     m.lookup("Execute", rules)
     # First token beyond the consumed prefix carries its source cluster.
     states = [g for g in m.hidden if g.startswith("exec")]

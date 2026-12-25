@@ -43,7 +43,7 @@ for op, label in [("<", "lt"), (">", "gt"), ("==", "eq"), ("~=", "ne")]:
                 failures.append((source.name, status, actual["stdout"], expected))
 print("branch differences", len(failures), failures[:3])
 assert not failures
-for value in ["99999", "false", "1.5"]:
+for value in ["99999999", "false", "1.5"]:
     path = OUT / "unsupported.lua"
     path.write_text(
         f"local function f(n) if n < 2 then return n else return false end end print(f({value}))"
