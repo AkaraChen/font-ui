@@ -70,7 +70,7 @@ def shape(path, face, output, entropy=None, clocks=None):
         "entropy": entropy,
         "clocks": clocks,
         "state_and_seeds": words,
-        "assertions_passed": markers.count("execAssert"),
+        "assertions_passed": markers.count("execAssert") + markers.count("execArmAssert"),
         "missing": markers.count(".notdef"),
         "stop_byte": cursor,
     }

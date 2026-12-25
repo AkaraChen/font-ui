@@ -63,6 +63,10 @@ def lex(m):
     m.lookup(
         "Keywords", [f"sub {word(s)} by {m.mark('kw' + s)};" for s in WORDS + NAMES + KEYWORDS]
     )
+    # A ligature can match a prefix (e.g. do in dofile). Unknown words
+    # must stay identifiers, particularly during delimiter pairing.
+    words = ["kw" + s for s in WORDS + NAMES + KEYWORDS]
+    m.lookup("WholeWord", [f"sub {group(words)}' {group(tail)} by {m.mark('unknownWord')};"])
     m.lookup("Space", [f"sub {key(' ')} by NULL;", "sub afterNumber by NULL;"])
 
 

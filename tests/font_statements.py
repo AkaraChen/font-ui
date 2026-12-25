@@ -112,3 +112,15 @@ check("clock-missing", "local now = os.clock() assert(now)", "incomplete")
 path = OUT / "clock-false.lua"
 path.write_text("local old = os.time() local new = old assert(old ~= new)")
 assert shape(path, FACE, path.with_suffix(".json"), clocks=(0, 100)) == "assertion failed"
+
+check("block-nested", "do do if true then assert(0) end end end", "completed")
+check("block-false", "do do if true then assert(false) end end end", "assertion failed")
+check("block-prefix", "do if false then dofile('other') end assert(true) end", "completed")
+check("block-keyword", "do if false then iffy() ending() functionName() end end", "completed")
+check("block-broken", "do do assert(true) end", "incomplete")
+check(
+    "table", "local a={} local b={} local c=a assert(a~=b) assert(c==a) assert(#c==0)", "completed"
+)
+check("table-same", "local a={} local b={} assert(a==b)", "assertion failed")
+check("table-length", "do local list={} assert(#list == 1) end", "assertion failed")
+check("table-overflow", "local a={} local b={} local c={} local d={} local e={}", "incomplete")

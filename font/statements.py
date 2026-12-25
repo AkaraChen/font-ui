@@ -6,6 +6,7 @@ assertion failure or advance the cursor. An incomplete prefix remains ERROR.
 
 from string import digits
 
+from blocks import blocks, tables
 from components import NAMES
 from decimal_output import fmt_rules, render_format
 from environment import WORDS, commit, environment
@@ -14,6 +15,10 @@ from randomstate import randomseed
 from system_values import CLOCKS, clock_calls, display_time
 
 VARIABLES = [
+    "msgs",
+    "list",
+    "items",
+    "tmp",
     "initclock",
     "lastclock",
     "walltime",
@@ -89,7 +94,7 @@ def locals_and_constants(m, names, values):
         m.lookup(
             f"Load{i}",
             [f"sub {cell} {name}' lookup ReadAtom{j};" for j, cell in enumerate(cells)],
-            [name, decl, *cells],
+            [name, decl, *cells, "closeDo"],
             feature=None,
         )
         reads.append(f"sub {name}' lookup Load{i};")
@@ -143,6 +148,7 @@ def operators(m, values, false, clocks):
         higher += ops
 
     def reduce(stage):
+        m.lookup(stage + "Length", ["sub k35' lookup EmptySize;"])
         for i in range(8):
             m.lookup(f"{stage}Not{i}", [f"sub kwnot' lookup Unary {group(values)}';"])
         for name, ops in levels:
@@ -161,12 +167,15 @@ def scalars(m, head):
     true.extend([m.mark("debugTable"), m.mark("argvTable")])
     clocks = clock_calls(m)
     true.extend(clocks)
+    refs = tables(m)
+    true.extend(refs)
     # A handle can be stored, copied, and tested for identity. Calling
     # the garbage collector requires a heap and remains unsupported.
     gc = m.mark("collector")
     m.lookup("GCRef", [f"sub k61 kwcollectgarbage' by {gc};"])
     true.append(gc)
     values = false + true
+    m.lookup("EmptySize", [f"sub k35 {ref} by k48;" for ref in refs], feature=None)
     reduce = operators(m, values, false, clocks)
     declared, targets, reads = environment(m)
     reduce("Literal")
@@ -182,6 +191,7 @@ def execute(m):
     # format. Reject a second use before it can silently reuse old bits.
     for token in ("kwrandomseed", "kwformat"):
         m.lookup("Limit" + token, [f"sub {token} {token}' by bad;"], [token])
+    blocks(m)
     rng = randomseed(m)
     ready = ["beginRun", "execWildcard", "execDeclared", "execAssert", "execSemi"]
     head = [*map(key, LETTERS), *["kw" + n for n in NAMES + VARIABLES]]
@@ -206,11 +216,6 @@ def execute(m):
     advance(["execGlobal", "execMore"], head + declared, "execDeclared")
     advance(["execDeclared"], tail, "execDeclared")
     advance(["execDeclared"], [key(",")], "execMore")
-    # Match an innermost do/end pair. Do not silently finish a truncated
-    # do block or let an unmatched end terminate an ordinary statement.
-    delimiters = ["kwdo", "kwend", "kwif", "kwfunction", m.mark("closeDo")]
-    m.lookup("DoEnd", ["sub kwdo kwend' by closeDo;"], delimiters)
-    m.lookup("DoStart", [f"sub kwdo' closeDo by {m.mark('openDo')};"], delimiters)
     advance(ready, ["openDo"], "execBlock")
     advance(ready, ["closeDo"], "execBlockEnd")
     advance(ready, ["kwprint"], "execWrite")
@@ -254,19 +259,31 @@ def execute(m):
     advance(["execFalse"], ["kwthen"], "execSkip")
     advance(["execSkip"], ["kwend"], "execJoin")
     advance(["execSkip"], ["kwelse"], "execThen")
-    advance(["execThen"], targets, "execArmField")
+    advance(["execThen", "execArmAssert"], targets, "execArmField")
     advance(["execArmField"], [key("=")], "execArmPut")
     advance(["execArmPut"], stored, "execThen")
-    advance(["execThen"], ["kwelse"], "execSkip")
-    excluded = {"endRun", "kwend", "kwif", "kwelse", "kwdo", "kwfunction", "kwlocal", *targets}
+    advance(["execThen", "execArmAssert"], ["kwelse"], "execSkip")
+    excluded = {
+        "endRun",
+        "openDo",
+        "closeDo",
+        "kwend",
+        "kwif",
+        "kwelse",
+        "kwdo",
+        "kwfunction",
+        "kwlocal",
+        *targets,
+    }
     advance(["execSkip"], [g for g in m.hidden if g not in excluded], "execSkip")
     advance(["execTrue"], ["kwthen"], "execThen")
-    advance(["execThen"], ["kwassert"], "execTest")
+    advance(["execThen", "execArmAssert"], ["kwassert"], "execTest")
     advance(["execTest"], [key("(")], "execTestArg")
     advance(["execTestArg"], false, "execFalsy")
     advance(["execTestArg"], true, "execTestTrue")
-    advance(["execTestTrue"], [key(")")], "execThen")
-    advance(["execThen"], ["kwend"], "execJoin")
+    advance(["execTestTrue"], [key(")")], "execArmAssert")
+
+    advance(["execThen", "execArmAssert"], ["kwend"], "execJoin")
     advance(ready, [key(";")], "execSemi")
     advance(ready, ["kwassert"], "execCall")
     advance(["execCall"], [key("(")], "execArg")
