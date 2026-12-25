@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>只用字体运行 Lua</title>
+<style>
+@font-face { font-family: LuaUI; src: url(fonts/LuaUI.woff2) }
+body { margin: 6vw auto; padding: 0 24px; max-width: 780px; color: #192335; font: 16px/1.6 system-ui }
+code { display: block; color: #425570; overflow-wrap: anywhere }
+pre { font: 22px/3.5 LuaUI; font-feature-settings: 'calt', 'ss01'; margin: 10px 0 30px }
+</style>
+<h1>直接排印 Lua</h1>
+<p>这一页没有脚本。同一行源码分别使用系统等宽字体与 LuaUI 排版。</p>
+<code>return Button{label="Score "..(2+3)}</code>
+<pre>return Button{label="Score "..(2+3)}</pre>
+<code>return Button { label = "Try++ " .. (7 * 8) }</code>
+<pre>return Button { label = "Try++ " .. (7 * 8) }</pre>
+<code>return Button{label="Bad "..(1-2)}</code>
+<pre>return Button{label="Bad "..(1-2)}</pre>
+</html>
