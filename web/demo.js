@@ -10,27 +10,27 @@ let dsl = initial,
 const xml = new XMLSerializer()
 function commit(root) {
   const next = xml.serializeToString(root)
-  if (dsl !== next) {
+  if (dsl !== next || (mode === 'live' && ui.dsl !== next)) {
+    render(next)
     dsl = next
-    render()
   }
 }
 function message(s) {
   $('#message').textContent = s
 }
 
-function render() {
-  const { text, fields, pad } = compile(dsl)
+function render(source = dsl) {
+  const { text, fields, pad } = compile(source)
   const target = mode === 'live' ? ui : plain
   if ($('#view').firstChild !== target) $('#view').replaceChildren(target)
-  if (target === ui) ui.dsl = dsl
+  if (target === ui) ui.dsl = source
   else {
     plain.textContent = text
     plain.className = mode === 'off' ? 'portable off' : 'portable'
     plain.style.fontVariationSettings = '"PADX" ' + pad
   }
   $('#source').replaceChildren(
-    ...dsl.split('\n').map((line) => {
+    ...source.split('\n').map((line) => {
       const row = document.createElement('div')
       for (const part of line.split(/(<\/?\w+|"[^"]*")/g)) {
         if (!part) continue
@@ -59,7 +59,8 @@ function render() {
 
 // Application state consists of the XML string. Validation and submission policy live here.
 ui.addEventListener('ui-action', ({ detail: e }) => {
-  const form = parse(dsl)
+  // An external writer may have supplied a newer valid DSL since the last action.
+  const form = parse(ui.dsl)
   const field = (id) => Array.from(form.children).find((n) => n.getAttribute('id') === id)
   const el = field(e.id)
   if (e.action === 'focus') {

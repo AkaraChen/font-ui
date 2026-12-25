@@ -35,7 +35,13 @@ function entry(form, f, focused) {
   const state = f.error ? (focused ? 4 : 3) : focused ? 2 : hint ? 1 : 0
   const cap = 0x2510 + state * 2
   const cols = Math.max(2, Math.min(96, parseInt(f.cols || form.getAttribute('cols')) || 24))
-  const [a, b = a] = (form.getAttribute('selection') || '0').split(':').map(Number)
+  const [startOffset, endOffset = startOffset] = (form.getAttribute('selection') || '0')
+    .split(':')
+    .map(Number)
+  const length = (f.value || '').length
+  const clamp = (n) => Math.min(length, Math.max(0, Math.trunc(n) || 0))
+  const a = clamp(startOffset)
+  const b = Math.max(a, clamp(endOffset))
   const value = Array.from(hint || f.value || '')
   const offsets = [0]
   for (const ch of value) offsets.push(offsets.at(-1) + ch.length)
@@ -63,7 +69,7 @@ function entry(form, f, focused) {
     text += wide(ch) ? code(0x2530 + 2 * state) + ch + code(0x180 + state) : letter(ch)
     i++
   }
-  return { text: text + '━'.repeat(cols - used) + code(cap + 1), stops }
+  return { text: text + '━'.repeat(cols - used) + code(cap + 1), stops, selection: [a, b] }
 }
 
 export function compile(source) {
@@ -82,10 +88,12 @@ export function compile(source) {
     const from = text.length
     if (kind === 'input') text += '┆' + label(attrs.label) + '\n'
     const start = text.length
-    let stops = []
+    let stops = [],
+      selection
     if (kind === 'input') {
       const row = entry(form, attrs, focused)
       text += row.text
+      if (focused) selection = row.selection
       stops = row.stops.map(([offset, index]) => [start + offset, index])
     } else if (kind === 'button') {
       const cap = focused ? 0x251c : 0x251a
@@ -94,7 +102,17 @@ export function compile(source) {
       text +=
         code(0x2520 + (group ? 4 : 0) + (focused ? 2 : 0) + Number(checked)) + label(attrs.label)
     }
-    fields.push({ ...attrs, kind, checked, focused, from, start, end: text.length, stops })
+    fields.push({
+      ...attrs,
+      kind,
+      checked,
+      focused,
+      from,
+      start,
+      end: text.length,
+      stops,
+      selection,
+    })
     if (attrs.error) text += '\n┇' + label(attrs.error)
   }
   return { text, fields, pad: Math.min(100, Math.max(0, Number(form.getAttribute('pad')) || 0)) }

@@ -1,5 +1,30 @@
 import { compile } from './codec.js'
 
+// XML 1.0 excludes these individual UTF-16 units. The u flag keeps valid
+// surrogate pairs together. Adjust each endpoint against the original string.
+function readEdit(input, composing) {
+  const { value: raw, selectionStart, selectionEnd, selectionDirection } = input
+  let start = selectionStart
+  let end = selectionEnd
+  const value = raw.replace(
+    /[\u0000-\u0008\u000b\u000c\u000e-\u001f\ud800-\udfff\ufffe\uffff]/gu,
+    (_, offset) => {
+      if (offset < selectionStart) start--
+      if (offset < selectionEnd) end--
+      return ''
+    },
+  )
+  if (!composing && raw !== value) {
+    input.value = value
+    input.setSelectionRange(start, end, selectionDirection)
+  }
+  return { value, start, end }
+}
+
+function matchesSelection(input, selection) {
+  return selection && input.selectionStart === selection[0] && input.selectionEnd === selection[1]
+}
+
 export class FontUI extends HTMLElement {
   #text = document.createTextNode('')
   #run = document.createElement('span')
@@ -8,7 +33,8 @@ export class FontUI extends HTMLElement {
   #source = ''
   #layout
   #drag
-  #composing = false
+  #composing = null
+  #syncing = false
 
   constructor() {
     super()
@@ -31,6 +57,7 @@ export class FontUI extends HTMLElement {
   }
   connectedCallback() {
     this.replaceChildren(this.#bank, this.#run)
+    if (this.#layout) this.#sync(this.#layout.fields)
   }
   get dsl() {
     return this.#source
@@ -45,6 +72,7 @@ export class FontUI extends HTMLElement {
   }
 
   #emit(action, id, extra = {}) {
+    if (this.#syncing) return
     this.dispatchEvent(
       new CustomEvent('ui-action', { bubbles: true, detail: { action, id, ...extra } }),
     )
@@ -60,17 +88,24 @@ export class FontUI extends HTMLElement {
     }
     if (kind === 'input') {
       el.autocomplete = 'off'
-      const selection = () => ({ start: el.selectionStart, end: el.selectionEnd })
-      el.oninput = () => this.#emit('input', id, { value: el.value, ...selection() })
+      el.oninput = () => this.#emit('input', id, readEdit(el, this.#composing === el))
       el.oncompositionstart = () => {
-        this.#composing = true
+        this.#composing = el
       }
       el.oncompositionend = () => {
-        this.#composing = false
-        el.oninput()
+        this.#composing = null
+        const edit = readEdit(el, false)
+        const field = this.#layout.fields.find((f) => f.id === id)
+        if (field && (edit.value !== (field.value || '') || !matchesSelection(el, field.selection)))
+          this.#emit('input', id, edit)
       }
       el.onselectionchange = () => {
-        if (document.activeElement === el && !this.#composing) this.#emit('select', id, selection())
+        // selectionchange is queued and can arrive after the setter has returned.
+        if (el.matches(':focus') && this.#composing !== el) {
+          const field = this.#layout.fields.find((f) => f.id === id)
+          if (!matchesSelection(el, field?.selection))
+            this.#emit('select', id, { start: el.selectionStart, end: el.selectionEnd })
+        }
       }
       el.onkeydown = (e) => {
         if (e.key === 'Enter' && !e.isComposing) {
@@ -83,6 +118,27 @@ export class FontUI extends HTMLElement {
     return el
   }
   #sync(fields) {
+    this.#syncing = true
+    try {
+      this.#syncProxies(fields)
+      const field = fields.find((f) => f.focused)
+      const target = this.#proxies.get(field?.id)
+      if (!target) {
+        this.#bank.querySelector(':focus')?.blur()
+        return
+      }
+      if (!target.matches(':focus')) target.focus({ preventScroll: true })
+      if (
+        field.selection &&
+        this.#composing !== target &&
+        !matchesSelection(target, field.selection)
+      )
+        target.setSelectionRange(...field.selection)
+    } finally {
+      this.#syncing = false
+    }
+  }
+  #syncProxies(fields) {
     // Preserve the actual editable node, native selection and IME session across echoes.
     const live = new Set(fields.map((f) => f.id))
     for (const [id, p] of this.#proxies)
@@ -102,7 +158,7 @@ export class FontUI extends HTMLElement {
       el.setAttribute('aria-invalid', String(!!f.error))
       el.setAttribute('aria-description', f.error || f.hint || '')
       if (f.kind === 'input') {
-        if (el.value !== (f.value || '') && !this.#composing) el.value = f.value || ''
+        if (el.value !== (f.value || '') && this.#composing !== el) el.value = f.value || ''
       } else if (f.kind !== 'button') {
         if (f.group) el.name = this.#groupName + f.group
         el.checked = f.checked

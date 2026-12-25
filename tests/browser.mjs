@@ -1,3 +1,4 @@
+import { checkInput } from './input.mjs'
 import { chromium } from 'playwright'
 import { spawn, execFileSync } from 'node:child_process'
 import { once } from 'node:events'
@@ -172,6 +173,7 @@ try {
     assert.equal(await focus(), 'email')
     await page.locator('#reset').click()
   }
+  await checkInput(page, hit, compare)
   await page.setViewportSize({ width: 320, height: 900 })
   assert.ok(
     await page.evaluate(
