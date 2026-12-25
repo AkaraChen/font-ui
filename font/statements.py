@@ -238,9 +238,9 @@ def execute(m):
     head = [*map(key, LETTERS), *["kw" + n for n in NAMES + VARIABLES]]
     blocks(m)
     procedure, body = procedures(m, head)
-    closures, fncode = functions.functions(m, head)
     rng = randomseed(m)
     layout = parallel.declare(m, head)
+    closures, fncode = functions.functions(m, head)
     true, false, defs, registers, cells, (declared, targets, stored) = scalars(
         m, head, procedure, layout, closures
     )

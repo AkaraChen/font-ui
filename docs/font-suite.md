@@ -1,6 +1,6 @@
 # 在组件字体上执行 Lua 5.5.1 文件
 
-**尚未通过官方套件。** 在 f3d7381 上，原版 `all.lua` 完成第 85 行的第一个断言和第 87–88 行的局部绑定，停在第 91 行的局部函数定义。还未到第 158 行首次调用子文件。30 个子文件、C 测试库和字体内 testC 全都未执行。原生编译器和 Wasm 的验证范围见[单独记录](lua.md)。
+**尚未通过官方套件。** 原版 `all.lua` 完成第 85 行的第一个断言和第 87–88 行的局部绑定，进入第 91 行的局部函数定义，在第 96 行条件返回处中断。内层 round 的运算已被记录，原入口尚未调用它。还未到第 158 行首次调用子文件。30 个子文件、C 测试库和字体内 testC 全都未执行。原生编译器和 Wasm 的验证范围见[单独记录](lua.md)。
 
 ## 复现
 
@@ -31,6 +31,8 @@ python3 tests/font_suite.py dist/complete/suite/all.lua \
 - [语句](../font/statements.py)和[环境](../font/environment.py)使用与组件相同的词法流、标记过滤和代换机制。执行游标按源顺序推进。`execOut*` 到 `execPrint` 是一行输出，`execAssert`、`execArmAssert` 是已成功的断言，`assertionFailed` 会阻断后续语句。预先归约的词法单元本身不表示执行过。
 - [多变量声明](../font/parallel.py)先隔离所有右值，读取旧环境，再将新名字指向对应值。可存储函数身份，目前只实现部分调用。子集支持一组 2–8 项的等长列表、原子值和有限的名字。多返回值 `math.randomseed()` 另用两个寄存器。[对照测试](../tests/font_parallel.py)用两个独立的原生进程核对输出、行号及成功断言数，后者通过 [debug 返回钩子](../tests/count_assertions.lua) 直接计数。原生结果不进入排版输入。
 - [过程](../font/procedures.py)支持保存一个单参数全局函数的词法单元。调用时在调用点展开，替换布尔、nil 或一位数参数。只支持有限的语句和至多 48 个函数体单元。跨新的局部声明或块边界时拒绝展开。入口的 Message 只完成定义，尚未调用，动态字符串切片和表追加尚未实现。
+- [局部函数](../font/functions.py)支持一对嵌套的一元函数。内层函数可返回参数、捕获的外层参数或常量，外层可调用它或直接返回它。子函数名遮蔽外层形参时拒绝可能的递归引用。独立测试以同一函数分别捕获 1、5，改变内层形参和返回引用后与原生逐项对照。
+- [定点运算](../font/fraction.py)在内层函数中支持给参数加一个非负偏移并用 `%.1f` 格式化。实参为一位非负整数，偏移为一位整数加 1–5 位小数。整数平移不影响非半值的舍入方向，字体在记录偏移时处理小数进位，在调用时相加。精确半值可能受 binary64 误差影响，当前拒绝执行。测试覆盖 0.04999、0.05001 和跨整数进位。这一实现没有通用浮点数运算。
 - 其余边界包括有限标识符、三轮局部别名、八层配对、四个空表身份、一次随机播种、一次双 %d 格式化。布尔运算支持 not、比较、and、or 的有界归约。尚无完整 Lua 语法检查、作用域、短路副作用、数值类型、堆、调用栈、协程或 GC。小片段通过只代表列出的测试路径。
 
 ## 对照命令
@@ -39,6 +41,8 @@ python3 tests/font_suite.py dist/complete/suite/all.lua \
 python3 tests/precedence.py
 python3 tests/font_parallel.py
 python3 tests/font_procedures.py
+python3 tests/font_functions.py
+python3 tests/font_fraction.py
 python3 tests/font_seed.py
 npm run test:direct
 ```

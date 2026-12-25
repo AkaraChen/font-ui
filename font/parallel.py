@@ -65,6 +65,14 @@ def declare(m, head):
             [f"sub {label} {name}' lookup Slot{i};" for i, label in enumerate(column)],
             [name, *column, "closeDo"],
         )
+    # Bound library members are already known values. Resolve those
+    # references before parsing local functions that capture them.
+    for i, bank in enumerate(rhs):
+        m.lookup(
+            f"LibraryAlias{i}",
+            [f"sub {bank[inputs.index(f)]} {slots[i]}' by {f};" for f in methods],
+            [*bank, slots[i]],
+        )
     # All RHS occurrences were protected from the link pass. Re-expose
     # them now to the existing global and lexical environment.
     tags = m.array("rhsTag", LIMIT)

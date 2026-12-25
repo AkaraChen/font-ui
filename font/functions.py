@@ -7,6 +7,7 @@ carries the selected scalar in its result, never in the caller's name.
 
 from string import digits
 
+from fraction import apply_offset, offset
 from machine import group, key
 
 
@@ -76,11 +77,13 @@ def functions(m, names):
             for v, g in zip(atoms + [same, capture], child)
         ],
     )
-    m.lookup("OuterBody", [f"sub {group([head, *child])} kwreturn' by {m.mark('fnReturn')};"])
+    fixed = offset(m, names, formal)
+    bodies = child + fixed
+    m.lookup("OuterBody", [f"sub {group([head, *bodies])} kwreturn' by {m.mark('fnReturn')};"])
     m.lookup(
         "ChildReference",
         [
-            f"sub {f} k40 {group(formal)} childHead {group(child)} fnReturn {n}' by {ref};"
+            f"sub {f} k40 {group(formal)} childHead {group(bodies)} fnReturn {n}' by {ref};"
             for n, f in zip(names, inner)
         ],
     )
@@ -106,10 +109,18 @@ def functions(m, names):
             for g in [direct[terms.index(v if body == same else arg if body == capture else body)]]
         ],
     )
+    addition = m.array("fixedCode", len(fixed))
+    m.lookup(
+        "ForwardCall",
+        [
+            f"sub {c} fnReturn {ref} k40 {arg} k41 closeFunction by {v};"
+            for c, v in zip(fixed, addition)
+        ],
+    )
     target = m.mark("functionUse")
     for i, (ident, d) in enumerate(zip(names, outer)):
         m.lookup(f"LocalFn{i}", [f"sub {d} {ident}' by {target};"], [ident, d, "closeDo"])
-    allcode = direct + curry
+    allcode = direct + curry + addition
     instruction = m.array("unaryCall", len(allcode))
     m.lookup(
         "FunctionSite",
@@ -117,7 +128,7 @@ def functions(m, names):
         [*allcode, target],
     )
     invoke = []
-    for i, g in enumerate(instruction):
+    for i, g in enumerate(instruction[: -len(addition)]):
         for j, v in enumerate(atoms):
             if i < len(terms):
                 result = v if terms[i] == arg else terms[i]
@@ -126,6 +137,7 @@ def functions(m, names):
                 result = unary[j] if index == len(child) - 1 else unary[index]
             invoke.append(f"sub {g} k40 {v} k41 by {result};")
     m.lookup("CallOuter", invoke)
+    apply_offset(m, instruction[-len(addition) :])
     m.lookup(
         "CallInner",
         [
@@ -137,7 +149,7 @@ def functions(m, names):
     )
     m.lookup("ImmediateCall", [f"sub {group(unary)}' lookup CallInner;"])
     # Preserve the distinct declaration markers for the statement trace.
-    return unary, (outer, param, inner, formal, child, allcode)
+    return unary, (outer, param, inner, formal, bodies, allcode)
 
 
 def enter(advance, ready, code):
