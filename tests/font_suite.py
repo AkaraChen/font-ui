@@ -4,15 +4,30 @@ import argparse
 import hashlib
 import json
 import time
+from io import BytesIO
 from pathlib import Path
 
 import uharfbuzz as hb
+
+EXIT = {"completed": 0, "assertion failed": 1, "incomplete": 2}
+
+
+def sfnt(data):
+    if data[:4] != b"wOF2":
+        return data
+    from fontTools.ttLib import TTFont
+
+    font = TTFont(BytesIO(data), recalcTimestamp=False)
+    font.flavor = None
+    buf = BytesIO()
+    font.save(buf)
+    return buf.getvalue()
 
 
 def shape(path, face, output, entropy=None, clocks=None):
     program = path.read_bytes()
     data = face.read_bytes()
-    font = hb.Font(hb.Face(data))
+    font = hb.Font(hb.Face(sfnt(data)))
     b = hb.Buffer()
     b.add_utf8(program)
     b.guess_segment_properties()
@@ -40,6 +55,8 @@ def shape(path, face, output, entropy=None, clocks=None):
     stdout = ""
     chunk = ""
     for name in markers:
+        if name in ("assertionFailed", "unsupported"):
+            break
         if name.startswith("execOut"):
             chunk += chr(int(name[7:]))
         if name == "execPrint":
@@ -55,7 +72,7 @@ def shape(path, face, output, entropy=None, clocks=None):
         (pos for pos, name, _ in glyphs if name in ("unsupported", "assertionFailed")), None
     )
     result = "incomplete"
-    if "assertionFailed" in markers:
+    if markers[:6] == [f"u{ord(c):04X}" for c in "ASSERT"] and "assertionFailed" in markers:
         result = "assertion failed"
     elif markers and markers[0] == "complete" and markers[-1] == "execDone":
         result = "completed"
@@ -66,6 +83,7 @@ def shape(path, face, output, entropy=None, clocks=None):
         "font_sha256": hashlib.sha256(data).hexdigest(),
         "ms": round(elapsed, 3),
         "status": result,
+        "exit": EXIT[result],
         "stdout": stdout,
         "entropy": entropy,
         "clocks": clocks,
@@ -92,4 +110,4 @@ if __name__ == "__main__":
     p.add_argument("--clocks", type=int, nargs=2, metavar=("CPU_SECONDS", "EPOCH_SECONDS"))
     args = p.parse_args()
     result = shape(args.source, args.font, args.out, args.entropy, args.clocks)
-    raise SystemExit({"completed": 0, "assertion failed": 1, "incomplete": 2}[result])
+    raise SystemExit(EXIT[result])

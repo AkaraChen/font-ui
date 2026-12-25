@@ -3,7 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 suite=dist/complete/suite
-[[ -f $suite/all.lua ]] || bash lua/build.sh --test
+[[ -f $suite/all.lua && -x dist/complete/src/lua ]] || bash lua/build.sh --test
 out=test-results/suite
 mkdir -p "$out"
 run() { python3 tests/font_suite.py "$1" --out "$out/$2.json"; }
@@ -18,4 +18,4 @@ python3 tests/font_procedures.py
 python3 tests/font_parallel.py
 python3 tests/precedence.py
 python3 tests/font_seed.py
-python3 tests/font_suite.py "$suite/all.lua" --out "$out/all.json" --entropy 3212510771 4294967295 --clocks 0 1798214400
+python3 tests/font_entry.py
