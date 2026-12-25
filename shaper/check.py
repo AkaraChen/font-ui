@@ -1,0 +1,223 @@
+"""Reproduce the two shaper controls and retain the actual suite failures.
+
+This runner never calls a Lua executable. Inputs go to hb_shape_full.
+Use --suite to propagate the failure of the official entry to the shell.
+"""
+
+import argparse
+import hashlib
+import json
+import re
+import shutil
+import subprocess
+from pathlib import Path
+
+from fontTools.ttLib import TTFont
+
+BASE = Path("dist/shaper")
+OUT = Path("test-results/shaper")
+ENTRY = Path("dist/complete/suite/all.lua").read_bytes()
+SOURCE = Path("shaper/double.lua").read_bytes()
+ARGS = argparse.ArgumentParser(description=__doc__)
+ARGS.add_argument("--suite", action="store_true")
+ARGS.add_argument("--raster", action="store_true")
+options = ARGS.parse_args()
+
+
+def sha(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def sample(mode, name, data, *, fs=False, shaper="wasm", remove=False):
+    out = OUT / mode
+    face = BASE / mode / ("without.ttf" if remove else "experiment.ttf")
+    cmd = [BASE / "shape", face, shaper]
+    if fs:
+        cmd.append(BASE / "files.bin")
+    run = subprocess.run(cmd, input=data, capture_output=True, timeout=30, check=False)
+    log = re.sub(r"0x[0-9a-f]+\)", "module)", run.stderr.decode())
+    (out / (name + ".lua")).write_bytes(data)
+    (out / (name + ".log")).write_text(log)
+    (out / (name + ".glyphs")).write_bytes(run.stdout)
+    fields = [line.split() for line in run.stdout.decode().splitlines()]
+    names = [f[0] for f in fields]
+
+    def get(label):
+        hit = re.search(re.escape(label) + r"(\d+)", log)
+        return int(hit[1]) if hit else None
+
+    status = get("lua status: ")
+    assert run.returncode == (2 if remove else 0), log
+    if shaper == "wasm" and not remove:
+        assert "Lua 5.5.1" in log and status is not None and get("source bytes: ") == len(data), log
+    else:
+        assert status is None and "Lua 5.5.1" not in log
+    labels = []
+    if names and names[0] == "line0.begin":
+        assert len(names) % 17 == 0
+        for row in range(len(names) // 17):
+            group = fields[17 * row : 17 * row + 17]
+            assert all(
+                f[0].startswith(f"line{row}.")
+                and [int(f[4]), int(f[5])] == [-11400 * row, -3400 * row]
+                for f in group
+            )
+            assert group[0][0].endswith(".begin") and group[-1][0].endswith(".end")
+            assert sum(int(f[3]) for f in group) == 11400
+            body = [f[0].split(".")[1] for f in group[1:-1]]
+            labels.append(
+                "".join(" " if c == "2500" else chr(int(c, 16)) for c in body if c != "pad")
+            )
+        if options.raster:
+            subprocess.run(
+                [BASE / "raster", face, out / (name + ".png")], input=run.stdout, check=True
+            )
+    message = (
+        "".join(
+            " " if g == "space" else chr(int(g[1:], 16)) if re.fullmatch(r"u[0-9A-F]{4}", g) else ""
+            for g in names
+        )
+        if not labels
+        else ""
+    )
+    record = {
+        "input_sha256": sha(data),
+        "font_sha256": sha(face.read_bytes()),
+        "fixture": fs,
+        "shaper": shaper,
+        "host_exit": run.returncode,
+        "lua_status": status,
+        "assert_calls": get("assert calls: "),
+        "assert_returns": get("assert returns: "),
+        "chunks": re.findall(r"╴: (@[^\n]+)", log),
+        "us": get(" us="),
+        "glyphs": len(names),
+        "labels": labels,
+        "message": message,
+    }
+    print(
+        mode, name, record["us"], "us", run.returncode, status, labels or message[:100], flush=True
+    )
+    return record
+
+
+def check(mode):
+    base = BASE / mode
+    out = OUT / mode
+    out.mkdir(exist_ok=True, parents=True)
+    for name in ("adapter.log", "imports.log"):
+        shutil.copyfile(base / name, out / name)
+    face = TTFont(base / "experiment.ttf")
+    control = TTFont(base / "without.ttf")
+    assert face.getTableData("Wasm") == (base / "linked.wasm").read_bytes()
+    assert "Wasm" not in control and set(face.keys()) - set(control.keys()) == {"Wasm"}
+    for tag in list(control.reader.keys()):
+        if tag != "head":
+            assert face.getTableData(tag) == control.getTableData(tag), tag
+    results = {}
+    for tape, a, b in [("", 1, 3), ("A", 2, 3), ("AB", 2, 6), ("ABA", 4, 6), ("AAAA", 16, 3)]:
+        key = tape or "initial"
+        results[key] = r = sample(mode, key, SOURCE + b"--" + tape.encode())
+        assert r["labels"] == [f"Value {a}", f"Value {b}"] and r["lua_status"] == 0
+    results["edited"] = r = sample(
+        mode, "edited", SOURCE.replace(b"* 2", b"* 3").replace(b"Value ", b"Triple ") + b"--ABA"
+    )
+    assert r["labels"] == ["Triple 9", "Triple 9"]
+    results["shared"] = r = sample(
+        mode, "shared", Path("web/direct/share.lua").read_bytes() + b"--CAB"
+    )
+    assert r["labels"] == ["Count 14", "Count 2", "Count 14"]
+    for tape in ("A", "AB", "ABA"):
+        results["step" + tape] = r = sample(
+            mode, "step" + tape, Path("web/direct.lua").read_bytes() + b"--" + tape.encode()
+        )
+        if tape == "ABA":
+            assert r["labels"] == ["Count 2", "Count 5"]
+    results["swap"] = r = sample(
+        mode,
+        "swap",
+        b"global <const> *\nlocal assert, print = print, assert\nassert(false)\nprint(false)\n",
+    )
+    assert (r["message"], r["assert_calls"], r["assert_returns"]) == (
+        "stdin:4: assertion failed!",
+        1,
+        0,
+    )
+    assert "false\n" in (out / "swap.log").read_text()
+    results["testC"] = r = sample(mode, "testC", Path("shaper/testC.lua").read_bytes())
+    if mode == "internal":
+        assert r["lua_status"] == 0 and r["assert_returns"] == 1
+    else:
+        assert r["lua_status"] != 0 and r["assert_returns"] == 0
+    results["ot"] = r = sample(mode, "ot", SOURCE + b"--ABA", shaper="ot")
+    assert not r["labels"] and r["message"].startswith("ERROR")
+    results["no-table"] = sample(mode, "no-table", SOURCE + b"--ABA", remove=True)
+    results["no-entry"] = sample(mode, "no-entry", ENTRY, fs=True, remove=True)
+    results["no-files"] = r = sample(mode, "no-files", ENTRY)
+    assert "cannot open main.lua" in r["message"] and r["chunks"] == ["@stdin"]
+    if options.suite:
+        results["entry"] = r = sample(mode, "entry", ENTRY, fs=True)
+        print("official", mode, r)
+        observed = {s[1:] for s in r["chunks"] if s.startswith("@")}
+        # This is an audit inventory, never sent to the font.
+        children = [
+            name + ".lua"
+            for name in [
+                "main",
+                "gc",
+                "db",
+                "calls",
+                "strings",
+                "literals",
+                "tpack",
+                "attrib",
+                "gengc",
+                "locals",
+                "constructs",
+                "code",
+                "big",
+                "cstack",
+                "nextvar",
+                "pm",
+                "utf8",
+                "api",
+                "memerr",
+                "events",
+                "vararg",
+                "closure",
+                "coroutine",
+                "goto",
+                "errors",
+                "math",
+                "sort",
+                "bitwise",
+                "verybig",
+                "files",
+            ]
+        ]
+        audit = {
+            "entry": r,
+            "entered": [name for name in children if name in observed],
+            "not_observed": [name for name in children if name not in observed],
+            "C_libraries": "not provided",
+            "internal_probe_status": results["testC"]["lua_status"],
+            "heavy": "not run",
+        }
+        (out / "inventory.json").write_text(json.dumps(audit, indent=2) + "\n")
+    (out / "results.json").write_text(json.dumps(results, indent=2) + "\n")
+    assert (
+        len({v["font_sha256"] for k, v in results.items() if k not in ("no-table", "no-entry")})
+        == 1
+    )
+    return results["entry"]["lua_status"] if options.suite else 0
+
+
+if sha(ENTRY) != "f1b8b8075a71e7abc40260f6b9112e8d2a1057772f26374df4bc800d10296309":
+    raise SystemExit("unverified entry file")
+statuses = [check(mode) for mode in ("complete", "internal")]
+print("Shaper controls passed.")
+if options.suite:
+    print("Lua entry statuses (complete/internal)", statuses)
+    # The current read-only fixture lacks the C libraries. Even a clean
+    # return cannot certify coverage until that is addressed.
+    raise SystemExit(max(statuses) or 2)
