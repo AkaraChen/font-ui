@@ -1,10 +1,10 @@
 # 从字体的 Wasm 表执行 Lua 5.5.1
 
-**在独立 HarfBuzz 中，普通版和原始 ltests 版都已返回 30 个子文件。** 两者各自用同一份含 Wasm 表的通用字体执行翻倍组件和官方原版 `all.lua`。普通版有 13 条没有 testC 的跳过，内部版有 1 条格式化跳过。补充的 C99 版仍在排查 api.lua。未启用裁剪选项。浏览器继续走[纯 GSUB 路径](direct.md)，无法据此推断网页也跑过这套测试。
+**每个模式用同一份含 Wasm 表的通用字体执行翻倍组件和官方原版 `all.lua`。** 使用独立 HarfBuzz，未启用裁剪选项。普通版与原始 ltests 版分别有 13 条 testC 跳过与 1 条格式化跳过，另有使用生产格式化器的 ltests 构建。复核时看三份逐项清单，历史失败和修正见文末。浏览器继续走[纯 GSUB 路径](direct.md)，无法据此推断网页也跑过这套测试。
 
 ## 复现当前的分段执行
 
-在 Linux x86-64 安装下方工具及 glibc 的 locales 包。每轮都校验压缩包和入口 SHA-256。完整模式和开启 ltests 的内部模式并行执行。打印 Shaper controls passed 仅表示差分探针通过。最后的状态和命令退出码才包含原版入口。
+在 Linux x86-64 安装下方工具及 glibc 的 locales 包。每轮都校验压缩包和入口 SHA-256。三个模式并行执行。打印 Shaper controls passed 仅表示差分探针通过。最后的状态和命令退出码才包含原版入口。
 
 ```sh
 python3 -m pip install -r requirements.txt
@@ -14,12 +14,11 @@ bash shaper/stack.sh 8192
 bash shaper/cache.sh 16384 8192
 bash shaper/build.sh --wide
 bash shaper/build.sh --internal-c99
-python3 shaper/check.py --wide --cache 16384 --slice 32768 --suite
-python3 shaper/check.py --internal-c99 --cache 16384 --slice 32768 --suite
+python3 shaper/check.py --all-profiles --cache 16384 --slice 32768 --suite
 bash shaper/heavy.sh
 ```
 
-两条 `--suite` 命令独立运行。第一条在原始 ltests 的格式化跳过下退出 3。查看 `test-results/shaper/wide/deep/cache-16384/slice-32768/{complete,internal,internal-c99}/` 的 entry.lua、entry.log、entry.glyphs、inventory.json 和 results.json。单独检查控件、断言和删表反证时，省略 `--slice 32768 --suite`。若已生成 raster 程序，可附加 `--raster`。下面分别直接排版、从已保存的日志重新审计、验证八条删改观察记录的反例。最后一项只改内存中的日志副本。
+如果需要单独运行，用 `--wide` 替换 `--all-profiles` 可只跑前两项，原始 ltests 的格式化跳过使该命令退出 3。用 `--internal-c99` 替换则只跑补充版。查看 `test-results/shaper/wide/deep/cache-16384/slice-32768/{complete,internal,internal-c99}/` 的 entry.lua、entry.log、entry.glyphs、inventory.json 和 results.json。单独检查控件、断言和删表反证时，改用 `--wide` 或 `--internal-c99`，省略 `--slice 32768 --suite`。若已生成 raster 程序，可附加 `--raster`。下面分别直接排版、从已保存的日志重新审计、验证八条删改观察记录的反例。最后一项只改内存中的日志副本。
 
 ```sh
 s=dist/shaper
@@ -189,3 +188,19 @@ d2a2cac 的原版入口在 complete 运行 242.256 秒，30 项进入、29 项�
 | internal-c99 32768 | 18 / 17 | 无最终计数 | 无最终计数 | 321.855 s，api.lua 期间 unreachable |
 
 普通版的 13 条跳过见 [NO_TEST_C](../shaper/inventory.py)，其中 code、api、memerr 返回时没有实际断言。内部版这三项分别有 862、13005、51 次调用。普通版末尾的 warn 复述与原消息逐条匹配，只计原消息。内部版的跳过仍使单独审计退出 3。测试库、更改和失败位置均以实际返回及日志为依据。
+
+### 固定缓冲区的观察误差
+
+在 45ff73f4 对应的模块中，仅给 C 断言与 Wasm 的陷阱加日志，保持原数据段。用原入口排版时在第 808 段定位到 `ldebug.c:92`，函数 luaG_getfuncline 要求一段相对行号内没有绝对行号标志。固定二进制装载使用 `lundump.c:287` 的 getaddr，即使 sizelineinfo 是 0，也可能取到当前指针。采样器每 65536 步都去查行号，导致越过空行号表。现在[观察器](../shaper/observe.py)只在有效索引范围内查询，缺少调试信息记录为 -1。没有改动被测断言、Lua 可见的调试信息、暂停间隔和 POSIX 测试接口。
+
+复现时取同一套件 api.lua:20–23 的 checkerr 和 554–597 的固定缓冲区原段。分别用单次排版以及间隔 17、32768、262144 排版。未加前缀时 39ac68c7 和 45ff73f4 的原段均返回 4/4，连同 tracegc 和完整 api.lua 的重新装载也都返回 13007/13007。加一次空循环使采样点落在已剥离行号的函数中，两个旧构建分别记录虚构的 1482 和 1322，和暂停频率无关。修正后 c322180e 四次均返回 4/4，记录 -1。用下列命令检查第一个采样点，删去空循环可复验原段。此处前缀只用于单独探针。
+
+```sh
+s=dist/shaper
+{ echo 'for i=1,60000 do end'; sed -n '20,23p;554,597p' dist/complete/suite/api.lua; } |
+  "$s/shape-deep-16384" --slice 32768 "$s/wide/internal-c99/experiment.ttf" wasm "$s/wide/files.bin"
+```
+
+[CI](../.github/workflows/lua.yml) 的 Wasm shaper controls 对三份字体实际运行同一个原版入口。合并审计先保留各自的单独退出码，再要求普通版仅有按文件核对的 13 条跳过、原始 ltests 版仅有上述格式化跳过、补充 ltests/C99 版无跳过，且三者都满足其余全部条件。任何一次真实 Lua 错误、异常或缺失文件都使联合检查失败。原始内部模式的独立状态 3 仍在结果里，其他构建的断言不会补写到该清单。文件退出、跳过与执行范围的结论只适用于这些配置以及上面列出的虚拟系统接口。
+
+另做一次内存布局对照，在 9d26af3 的 C99 实验构建中只把链接选项 STACK_SIZE 从 524288 调到 524240，保留 POSIX 版 ltests.c。初始栈指针由 2364880 调回旧构建的 2364832。独立探针的错误行号从 1322 变回 1482，原入口在间隔 32768 仍于第 808 段中断。地址变化会改变采样读到的内容。正式修正保留 524288，检查行号表边界。

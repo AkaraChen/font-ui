@@ -15,7 +15,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from fontTools.ttLib import TTFont
-from inventory import inventory
+from inventory import PROFILES, inventory, verify_profiles
 
 BASE = Path("dist/shaper")
 OUT = Path("test-results/shaper")
@@ -23,6 +23,11 @@ ENTRY = Path("dist/complete/suite/all.lua").read_bytes()
 SOURCE = Path("shaper/double.lua").read_bytes()
 ARGS = argparse.ArgumentParser(description=__doc__)
 ARGS.add_argument("--suite", action="store_true")
+ARGS.add_argument(
+    "--all-profiles",
+    action="store_true",
+    help="audit complete, stock testC and supplemental testC/C99 together (requires --suite)",
+)
 ARGS.add_argument("--raster", action="store_true")
 ARGS.add_argument("--large", action="store_true", help="use the 512 KiB operand stack build")
 ARGS.add_argument(
@@ -47,7 +52,9 @@ ARGS.add_argument(
     "--internal-c99", action="store_true", help="run the supplemental testC/C99 font alone"
 )
 options = ARGS.parse_args()
-if options.internal_c99:
+if options.all_profiles and (not options.suite or options.internal_c99):
+    ARGS.error("--all-profiles requires --suite and excludes --internal-c99")
+if options.internal_c99 or options.all_profiles:
     options.wide = True
 if options.wide:
     options.deep = options.jobs = True
@@ -343,6 +350,14 @@ def check(mode):
                 results[name] = r = sample(mode, name, raw, tick=tick)
                 assert (r["lua_status"], r["assert_calls"], r["assert_returns"]) == (0, 4, 4)
                 assert bool(r["pending"]) == bool(tick)
+            # Move the first sampling point into the stripped, fixed binary.
+            # Without a size check the observer reported a bogus source line
+            # or tripped ldebug.c's own assertion, depending on heap layout.
+            shifted = b"for i=1,60000 do end\n" + raw
+            for name, tick in (("fixed-sample", None), ("fixed-resume", 32768)):
+                results[name] = r = sample(mode, name, shifted, tick=tick)
+                assert (r["lua_status"], r["assert_calls"], r["assert_returns"]) == (0, 4, 4)
+                assert "steps=65536 at ?:-1 root=2/2 child=0/0" in r["snapshots"]
         raw_files = Path("dist/complete/suite/files.lua").read_bytes()
         results["files"] = r = sample(mode, "files", raw_files, fs=True, tick=262144)
         assert r["lua_status"] == 0 and r["assert_returns"] > 800
@@ -381,6 +396,11 @@ def check(mode):
             "official",
             mode,
             r["exception"] or r["message"],
+            "final root",
+            (r["assert_calls"], r["assert_returns"]),
+            "final child",
+            (r["child_assert_calls"], r["child_assert_returns"]),
+            "last snapshot",
             r["snapshots"][-1:],
             flush=True,
         )
@@ -408,10 +428,15 @@ def check(mode):
 if sha(ENTRY) != "f1b8b8075a71e7abc40260f6b9112e8d2a1057772f26374df4bc800d10296309":
     raise SystemExit("unverified entry file")
 modes = ("internal-c99",) if options.internal_c99 else ("complete", "internal")
+if options.all_profiles:
+    modes = PROFILES
 with ThreadPoolExecutor(max_workers=len(modes)) as pool:
     statuses = list(pool.map(check, modes))
 print("Shaper controls passed.")
 if options.suite:
     print("Suite exit codes", dict(zip(modes, statuses, strict=True)))
+    if options.all_profiles:
+        verify_profiles(OUT, statuses)
+        raise SystemExit(0)
     # A missing Lua status is a shaper failure, never a successful run.
     raise SystemExit(max(2 if status is None else status for status in statuses))

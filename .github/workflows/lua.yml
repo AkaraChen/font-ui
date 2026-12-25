@@ -62,7 +62,7 @@ jobs:
   wasm-shaper:
     name: Wasm shaper controls
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
         with:
@@ -103,9 +103,11 @@ jobs:
           bash shaper/build.sh --jobs
           python shaper/check.py --jobs --deep --cache 16384 --raster
           bash shaper/build.sh --wide
-          python shaper/check.py --wide --cache 16384 --raster
           bash shaper/build.sh --internal-c99
-          python shaper/check.py --internal-c99 --cache 16384 --raster
+      - name: Shape unchanged all.lua and audit all three font profiles
+        run: |
+          python shaper/check.py --all-profiles --cache 16384 --slice 32768 --suite --raster
+          python shaper/test_inventory.py test-results/shaper/wide/deep/cache-16384/slice-32768/complete
       - uses: actions/upload-artifact@v4
         if: always()
         with:

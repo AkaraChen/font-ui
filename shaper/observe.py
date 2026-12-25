@@ -30,9 +30,15 @@ def insert(name, digest, anchors):
                 "    Instruction i;  /* instruction being executed */",
                 """    scheduler_tick();
     if (!child && slice && !--slice) pause_child(&main_fiber);
-    if (!child && !(++root_steps & 65535))
-      observe_sample(cl->p->source ? getstr(cl->p->source) : NULL,
-                     luaG_getfuncline(cl->p, cast_int(pc - cl->p->code)));""",
+    if (!child && !(++root_steps & 65535)) {
+      const Proto *p = cl->p;
+      int index = cast_int(pc - p->code);
+      /* A fixed binary can expose a non-null, zero-length lineinfo span.
+         Sampling must never read a line outside the actual debug table. */
+      int line = (index >= 0 && index < p->sizelineinfo)
+                 ? luaG_getfuncline(p, index) : -1;
+      observe_sample(p->source ? getstr(p->source) : NULL, line);
+    }""",
             )
         )
     for before, after in anchors:

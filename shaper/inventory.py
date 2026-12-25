@@ -1,6 +1,11 @@
 """Audit the shaper's transcript after execution. Nothing here enters the font."""
 
+import json
 import re
+
+PROFILES = ("complete", "internal", "internal-c99")
+FORMAT_SKIP = ["strings.lua", "modifiers for format '%a' not available"]
+SKIP_GAP = "incomplete or unexpected skip inventory"
 
 FILES = [
     base + ".lua"
@@ -159,7 +164,7 @@ def inventory(entry, probe_status, log, mode):
     if entered != FILES or completed != FILES:
         gaps.append(f"{len(entered)} enters and {len(completed)} returns, expected 30 in order")
     if skips != (NO_TEST_C if mode == "complete" else []):
-        gaps.append("incomplete or unexpected skip inventory")
+        gaps.append(SKIP_GAP)
     if mode != "complete" and (probe_status != 0 or not files["code.lua"].get("assert_calls")):
         gaps.append("missing internal probe or opcode assertions")
     if mode != "complete" and not (nonblocking and 65432 in short_writes):
@@ -235,10 +240,31 @@ def inventory(entry, probe_status, log, mode):
     }
 
 
+def verify_profiles(directory, statuses):
+    """The stock testC skip stays visible and requires a separate zero-skip run."""
+    for mode, status in zip(PROFILES, statuses, strict=True):
+        path = directory / mode
+        ok = recheck(path)
+        report = json.loads((path / "inventory.json").read_text())
+        if mode == "internal":
+            # ltests.h disables lua_number2strx. Never excuse another missing
+            # branch, failed entry, or missing counter as this configuration.
+            ok = (
+                status == 3
+                and report["entry"]["lua_status"] == 0
+                and report["skips"] == [FORMAT_SKIP]
+                and report["gaps"] == [SKIP_GAP]
+            )
+        else:
+            ok = ok and status == 0
+        if not ok:
+            raise SystemExit(f"{mode}: profile audit failed, see {path}/inventory.json")
+    print("All 30 files returned in each profile. Skip messages: 13 / 1 / 0.")
+
+
 def recheck(directory):
     """Repeat the audit against saved outputs without running the shaper."""
     import hashlib
-    import json
 
     results = json.loads((directory / "results.json").read_text())
     entry = results["entry"]
