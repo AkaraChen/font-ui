@@ -1,6 +1,7 @@
 """Small independent statements. Test expectations are not part of font input."""
 
 import json
+import subprocess
 from pathlib import Path
 
 from font_suite import shape
@@ -73,3 +74,13 @@ check(
 )
 check("length", "-- " + "x" * 8192 + "\nassert(not not 0)", "completed")
 check("unsupported", "assert(true)\nunknown()\nassert(false)", "incomplete")
+check("block", 'do print("hi" .. "!" .. "\\n") end', "completed", "hi!\n\n")
+check("unclosed", "do assert(true)", "incomplete")
+check("path-bad", 'print("x" .. package.cpath)', "incomplete")
+for name, source in [
+    ("path-only", "print(package.path)"),
+    ("path-joined", 'print("[" .. package.path .. "] " .. package.path)'),
+    ("path-suite", Path("dist/complete/suite/all.lua").read_text().splitlines()[64]),
+]:
+    expected = subprocess.check_output(["dist/complete/src/lua", "-E", "-e", source], text=True)
+    check(name, source, "completed", expected)

@@ -42,3 +42,11 @@ for a, b in [(0, 0), (1007, 17), (3212510771, 4294967295), (12345678, 7777)]:
             text=True,
         )
         assert json.loads(output.read_text())["stdout"] == expected, expected
+for name, tail in [
+    ("unknown", 'print(string.format("%d %d", x,z))'),
+    ("twice", 'print(string.format("%d %d", x,y))\n' * 2),
+    ("reseed", "local u,v = math.randomseed()"),
+]:
+    case = out / f"bad-{name}.lua"
+    case.write_text(source.read_text() + tail)
+    assert shape(case, face, case.with_suffix(".json"), (1007, 17)) == "incomplete"

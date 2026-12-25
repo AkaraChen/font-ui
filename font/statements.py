@@ -29,6 +29,8 @@ KEYWORDS = [
     "randomseed",
     "string",
     "format",
+    "package",
+    "path",
     "_VERSION",
     *[w for w in WORDS if w not in NAMES],
 ]
@@ -141,6 +143,10 @@ def scalars(m, head):
 
 
 def execute(m):
+    # The current register bank has room for a single call and a single
+    # format. Reject a second use before it can silently reuse old bits.
+    for token in ("kwrandomseed", "kwformat"):
+        m.lookup("Limit" + token, [f"sub {token} {token}' by bad;"], [token])
     rng = randomseed(m)
     ready = ["beginRun", "execWildcard", "execDeclared", "execAssert", "execSemi"]
     head = [*map(key, LETTERS), *["kw" + n for n in NAMES]]
@@ -165,18 +171,29 @@ def execute(m):
     advance(["execGlobal", "execMore"], head + declared, "execDeclared")
     advance(["execDeclared"], tail, "execDeclared")
     advance(["execDeclared"], [key(",")], "execMore")
-    advance(ready, ["kwdo"], "execBlock")
+    # Match an innermost do/end pair. Do not silently finish a truncated
+    # do block or let an unmatched end terminate an ordinary statement.
+    delimiters = ["kwdo", "kwend", "kwif", "kwfunction", m.mark("closeDo")]
+    m.lookup("DoEnd", ["sub kwdo kwend' by closeDo;"], delimiters)
+    m.lookup("DoStart", [f"sub kwdo' closeDo by {m.mark('openDo')};"], delimiters)
+    advance(ready, ["openDo"], "execBlock")
+    advance(ready, ["closeDo"], "execBlockEnd")
     advance(ready, ["kwprint"], "execWrite")
     advance(["execWrite"], [key("(")], "execPrintArgs")
     templates = fmt_rules(m, head, advance, rules)
-    advance(["execFmtEnd", "execSeeded"], ["kwend"], "execBlockEnd")
-    advance(["execPrintArgs"], ["openString"], "execText")
+    operands = ["execPrintArgs", "execConcat"]
+    advance(operands, ["kwpackage"], "execPackage")
+    advance(["execPackage"], [key(".")], "execAccess")
+    advance(["execAccess"], ["kwpath"], "execPath")
+    advance(operands, ["openString"], "execText")
     output = [m.mark(f"execOut{ord(c)}") for c in BODY + "\n\t"]
     rules.append(
         f"sub {group(['execText', *output])} {group(m.chars + m.esc)}' by {group(output)};"
     )
     advance(["execText", *output], ["closeString"], "execFinishText")
-    advance(["execFinishText"], [key(")")], "execPrint")
+    strings = ["execFinishText", "execPath"]
+    advance(strings, ["concat"], "execConcat")
+    advance(strings, [key(")")], "execPrint")
     advance(ready, ["kwlocal"], "execLocal")
     advance(["execLocal"], defs, "execName")
     first = m.array("execFirst", len(head))
@@ -226,6 +243,13 @@ def execute(m):
     states = [g for g in m.hidden if g.startswith("exec")]
     pending = [g for g in m.hidden if not g.startswith("exec") and g != "assertionFailed"]
     m.lookup("Locate", [f"sub {group(states)} {group(pending)}' by {m.mark('unsupported')};"])
+    # Lua 5.5 luaconf.h, default POSIX search path, no LUA_PATH override.
+    path = ";".join(
+        root + pattern
+        for root in ("/usr/local/share/lua/5.5/", "/usr/local/lib/lua/5.5/", "./")
+        for pattern in ("?.lua", "?/init.lua")
+    )
+    m.lookup("PackagePath", ["sub execPath by " + " ".join(f"execOut{ord(c)}" for c in path) + ";"])
     render_format(m, head, state, first, second, templates, output)
     m.lookup(
         "Outcome",
