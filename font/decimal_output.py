@@ -37,7 +37,7 @@ def fmt_rules(m, head, advance, rules):
     return templates
 
 
-def decimal(m, bits, prefix, slot):
+def decimal(m, bits, prefix, slot, start="execRng", places=19):
     """Repeated division by 10. Quotient and remainder travel in one glyph."""
     # Mark the sign from the most significant bit and propagate it backwards.
     neg = m.array(prefix + "Neg", 2)
@@ -66,7 +66,7 @@ def decimal(m, bits, prefix, slot):
     m.lookup(
         prefix + "Emit", [f"sub {c} by {slot} {v};" for c, v in zip(shifted, take)], feature=None
     )
-    for i in range(19):
+    for i in range(places):
         # Reverse chaining has to be top-level. It consumes the previous
         # (more significant) column's remainder before overwriting this bit.
         m.lookup(
@@ -80,8 +80,8 @@ def decimal(m, bits, prefix, slot):
         )
         m.lookup(
             prefix + "Mark" + str(i),
-            [f"sub execRng {group(d)}' by {group(low)};"],
-            ["execRng", *d, *low],
+            [f"sub {start} {group(d)}' by {group(low)};"],
+            [start, *d, *low],
         )
         m.lookup(
             prefix + "Extract" + str(i),

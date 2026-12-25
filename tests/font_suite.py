@@ -9,7 +9,7 @@ from pathlib import Path
 import uharfbuzz as hb
 
 
-def shape(path, face, output, entropy=None):
+def shape(path, face, output, entropy=None, clocks=None):
     program = path.read_bytes()
     data = face.read_bytes()
     font = hb.Font(hb.Face(data))
@@ -24,6 +24,11 @@ def shape(path, face, output, entropy=None):
         features["cv01"] = [
             (i, i + 1, 1 + ((first >> (2 * i)) & 3) + (((second >> (2 * i)) & 3) << 2))
             for i in range(16)
+        ]
+    if clocks is not None:
+        assert all(0 <= word < 2**32 for word in clocks)
+        features["cv02"] = [
+            (i, i + 1, 1 + ((clocks[i // 8] >> (4 * (i % 8))) & 15)) for i in range(16)
         ]
     hb.shape(font, b, features)
     elapsed = (time.perf_counter() - start) * 1000
@@ -63,6 +68,7 @@ def shape(path, face, output, entropy=None):
         "status": result,
         "stdout": stdout,
         "entropy": entropy,
+        "clocks": clocks,
         "state_and_seeds": words,
         "assertions_passed": markers.count("execAssert"),
         "missing": markers.count(".notdef"),
@@ -83,6 +89,7 @@ if __name__ == "__main__":
     p.add_argument("--font", type=Path, default=Path("web/fonts/LuaUI.ttf"))
     p.add_argument("--out", type=Path, required=True)
     p.add_argument("--entropy", type=int, nargs=2)
+    p.add_argument("--clocks", type=int, nargs=2, metavar=("CPU_SECONDS", "EPOCH_SECONDS"))
     args = p.parse_args()
-    result = shape(args.source, args.font, args.out, args.entropy)
+    result = shape(args.source, args.font, args.out, args.entropy, args.clocks)
     raise SystemExit({"completed": 0, "assertion failed": 1, "incomplete": 2}[result])

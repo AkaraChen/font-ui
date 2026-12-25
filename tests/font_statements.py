@@ -84,3 +84,31 @@ for name, source in [
 ]:
     expected = subprocess.check_output(["dist/complete/src/lua", "-E", "-e", source], text=True)
     check(name, source, "completed", expected)
+
+# Compare clock reads and chained local aliases against native Lua with the
+# same frozen OS interface. The font receives only the two raw readings.
+for cpu, wall in [(0, 0), (12, 4294967295), (1001203, 1798214400)]:
+    path = OUT / f"clock-{cpu}.lua"
+    path.write_text("""local y = os.clock()
+local b = y
+local a = b
+local x = os.time()
+print(a) print(x) print(os.clock())
+assert(a == y)
+""")
+    data = path.with_suffix(".json")
+    assert shape(path, FACE, data, clocks=(cpu, wall)) == "completed"
+    expected = subprocess.check_output(
+        [
+            "dist/complete/src/lua",
+            "-e",
+            f"os.clock = function() return {cpu}.0 end os.time = function() return {wall} end",
+            path,
+        ],
+        text=True,
+    )
+    assert json.loads(data.read_text())["stdout"] == expected
+check("clock-missing", "local now = os.clock() assert(now)", "incomplete")
+path = OUT / "clock-false.lua"
+path.write_text("local old = os.time() local new = old assert(old ~= new)")
+assert shape(path, FACE, path.with_suffix(".json"), clocks=(0, 100)) == "assertion failed"

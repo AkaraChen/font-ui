@@ -11,8 +11,22 @@ from decimal_output import fmt_rules, render_format
 from environment import WORDS, commit, environment
 from machine import BODY, LETTERS, group, key
 from randomstate import randomseed
+from system_values import CLOCKS, clock_calls, display_time
 
+VARIABLES = [
+    "initclock",
+    "lastclock",
+    "walltime",
+    "now",
+    "timestamp",
+    "old",
+    "new",
+    "collectgarbage",
+]
 KEYWORDS = [
+    *VARIABLES,
+    "os",
+    *CLOCKS,
     "global",
     "const",
     "assert",
@@ -62,21 +76,32 @@ def locals_and_constants(m, names, values):
     # Only initialized, straight-line locals. The declaration itself is a
     # write barrier: filtered reads see the nearest definition for that name.
     defs = m.array("definition", len(names))
-    m.lookup("Definitions", [f"sub kwlocal {group(names)}' k61 {group(values)} by {group(defs)};"])
-    registers = []
+    m.lookup("Definitions", [f"sub kwlocal {group(names)}' k61 by {group(defs)};"])
+    # Share the result substitutions between names. Emitting them for
+    # every (pass, name, value) overflows the GSUB lookup list.
+    for j, value in enumerate(values):
+        m.lookup(f"ReadAtom{j}", [f"sub {group(names)} by {value};"], feature=None)
+    registers, stores, reads = [], [], []
     for i, (name, decl) in enumerate(zip(names, defs)):
         cells = m.array(f"atom{i}x", len(values))
         registers += cells
-        m.lookup(f"Store{i}", [f"sub {decl} k61 {group(values)}' by {group(cells)};"])
+        stores.append(f"sub {decl} k61 {group(values)}' by {group(cells)};")
         m.lookup(
             f"Load{i}",
-            [f"sub {cell} {name}' by {v};" for cell, v in zip(cells, values)],
-            [name, *cells],
+            [f"sub {cell} {name}' lookup ReadAtom{j};" for j, cell in enumerate(cells)],
+            [name, decl, *cells],
+            feature=None,
         )
+        reads.append(f"sub {name}' lookup Load{i};")
+    m.lookup("StoreAll", stores, feature=None)
+    # A pass resolves one more level of aliases, independent of spelling.
+    for depth in range(3):
+        m.lookup(f"Bind{depth}", [f"sub k61 {group(values)}' lookup StoreAll;"])
+        m.lookup(f"Resolve{depth}", reads)
     return defs, registers
 
 
-def operators(m, values, false):
+def operators(m, values, false, clocks):
     """Lua 5.5 lparser.c: unary 12, equality 3, and 2, or 1.
 
     A binding may still be unresolved on either side. Defer a reduction
@@ -84,6 +109,7 @@ def operators(m, values, false):
     For example, x == nil or false must not reduce nil or false while
     waiting for x. Bounded passes leave unhandled tokens for Locate.
     """
+    numeric = set(clocks) | set(map(key, digits))
     unary = [f"sub kwnot {g} by kw{str(g in false).lower()};" for g in values]
     m.lookup("Unary", unary, feature=None)
     levels = [("Compare", ["equal", "unequal"]), ("And", ["kwand"]), ("Or", ["kwor"])]
@@ -98,7 +124,9 @@ def operators(m, values, false):
                     elif op == "kwand":
                         result = a if a in false else b
                     else:
-                        if a == b == "stringOther":
+                        if a == b == "stringOther" or (
+                            a != b and (a in clocks or b in clocks) and {a, b} <= numeric
+                        ):
                             continue
                         result = "kw" + str((a == b) == (op == "equal")).lower()
                     table.append(f"sub {a} {op} {b} by {result};")
@@ -131,8 +159,15 @@ def scalars(m, head):
     false = ["kwnil", "kwfalse"]
     true = ["kwtrue", *map(key, digits), m.mark("stringVersion"), m.mark("stringOther")]
     true.extend([m.mark("debugTable"), m.mark("argvTable")])
+    clocks = clock_calls(m)
+    true.extend(clocks)
+    # A handle can be stored, copied, and tested for identity. Calling
+    # the garbage collector requires a heap and remains unsupported.
+    gc = m.mark("collector")
+    m.lookup("GCRef", [f"sub k61 kwcollectgarbage' by {gc};"])
+    true.append(gc)
     values = false + true
-    reduce = operators(m, values, false)
+    reduce = operators(m, values, false, clocks)
     declared, targets, reads = environment(m)
     reduce("Literal")
     defs, registers = locals_and_constants(m, head, values)
@@ -149,7 +184,7 @@ def execute(m):
         m.lookup("Limit" + token, [f"sub {token} {token}' by bad;"], [token])
     rng = randomseed(m)
     ready = ["beginRun", "execWildcard", "execDeclared", "execAssert", "execSemi"]
-    head = [*map(key, LETTERS), *["kw" + n for n in NAMES]]
+    head = [*map(key, LETTERS), *["kw" + n for n in NAMES + VARIABLES]]
     true, false, defs, registers, (declared, targets, stored) = scalars(m, head)
     ready += ["execLocalValue", "execJoin", "execPrint", "execBlock"]
     tail = m.array("tail", len(LETTERS + digits))
@@ -182,6 +217,9 @@ def execute(m):
     advance(["execWrite"], [key("(")], "execPrintArgs")
     templates = fmt_rules(m, head, advance, rules)
     operands = ["execPrintArgs", "execConcat"]
+    for name in CLOCKS:
+        advance(["execPrintArgs"], [name + "Value"], "execRead" + name)
+        advance(["execRead" + name], [key(")")], "execPrint")
     advance(operands, ["kwpackage"], "execPackage")
     advance(["execPackage"], [key(".")], "execAccess")
     advance(["execAccess"], ["kwpath"], "execPath")
@@ -251,6 +289,7 @@ def execute(m):
     )
     m.lookup("PackagePath", ["sub execPath by " + " ".join(f"execOut{ord(c)}" for c in path) + ";"])
     render_format(m, head, state, first, second, templates, output)
+    display_time(m)
     m.lookup(
         "Outcome",
         [
