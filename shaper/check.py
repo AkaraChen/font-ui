@@ -181,7 +181,7 @@ def sample(mode, name, data, *, fs=False, shaper="wasm", remove=False, tick=None
         "returned": re.findall(r"╴: root return (@[^\n]+)", log),
         "child_chunks": get("child chunks: "),
         "child_returns": get("child returns: "),
-        "command_exit": [int(v) for v in re.findall(r"╴: command exit: (\d+)", log)],
+        "command_exit": [int(v) for v in re.findall(r"╴: command exit: (-?\d+)", log)],
         "libraries": re.findall(r"╴: (libs/[^\n]+\.so)\n", log),
         "us": get(" us="),
         "process_us": elapsed,
@@ -334,6 +334,15 @@ def check(mode):
         assert partial["skips"] == [("code.lua", "testC not active: skipping opcode tests")]
         assert partial["files"]["code.lua"]["assert_calls"] == 0
     if options.wide:
+        if mode != "complete":
+            api = Path("dist/complete/suite/api.lua").read_bytes().splitlines(True)
+            # Original checkerr helper and both fixed-buffer cases, including
+            # the line-number assertion on the second binary.
+            raw = b"".join(api[19:23] + api[553:597])
+            for name, tick in (("fixed", None), ("fixed-sliced", 17)):
+                results[name] = r = sample(mode, name, raw, tick=tick)
+                assert (r["lua_status"], r["assert_calls"], r["assert_returns"]) == (0, 4, 4)
+                assert bool(r["pending"]) == bool(tick)
         raw_files = Path("dist/complete/suite/files.lua").read_bytes()
         results["files"] = r = sample(mode, "files", raw_files, fs=True, tick=262144)
         assert r["lua_status"] == 0 and r["assert_returns"] > 800

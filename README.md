@@ -7,7 +7,7 @@
 运行 `npm start`，打开 [直接排印 Lua](http://127.0.0.1:8123/lua.html)。依次点上、下、上，观察 Count 2 和 Count 5。切换「共享实例」再点下、上、中，三行得到 14、2、14。页面只把[单行源码](web/direct.lua) 和原始事件交给 LuaUI。解析、捕获、条件、加法、标签选择、按钮与纵向排版在同一份字体内完成。
 
 - [无脚本示例](web/plain-lua.html) 可直接打开。参见[字体下载、支持的语法和独立 HarfBuzz 验证](docs/direct.md)。这一实现仅覆盖有界的 Lua 子集。
-- [字体内 Lua 5.5.1 实验](docs/wasm-shaper.md) 在启用 Wasm shaper 的独立 HarfBuzz 中，用同一份字体运行翻倍回调及原版套件。已完成 main.lua、gc.lua 和 db.lua。后续文件仍有失败，见逐文件记录。网页继续使用纯 GSUB 字体。
+- [字体内 Lua 5.5.1 实验](docs/wasm-shaper.md) 在启用 Wasm shaper 的独立 HarfBuzz 中，用同一份字体运行翻倍回调及原版套件。普通版和原始 ltests 版均返回 30 个子文件，分别跳过 13 条和 1 条。补充的 C99 版另列。网页继续使用纯 GSUB 字体。
 - [编译器对照](http://127.0.0.1:8123/compiled.html) 沿用原 Web Component 和固定加法指令。官方 Lua 5.5.1 全套测试针对这条路径的原生核心。详见[构建与测试边界](docs/lua.md)。
 
 ## 先试表单

@@ -65,6 +65,7 @@ def inventory(entry, probe_status, log, mode):
     short_writes = []
     checkpoint = None
     skips, gaps, entered, completed = [], [], [], []
+    recap, returning = [], None
     final = False
     cleanup = False
     for line in log.splitlines():
@@ -81,6 +82,8 @@ def inventory(entry, probe_status, log, mode):
         if event == "origin capacity exceeded":
             gaps.append(event)
         chunk = re.fullmatch(r"root (enter|return) @(.+)", event)
+        if event == "root return @stdin":
+            checkpoint = "stdin", "return"
         if chunk and chunk[2] in files:
             name = chunk[2]
             row = files[name]
@@ -99,6 +102,10 @@ def inventory(entry, probe_status, log, mode):
             checkpoint = name, chunk[1]
         point = re.fullmatch(r"snapshot steps=\d+ at @(.+):0 root=(\d+)/(\d+) child=\d+/\d+", event)
         if checkpoint and point and checkpoint[0] == point[1]:
+            if point[1] == "stdin":
+                returning = [int(point[2]), int(point[3])]
+                checkpoint = None
+                continue
             row = files[point[1]]
             row[checkpoint[1] + "_counters"] = [int(point[2]), int(point[3])]
             if checkpoint[1] == "return" and "enter_counters" in row:
@@ -113,6 +120,11 @@ def inventory(entry, probe_status, log, mode):
             message = event[6:].strip()
             if message == "final OK !!!":
                 final = True
+            # all.lua repeats messages via warn after the children return.
+            # Its string.sub(m, 3, -3) removes the last '<' of each banner.
+            if not active and message.startswith(">>>") and message.endswith("<<"):
+                recap.append(message[3:].rstrip("<").strip())
+                continue
             if message.startswith(">>>") and message.endswith("<<<"):
                 text = message[3:-3].strip()
             elif "skipping " in message.lower():
@@ -132,16 +144,74 @@ def inventory(entry, probe_status, log, mode):
             gaps.append(f"no verified stripped reload for {name}")
         if row["returned"] and "assert_calls" not in row:
             gaps.append(f"no counter delta for {name}")
+        if row.get("assert_calls") == 0 and (
+            mode != "complete" or name not in ("code.lua", "api.lua", "memerr.lua")
+        ):
+            gaps.append(f"no assertions observed in {name}")
+        if not row["entered"]:
+            row["coverage"] = "not observed"
+        elif not row["returned"]:
+            row["coverage"] = "interrupted"
+        elif row["skips"]:
+            row["coverage"] = "partial" if row.get("assert_calls") else "skipped"
+        else:
+            row["coverage"] = "assertions observed" if row.get("assert_calls") else "unverified"
     if entered != FILES or completed != FILES:
         gaps.append(f"{len(entered)} enters and {len(completed)} returns, expected 30 in order")
     if skips != (NO_TEST_C if mode == "complete" else []):
         gaps.append("incomplete or unexpected skip inventory")
     if mode != "complete" and (probe_status != 0 or not files["code.lua"].get("assert_calls")):
         gaps.append("missing internal probe or opcode assertions")
-    if mode != "complete" and not (nonblocking and short_writes):
+    if mode != "complete" and not (nonblocking and 65432 in short_writes):
         gaps.append("nonblocking write branch not observed")
     if not {"libs/lib1.so", "libs/lib11.so", "libs/lib2-v2.so"}.issubset(entry["libraries"]):
         gaps.append("missing C library loads")
+    if "no daylight saving information" in log or "locale not found" in log:
+        gaps.append("unavailable locale or daylight saving test")
+    if final:
+        if not returning or any(
+            entry[key] is None
+            for key in (
+                "assert_calls",
+                "assert_returns",
+                "child_assert_calls",
+                "child_assert_returns",
+            )
+        ):
+            gaps.append("missing final assertion counters")
+        if entry["child_assert_calls"] != (8 if mode == "complete" else 10):
+            gaps.append("unexpected child assertion count")
+        if entry["child_assert_returns"] != entry["child_assert_calls"]:
+            gaps.append("child assertion did not return")
+        if mode == "complete" and recap != [text for _, text in skips]:
+            gaps.append("warning recap does not match file messages")
+        if entry["message"] != "LUA OK" or entry["glyphs"] != 6:
+            gaps.append("unexpected final glyphs")
+        markers = [
+            "'collate' locale set to 'pt_BR.iso88591'",
+            "'ctype' locale set to 'pt_BR.iso88591'",
+            "testing strings and string library",
+            "testing scanner",
+            "testing external strings",
+            "testing large programs",
+            "testing bitwise library",
+            "testing large files",
+            "testing date/time",
+        ]
+        if mode != "complete":
+            markers.extend(
+                [
+                    "testing C API",
+                    "testing memory-allocation errors",
+                    "testing code generation",
+                    "testing failed write",
+                ]
+            )
+            if log.count("testing coroutine API") != 2:
+                gaps.append("missing coroutine API sections")
+        for marker in markers:
+            if marker not in log:
+                gaps.append("missing " + marker)
     if not final or "@stdin" not in entry["returned"]:
         gaps.append("missing final OK or entry return")
     if entry["lua_status"] != 0 or entry["host_exit"] != 0:
@@ -153,11 +223,58 @@ def inventory(entry, probe_status, log, mode):
         "completed": completed,
         "not_observed": [name for name in FILES if name not in entered],
         "skips": skips,
+        "warning_recap": recap,
+        "root_return_snapshot": returning,
         "final_ok": final,
         "nonblocking": nonblocking,
         "short_writes": short_writes,
         "gaps": gaps,
         "linked_C_libraries_opened": sorted(set(entry["libraries"])),
         "internal_probe_status": probe_status,
-        "heavy": "not run",
+        "heavy": "not invoked by all.lua (separate probe in shaper/heavy.sh)",
     }
+
+
+def recheck(directory):
+    """Repeat the audit against saved outputs without running the shaper."""
+    import hashlib
+    import json
+
+    results = json.loads((directory / "results.json").read_text())
+    entry = results["entry"]
+    log = (directory / "entry.log").read_text()
+    report = inventory(entry, results["testC"]["lua_status"], log, directory.name)
+    digest = hashlib.sha256((directory / "entry.lua").read_bytes()).hexdigest()
+    if (
+        digest != entry["input_sha256"]
+        or digest != "f1b8b8075a71e7abc40260f6b9112e8d2a1057772f26374df4bc800d10296309"
+    ):
+        report["gaps"].append("wrong suite input")
+    if results["ABA"]["font_sha256"] != entry["font_sha256"]:
+        report["gaps"].append("different font for component")
+    if entry["lua_status"] == 0:
+        names = [line.split()[0] for line in (directory / "entry.glyphs").read_text().splitlines()]
+        if names != ["u004C", "u0055", "u0041", "space", "u004F", "u004B"]:
+            report["gaps"].append("missing LUA OK glyphs")
+    (directory / "inventory.json").write_text(json.dumps(report, indent=2) + "\n")
+    print(
+        directory.name,
+        len(report["entered"]),
+        "entered,",
+        len(report["completed"]),
+        "returned,",
+        len(report["skips"]),
+        "skip messages",
+        report["gaps"],
+    )
+    return not report["gaps"]
+
+
+if __name__ == "__main__":
+    import sys
+    from pathlib import Path
+
+    if len(sys.argv) < 2:
+        raise SystemExit("usage: python shaper/inventory.py RESULT_DIRECTORY ...")
+    passed = [recheck(Path(path)) for path in sys.argv[1:]]
+    raise SystemExit(0 if all(passed) else 3)

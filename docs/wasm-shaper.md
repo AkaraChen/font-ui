@@ -1,6 +1,6 @@
 # 从字体的 Wasm 表执行 Lua 5.5.1
 
-**调用链已验证，官方套件仍失败。** 在启用实验性 Wasm shaper 的 HarfBuzz 上，同一份字体可以接收翻倍组件和原版 `all.lua`。原版 HarfBuzz 的 32 KiB Wasm 操作数栈在第一个子文件中溢出。只扩大到 512 KiB 后，最初在 `main.lua:562` 缺少后台管道。新增后台调度和分段排版后，两版都完成 main.lua、gc.lua 和 db.lua。后文列出各构建实测进度。未启用裁剪选项。这个独立实验不改变[网页的 GSUB 路径](direct.md)，也不要求浏览器支持这个 shaper。
+**在独立 HarfBuzz 中，普通版和原始 ltests 版都已返回 30 个子文件。** 两者各自用同一份含 Wasm 表的通用字体执行翻倍组件和官方原版 `all.lua`。普通版有 13 条没有 testC 的跳过，内部版有 1 条格式化跳过。补充的 C99 版仍在排查 api.lua。未启用裁剪选项。浏览器继续走[纯 GSUB 路径](direct.md)，无法据此推断网页也跑过这套测试。
 
 ## 复现当前的分段执行
 
@@ -13,17 +13,23 @@ bash shaper/runtime.sh
 bash shaper/stack.sh 8192
 bash shaper/cache.sh 16384 8192
 bash shaper/build.sh --wide
-python3 shaper/check.py --wide --cache 16384 --slice 262144 --suite
+bash shaper/build.sh --internal-c99
+python3 shaper/check.py --wide --cache 16384 --slice 32768 --suite
+python3 shaper/check.py --internal-c99 --cache 16384 --slice 32768 --suite
+bash shaper/heavy.sh
 ```
 
-在 `test-results/shaper/wide/deep/cache-16384/slice-262144/{complete,internal}/` 查看 entry.lua、entry.log、entry.glyphs、inventory.json 和 results.json。单独检查控件、断言和删表反证时，省略 `--slice 262144 --suite`。若已生成 raster 程序，可附加 `--raster`。直接从客户端复验入口可执行以下命令。
+两条 `--suite` 命令独立运行。第一条在原始 ltests 的格式化跳过下退出 3。查看 `test-results/shaper/wide/deep/cache-16384/slice-32768/{complete,internal,internal-c99}/` 的 entry.lua、entry.log、entry.glyphs、inventory.json 和 results.json。单独检查控件、断言和删表反证时，省略 `--slice 32768 --suite`。若已生成 raster 程序，可附加 `--raster`。下面分别直接排版、从已保存的日志重新审计、验证八条删改观察记录的反例。最后一项只改内存中的日志副本。
 
 ```sh
 s=dist/shaper
-"$s/shape-deep-16384" --slice 262144 "$s/wide/complete/experiment.ttf" wasm "$s/wide/files.bin" <dist/complete/suite/all.lua
+"$s/shape-deep-16384" --slice 32768 "$s/wide/complete/experiment.ttf" wasm "$s/wide/files.bin" <dist/complete/suite/all.lua
+d=test-results/shaper/wide/deep/cache-16384/slice-32768
+python3 shaper/inventory.py "$d/complete"
+python3 shaper/test_inventory.py "$d/complete"
 ```
 
-此配置把 HarfBuzz 的 Wasm 操作数栈设为 8192 KiB，允许的模块初始内存上限为 128 MiB。模块实际固定 120 MiB，不启用动态增长。主 C 栈 512 KiB。指令计量保持开启。只在独立测试进程运行可信输入。运行器为原入口每模式设 900 秒超时。宿主异常终止保留进程返回码和已取得的检查点。缺少最终状态、字形或完成证据不能作为成功。
+此配置把 HarfBuzz 的 Wasm 操作数栈设为 8192 KiB，允许的模块初始内存上限为 256 MiB。普通版固定 120 MiB，两个内部版固定 248 MiB，不启用动态增长。主 C 栈 512 KiB。指令计量保持开启。只在独立测试进程运行可信输入。运行器为原入口每模式设 900 秒超时。宿主异常终止保留进程返回码和已取得的检查点。缺少最终状态、字形或完成证据不能作为成功。
 
 ## 复现早期栈配置
 
@@ -162,3 +168,24 @@ sed -n '13,16p;605,618p' dist/complete/suite/errors.lua |
 ```
 
 d2a2cac 的原版入口在 complete 运行 242.256 秒，30 项进入、29 项返回。主状态 614939/595037，子命令 8/8。在 files.lua:10 验证虚拟环境的 PATH 时断言失败。sort.lua 正常返回 258536/258536，verybig.lua 正常返回 14/14。旧审计曾把 lua_close 期间的 closing state 横幅算为第 14 条。重新解析原日志，lua status 之后的终结器输出原样保留，套件期间逐项匹配 13 条跳过。内部构建运行 140.402 秒，在 constructs.lua 期间进程收到了 SIGABRT，外层脚本返回 134。已进入 11 项、返回 10 项。最后采样主状态 155089/139183、子命令 8/8，未获最终计数。该次完整模式和内部模式的字体 SHA-256 分别为 `bc9c0a1f0d8b32bff16a8b1e9fc7f12dc1f1c1ec31c856c753878a08bf0fdcca` 和 `2a69732a7acf925631df57588534006d323fa7f7cf649f8802273c3808070fd3`。
+
+### 固定堆、系统接口与覆盖
+
+- WAMR 在模块末尾附加了自己的分配区。Emscripten 通过 memory.size 看到额外页面后，两个分配器的范围重叠。d2a2cac 在释放 HarfBuzz 缓冲区时异常退出。688e991 把 [libc 堆](../shaper/heap.c) 限在链接时声明的范围，构建后检查没有动态扩容指令。此时 120 MiB 的内部版在 constructs.lua 返回了真实的 Lua 内存错误，耗时 236.924 秒。增至 248 MiB 后越过此处。
+- 1a2cdf4 的[虚拟命令](../shaper/command.c)提供根环境的 PATH、临时目录、空间不足设备、cat、ls、exit、信号状态和有限的 sh -c 语法。命令不会转交操作系统。未知命令返回 127。前台管道通过临时文件中转，写模式在关闭时启动消费者。ls 只列出临时区顶层名字。这些测试没有验证真实系统的进程隔离、信号或动态链接。
+- 9d26af3 仅对内部版的 ltests.c 启用 LUA_USE_POSIX。fileno 和 fcntl 接到[模块内管道](../shaper/jobs.c)，实际执行官方 T.nonblock。旧构建单跑 files.lua 的 999 次断言没有覆盖此分支。新内部版为 1006 次，先写 104 字节，再短写 65432 字节填满 65536 字节的管道。子命令中的两个断言均返回。原始内部配置用 ltests.h 取消了 lua_number2strx，因此 strings.lua:342 报告 %a 修饰符不可用。补充版用[相同的 C99 配置](../lua/ltests-c99.h)恢复生产格式化器，保留其余内部配置。
+- 独立的 [heavy.sh](../shaper/heavy.sh) 另读原版 heavy.lua 的 4491 字节。在 9d26af3 的三份字体上，默认开启的 toomanyidx 各自扩到 4194304、8388608、8388608 项后捕获预期的内存错误，打印 OK 并返回六个字形。没有启用该文件中注释掉的其他调用。它不在 all.lua 的 30 项内。
+
+### 9d26af3 的原入口
+
+原文 SHA-256 为 `f1b8b8075a71e7abc40260f6b9112e8d2a1057772f26374df4bc800d10296309`。表内主状态和子命令分别使用日志结尾的 assert calls 和 assert returns。入口函数返回时的快照另存 root_return_snapshot。断言调用后抛错可以是测试本身期望的行为。
+
+| 构建和间隔 | 进入 / 返回 | 主状态 | 子命令 | 观察结果 |
+| --- | ---: | ---: | ---: | --- |
+| complete 32768 | 30 / 30 | 626611 / 606710 | 8 / 8 | 254.429 s，LUA OK，13 条跳过 |
+| internal 262144 | 19 / 18 | 无最终计数 | 无最终计数 | memerr.lua 触及单次排版限额 |
+| internal 32768 | 30 / 30 | 626595 / 610501 | 10 / 10 | 399.654 s，LUA OK，1 条跳过 |
+| internal-c99 262144 | 18 / 17 | 无最终计数 | 无最终计数 | 332.227 s，api.lua 期间 unreachable |
+| internal-c99 32768 | 18 / 17 | 无最终计数 | 无最终计数 | 321.855 s，api.lua 期间 unreachable |
+
+普通版的 13 条跳过见 [NO_TEST_C](../shaper/inventory.py)，其中 code、api、memerr 返回时没有实际断言。内部版这三项分别有 862、13005、51 次调用。普通版末尾的 warn 复述与原消息逐条匹配，只计原消息。内部版的跳过仍使单独审计退出 3。测试库、更改和失败位置均以实际返回及日志为依据。
