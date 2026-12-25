@@ -15,6 +15,7 @@ run "$out/negative.lua" negative || status=$?
 test "$status" = 1
 python3 tests/font_statements.py
 python3 tests/font_symbols.py
+python3 tests/font_nullary.py
 python3 tests/font_procedures.py
 python3 tests/font_parallel.py
 python3 tests/font_functions.py

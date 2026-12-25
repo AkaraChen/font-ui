@@ -119,8 +119,9 @@ def functions(m, names):
         ],
     )
     target = m.mark("functionUse")
+    m.lookup("LinkLocalName", [f"sub {group(names)} by {target};"], feature=None)
     for i, (ident, d) in enumerate(zip(names, outer)):
-        m.lookup(f"LocalFn{i}", [f"sub {d} {ident}' by {target};"], [ident, d, "closeDo"])
+        m.lookup(f"LocalFn{i}", [f"sub {d} {ident}' lookup LinkLocalName;"], [ident, d, "closeDo"])
     scaled = branch.invoke(m, target, conditional, atoms)
     allcode = direct + curry + addition
     instruction = m.array("unaryCall", len(allcode))

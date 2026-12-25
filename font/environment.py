@@ -1,5 +1,6 @@
 """Static string keys in the initial global table, addressed by glyph identity."""
 
+import nullary
 from machine import BODY, group, key
 
 # These are interned spellings, just like NAMES. Every ordinary key starts
@@ -79,7 +80,7 @@ def environment(m):
     return declared, targets, reads
 
 
-def commit(m, values, targets, reads, false):
+def commit(m, values, targets, reads, false, noargs):
     # Project assignment effects only into live arms. Unknown conditions
     # still stop the statement cursor. Reject nested control flow.
     storage = []
@@ -106,6 +107,7 @@ def commit(m, values, targets, reads, false):
         [f"sub [skipThen skipElse deadStore] {group(targets)}' by deadStore;"],
         arms + targets + ["deadStore"],
     )
+    nullary.choose(m, arms, noargs)
     m.lookup(
         "RestoreBranches",
         [

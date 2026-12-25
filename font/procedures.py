@@ -30,14 +30,18 @@ def procedures(m, names):
             f"sub {group(formal)} k41' by {entry};",
         ],
     )
+    m.lookup("LinkParam", [f"sub {group(names)} by {param};"], feature=None)
     for i, (ident, arg) in enumerate(zip(names, formal)):
         m.lookup(
-            f"BindParam{i}", [f"sub {arg} {ident}' by {param};"], [arg, ident, "closeFunction"]
+            f"BindParam{i}",
+            [f"sub {arg} {ident}' lookup LinkParam;"],
+            [arg, ident, "closeFunction"],
         )
     alphabet, saved = quote(m, names, entry, end, param)
     ref = m.mark("procedureValue")
+    m.lookup("LinkProc", [f"sub {group(names)} by {ref};"], feature=None)
     for i, (ident, d) in enumerate(zip(names, decl)):
-        m.lookup(f"LinkProcedure{i}", [f"sub {d} {ident}' by {ref};"], [d, ident])
+        m.lookup(f"LinkProcedure{i}", [f"sub {d} {ident}' lookup LinkProc;"], [d, ident])
     # Copies resolve free names in the lexical scope of their declaration.
     # Refuse to inline across a new local scope until we can keep a separate
     # upvalue cell there. Otherwise shadowing silently changes the binding.

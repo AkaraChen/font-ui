@@ -7,6 +7,7 @@ assertion failure or advance the cursor. An incomplete prefix remains ERROR.
 from string import digits
 
 import functions
+import nullary
 import parallel
 import symbols
 from blocks import blocks, tables
@@ -187,7 +188,7 @@ def operators(m, values, false, clocks):
     return reduce
 
 
-def scalars(m, head, procedure, layout, closures):
+def scalars(m, head, procedure, layout, closures, noargs):
     false = ["kwnil", "kwfalse"]
     true = ["kwtrue", *map(key, digits), m.mark("stringVersion"), m.mark("stringOther")]
     true.extend([m.mark("debugTable"), m.mark("argvTable")])
@@ -222,7 +223,7 @@ def scalars(m, head, procedure, layout, closures):
     defs, registers = locals_and_constants(m, head, values + closures)
     m.lookup("BoundCall", [f"sub {group(closures)}' lookup CallInner;"])
     reduce("Local")
-    stored = commit(m, values, targets, reads, false)
+    stored = commit(m, values, targets, reads, false, noargs)
     cells = parallel.resolve(m, layout)
     reduce("Global")
     true.extend(layout[-1])
@@ -241,12 +242,13 @@ def execute(m):
     head.extend(symbols.intern(m))
     symbols.initialize(m, head)
     arm_defs, arm_cells = symbols.arm_local(m, head)
+    noargs = nullary.bind(m, head)
     procedure, body = procedures(m, head)
     rng = randomseed(m)
     layout = parallel.declare(m, head)
     closures, fncode = functions.functions(m, head)
     true, false, defs, registers, cells, (declared, targets, stored) = scalars(
-        m, head, procedure, layout, closures
+        m, head, procedure, layout, closures, noargs
     )
     ready += ["execLocalValue", "execJoin", "execPrint", "execBlock"]
     tail = m.array("tail", len(LETTERS + digits))
@@ -258,6 +260,7 @@ def execute(m):
 
     ready.extend(["execStored", "execSeeded", "execFmtEnd", "execBlockEnd"])
     ready.extend(["execSaved", "execBound", "execFunction"])
+    nullary.enter(advance, noargs)
     functions.enter(advance, ready, fncode)
     parallel.statements(advance, ready, cells)
     advance(ready, ["procedure"], "execDefinition")
@@ -343,6 +346,7 @@ def execute(m):
     advance(["execThen", "execArmAssert"], ["kwelse"], "execSkip")
     excluded = {
         "endRun",
+        "zeroConflict",
         "openDo",
         "closeDo",
         "kwend",
