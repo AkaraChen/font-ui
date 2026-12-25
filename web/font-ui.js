@@ -16,7 +16,14 @@ export class FontUI extends HTMLElement {
     this.#run.setAttribute('aria-hidden', 'true')
     this.#run.append(this.#text)
     this.#bank.setAttribute('role', 'group')
-    this.#run.onpointerdown = (e) => this.#press(e)
+    // A native touch scroll cancels pointerup. Only a completed tap activates.
+    this.#run.onpointerdown = (e) => {
+      if (e.pointerType !== 'touch') this.#press(e)
+    }
+    this.#run.onpointerup = (e) => {
+      if (e.pointerType === 'touch') this.#press(e)
+    }
+    this.#run.onmousedown = (e) => e.preventDefault()
     this.#run.onpointermove = (e) => this.#extend(e)
     this.#run.onlostpointercapture = () => {
       this.#drag = null
@@ -140,6 +147,7 @@ export class FontUI extends HTMLElement {
     if (f.kind !== 'input') return el.click()
     el.setSelectionRange(index, index)
     this.#emit('select', f.id, { start: el.selectionStart, end: el.selectionEnd })
+    if (e.pointerType === 'touch') return
     this.#drag = { id: f.id, anchor: el.selectionStart }
     this.#run.setPointerCapture(e.pointerId)
   }

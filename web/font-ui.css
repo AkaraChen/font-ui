@@ -27,5 +27,4 @@ font-ui > [role='group'] {
 }
 font-ui > .portable {
   user-select: none;
-  touch-action: pan-y;
 }

@@ -1,6 +1,7 @@
 import Foundation
+
 #if canImport(FoundationXML)
-import FoundationXML
+    import FoundationXML
 #endif
 
 extension XMLElement {
@@ -45,15 +46,15 @@ struct Form {
         guard !source.contains("<!") else { throw Invalid.markup }
         let doc = try XMLDocument(xmlString: source, options: [.nodeLoadExternalEntitiesNever])
         guard let form = doc.rootElement(), form.name == "form",
-              (form.stringValue ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            (form.stringValue ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         else { throw Invalid.markup }
         root = form
         nodes = (form.children ?? []).compactMap { $0 as? XMLElement }
         var ids = Set<String>()
         for f in nodes {
-            guard ["input","radio","check","button"].contains(f.name ?? ""),
-                  !f["id"].isEmpty, ids.insert(f["id"]).inserted, !f["label"].isEmpty,
-                  f.name != "radio" || !f["group"].isEmpty, f.childCount == 0
+            guard ["input", "radio", "check", "button"].contains(f.name ?? ""),
+                !f["id"].isEmpty, ids.insert(f["id"]).inserted, !f["label"].isEmpty,
+                f.name != "radio" || !f["group"].isEmpty, f.childCount == 0
             else { throw Invalid.markup }
         }
     }
@@ -65,25 +66,32 @@ struct Form {
         let cap = 0x2510 + state * 2
         let cols = min(96, max(2, Int(f["cols"]) ?? Int(root["cols"]) ?? 24))
         let selection = root["selection"].split(separator: ":").compactMap { Int($0) }
-        let a = selection.first ?? 0, b = selection.last ?? 0
+        let a = selection.first ?? 0
+        let b = selection.last ?? 0
         let chars = Array(f[hint ? "hint" : "value"].unicodeScalars)
         let widths = chars.map { (0x4e00...0x9fff).contains($0.value) ? 2 : 1 }
         var offsets = [0]
         for c in chars { offsets.append(offsets.last! + String(c).utf16.count) }
-        var start = 0, used = 0
+        var start = 0
+        var used = 0
         if focused {
             for i in chars.indices where offsets[i] < b {
                 used += widths[i]
-                while used > cols { used -= widths[start]; start += 1 }
+                while used > cols {
+                    used -= widths[start]
+                    start += 1
+                }
             }
         }
-        var result = token(cap), left = cols
+        var result = token(cap)
+        var left = cols
         for i in start...chars.count {
             if focused && offsets[i] == a && a == b { result += "┃" }
             guard i < chars.count, widths[i] <= left else { break }
             let wide = widths[i] == 2
             if focused && offsets[i] >= a && offsets[i] < b { result += wide ? "┅" : "┄" }
-            result += wide ? token(0x2530 + 2 * state) + String(chars[i]) + token(0x180 + state) : letter(chars[i])
+            result +=
+                wide ? token(0x2530 + 2 * state) + String(chars[i]) + token(0x180 + state) : letter(chars[i])
             left -= widths[i]
         }
         return result + String(repeating: "━", count: left) + token(cap + 1)

@@ -29,64 +29,74 @@ if CommandLine.arguments.contains("--dump") {
 }
 
 #if canImport(AppKit)
-import AppKit
-import CoreText
+    import AppKit
+    import CoreText
 
-final class FormView: NSTextView {
-    var source = ""
-    var fields: [Run.Field] = []
+    final class FormView: NSTextView {
+        var source = ""
+        var fields: [Run.Field] = []
 
-    func displayDSL(_ dsl: String) throws {
-        let run = try Form(dsl).compile()
-        source = dsl
-        fields = run.fields
-        let descriptor = NSFontDescriptor(name: "PortableUI-Regular", size: 18)
-            .addingAttributes([.variation: [0x50414458: run.pad], // PADX
-                .featureSettings: [[kCTFontOpenTypeFeatureTag as String: "calt", kCTFontOpenTypeFeatureValue as String: 1]]])
-        guard let font = NSFont(descriptor: descriptor, size: 18) else { fatalError("Missing Portable UI") }
-        textStorage?.setAttributedString(NSAttributedString(string: run.text,
-            attributes: [.font: font, .foregroundColor: NSColor(white: 0.12, alpha: 1)]))
-    }
+        func displayDSL(_ dsl: String) throws {
+            let run = try Form(dsl).compile()
+            source = dsl
+            fields = run.fields
+            let descriptor = NSFontDescriptor(name: "PortableUI-Regular", size: 18)
+                .addingAttributes([
+                    .variation: [0x5041_4458: run.pad],  // PADX
+                    .featureSettings: [
+                        [kCTFontOpenTypeFeatureTag as String: "calt", kCTFontOpenTypeFeatureValue as String: 1]
+                    ],
+                ])
+            guard let font = NSFont(descriptor: descriptor, size: 18) else { fatalError("Missing Portable UI") }
+            textStorage?.setAttributedString(
+                NSAttributedString(
+                    string: run.text,
+                    attributes: [.font: font, .foregroundColor: NSColor(white: 0.12, alpha: 1)]))
+        }
 
-    func hit(_ p: NSPoint) -> String? {
-        guard let layout = layoutManager, let container = textContainer else { return nil }
-        let point = NSPoint(x: p.x - textContainerOrigin.x, y: p.y - textContainerOrigin.y)
-        let glyph = layout.glyphIndex(for: point, in: container)
-        guard glyph < layout.numberOfGlyphs,
-              layout.boundingRect(forGlyphRange: NSRange(location: glyph, length: 1), in: container).contains(point)
-        else { return nil }
-        let index = layout.characterIndexForGlyph(at: glyph)
-        return fields.first { ($0.from..<$0.end).contains(index) }?.id
-    }
+        func hit(_ p: NSPoint) -> String? {
+            guard let layout = layoutManager, let container = textContainer else { return nil }
+            let point = NSPoint(x: p.x - textContainerOrigin.x, y: p.y - textContainerOrigin.y)
+            let glyph = layout.glyphIndex(for: point, in: container)
+            guard glyph < layout.numberOfGlyphs,
+                layout.boundingRect(forGlyphRange: NSRange(location: glyph, length: 1), in: container).contains(
+                    point)
+            else { return nil }
+            let index = layout.characterIndexForGlyph(at: glyph)
+            return fields.first { ($0.from..<$0.end).contains(index) }?.id
+        }
 
-    override func mouseDown(with event: NSEvent) {
-        if let id = hit(convert(event.locationInWindow, from: nil)) {
-            do { try displayDSL(activate(id, in: source)) }
-            catch { NSLog("Invalid DSL %@", String(describing: error)) }
+        override func mouseDown(with event: NSEvent) {
+            if let id = hit(convert(event.locationInWindow, from: nil)) {
+                do { try displayDSL(activate(id, in: source)) } catch {
+                    NSLog("Invalid DSL %@", String(describing: error))
+                }
+            }
         }
     }
-}
 
-let app = NSApplication.shared
-app.setActivationPolicy(.regular)
-let url = URL(fileURLWithPath: "web/fonts/PortableUI.ttf")
-guard CTFontManagerRegisterFontsForURL(url as CFURL, .process, nil) else { fatalError("Register Portable UI") }
-let rect = NSRect(x: 0, y: 0, width: 410, height: 565)
-let window = NSWindow(contentRect: rect, styleMask: [.titled,.closable], backing: .buffered, defer: false)
-let view = FormView(frame: rect)
-view.isEditable = false
-view.isSelectable = false
-view.backgroundColor = .white
-view.textContainerInset = NSSize(width: 32, height: 18)
-window.contentView = view
-window.title = "Portable UI"
-try view.displayDSL(String(contentsOfFile: "web/profile.ui", encoding: .utf8))
-#if VERIFY
-try MainActor.assumeIsolated { try verify(view) }
-exit(0)
-#endif
-window.center()
-window.makeKeyAndOrderFront(nil)
-app.activate(ignoringOtherApps: true)
-app.run()
+    let app = NSApplication.shared
+    app.setActivationPolicy(.regular)
+    let url = URL(fileURLWithPath: "web/fonts/PortableUI.ttf")
+    guard CTFontManagerRegisterFontsForURL(url as CFURL, .process, nil) else {
+        fatalError("Register Portable UI")
+    }
+    let rect = NSRect(x: 0, y: 0, width: 410, height: 565)
+    let window = NSWindow(contentRect: rect, styleMask: [.titled, .closable], backing: .buffered, defer: false)
+    let view = FormView(frame: rect)
+    view.isEditable = false
+    view.isSelectable = false
+    view.backgroundColor = .white
+    view.textContainerInset = NSSize(width: 32, height: 18)
+    window.contentView = view
+    window.title = "Portable UI"
+    try view.displayDSL(String(contentsOfFile: "web/profile.ui", encoding: .utf8))
+    #if VERIFY
+        try MainActor.assumeIsolated { try verify(view) }
+    #else
+        window.center()
+        window.makeKeyAndOrderFront(nil)
+        app.activate(ignoringOtherApps: true)
+        app.run()
+    #endif
 #endif
