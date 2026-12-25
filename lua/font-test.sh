@@ -14,6 +14,7 @@ status=0
 run "$out/negative.lua" negative || status=$?
 test "$status" = 1
 python3 tests/font_statements.py
+python3 tests/font_procedures.py
 python3 tests/precedence.py
 python3 tests/font_seed.py
 python3 tests/font_suite.py "$suite/all.lua" --out "$out/all.json" --entropy 3212510771 4294967295 --clocks 0 1798214400

@@ -11,10 +11,19 @@ from components import NAMES
 from decimal_output import fmt_rules, render_format
 from environment import WORDS, commit, environment
 from machine import BODY, LETTERS, group, key
+from procedures import procedures
 from randomstate import randomseed
 from system_values import CLOCKS, clock_calls, display_time
 
 VARIABLES = [
+    "Message",
+    "Show",
+    "Check",
+    "emit",
+    "check",
+    "test",
+    "show",
+    "say",
     "msgs",
     "list",
     "items",
@@ -31,6 +40,7 @@ VARIABLES = [
 KEYWORDS = [
     *VARIABLES,
     "os",
+    "setlocale",
     *CLOCKS,
     "global",
     "const",
@@ -50,6 +60,7 @@ KEYWORDS = [
     "format",
     "package",
     "path",
+    "sub",
     "_VERSION",
     *[w for w in WORDS if w not in NAMES],
 ]
@@ -72,7 +83,13 @@ def locals_and_constants(m, names, values):
     version = m.mark("stringVersion")
     rest = m.mark("stringOther")
     chars = " ".join(m.chars[BODY.index(c)] for c in "Lua 5.5")
-    m.lookup("BuiltinString", [f"sub {prefix} {chars} closeString by {version};"])
+    m.lookup(
+        "BuiltinString",
+        [
+            f"sub {prefix} {chars} closeString by {version};",
+            f"sub {prefix} {m.chars[BODY.index('C')]} closeString by stringC;",
+        ],
+    )
     m.lookup(
         "OtherLiteral",
         [f"sub {prefix} {group(m.chars)}' by {prefix};", f"sub {prefix} closeString' by {rest};"],
@@ -161,12 +178,25 @@ def operators(m, values, false, clocks):
     return reduce
 
 
-def scalars(m, head):
+def scalars(m, head, procedure):
     false = ["kwnil", "kwfalse"]
     true = ["kwtrue", *map(key, digits), m.mark("stringVersion"), m.mark("stringOther")]
     true.extend([m.mark("debugTable"), m.mark("argvTable")])
     clocks = clock_calls(m)
+    # The virtual file environment has one locale. Both C and its POSIX
+    # synonym select it; nil queries it. Refuse unmodelled locale changes.
+    true.append(m.mark("stringC"))
+    locale = "kwos k46 kwsetlocale"
+    calls = [f"sub {locale} k40 kwnil k41 by stringC;"]
+    for spelling in ("C", "POSIX"):
+        chars = " ".join(m.chars[BODY.index(c)] for c in spelling)
+        literal = f"openString {chars} closeString"
+        calls.extend(
+            [f"sub {locale} {literal} by stringC;", f"sub {locale} k40 {literal} k41 by stringC;"]
+        )
+    m.lookup("Locale", calls)
     true.extend(clocks)
+    true.append(procedure)
     refs = tables(m)
     true.extend(refs)
     # A handle can be stored, copied, and tested for identity. Calling
@@ -191,11 +221,13 @@ def execute(m):
     # format. Reject a second use before it can silently reuse old bits.
     for token in ("kwrandomseed", "kwformat"):
         m.lookup("Limit" + token, [f"sub {token} {token}' by bad;"], [token])
-    blocks(m)
-    rng = randomseed(m)
+
     ready = ["beginRun", "execWildcard", "execDeclared", "execAssert", "execSemi"]
     head = [*map(key, LETTERS), *["kw" + n for n in NAMES + VARIABLES]]
-    true, false, defs, registers, (declared, targets, stored) = scalars(m, head)
+    blocks(m)
+    procedure, body = procedures(m, head)
+    rng = randomseed(m)
+    true, false, defs, registers, (declared, targets, stored) = scalars(m, head, procedure)
     ready += ["execLocalValue", "execJoin", "execPrint", "execBlock"]
     tail = m.array("tail", len(LETTERS + digits))
     rules = []
@@ -205,6 +237,11 @@ def execute(m):
         rules.append(f"sub {group(prev)} {group(inputs)}' {after} by {state};")
 
     ready.extend(["execStored", "execSeeded", "execFmtEnd", "execBlockEnd"])
+    ready.append("execSaved")
+    advance(ready, ["procedure"], "execDefinition")
+    code = m.array("execCode", len(body))
+    rules.append(f"sub {group(['execDefinition', *code])} {group(body)}' by {group(code)};")
+    advance(["execDefinition", *code], ["endProcedure"], "execSaved")
     advance(ready, targets, "execField")
     advance(["execField"], [key("=")], "execPut")
     advance(["execPut"], stored, "execStored")
@@ -221,6 +258,17 @@ def execute(m):
     advance(ready, ["kwprint"], "execWrite")
     advance(["execWrite"], [key("(")], "execPrintArgs")
     templates = fmt_rules(m, head, advance, rules)
+    printable = {
+        "kwtrue": "true",
+        "kwfalse": "false",
+        "kwnil": "nil",
+        "stringC": "C",
+        "stringVersion": "Lua 5.5",
+    }
+    printable.update((key(c), c) for c in digits)
+    outputs = m.array("execScalar", len(printable))
+    rules.append(f"sub execPrintArgs {group(printable)}' by {group(outputs)};")
+    advance(outputs, [key(")")], "execPrint")
     operands = ["execPrintArgs", "execConcat"]
     for name in CLOCKS:
         advance(["execPrintArgs"], [name + "Value"], "execRead" + name)
@@ -298,6 +346,13 @@ def execute(m):
     states = [g for g in m.hidden if g.startswith("exec")]
     pending = [g for g in m.hidden if not g.startswith("exec") and g != "assertionFailed"]
     m.lookup("Locate", [f"sub {group(states)} {group(pending)}' by {m.mark('unsupported')};"])
+    m.lookup(
+        "ScalarText",
+        [
+            f"sub {value} by " + " ".join(f"execOut{ord(c)}" for c in text) + ";"
+            for value, text in zip(outputs, printable.values())
+        ],
+    )
     # Lua 5.5 luaconf.h, default POSIX search path, no LUA_PATH override.
     path = ";".join(
         root + pattern

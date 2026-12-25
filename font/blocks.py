@@ -30,8 +30,6 @@ def blocks(m):
         [
             "sub openIf by kwif;",
             "sub closeIf by kwend;",
-            "sub openFunction by kwfunction;",
-            "sub closeFunction by kwend;",
         ],
     )
 
