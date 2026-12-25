@@ -6,6 +6,7 @@ assertion failure or advance the cursor. An incomplete prefix remains ERROR.
 
 from string import digits
 
+import parallel
 from blocks import blocks, tables
 from components import NAMES
 from decimal_output import fmt_rules, render_format
@@ -39,6 +40,7 @@ VARIABLES = [
 ]
 KEYWORDS = [
     *VARIABLES,
+    *parallel.WORDS,
     "os",
     "setlocale",
     *CLOCKS,
@@ -178,7 +180,7 @@ def operators(m, values, false, clocks):
     return reduce
 
 
-def scalars(m, head, procedure):
+def scalars(m, head, procedure, layout):
     false = ["kwnil", "kwfalse"]
     true = ["kwtrue", *map(key, digits), m.mark("stringVersion"), m.mark("stringOther")]
     true.extend([m.mark("debugTable"), m.mark("argvTable")])
@@ -206,20 +208,23 @@ def scalars(m, head, procedure):
     true.append(gc)
     values = false + true
     m.lookup("EmptySize", [f"sub k35 {ref} by k48;" for ref in refs], feature=None)
-    reduce = operators(m, values, false, clocks)
+    # Use the same precedence guards for function identity and scalars.
+    reduce = operators(m, values + layout[-1], false, clocks)
     declared, targets, reads = environment(m)
     reduce("Literal")
     defs, registers = locals_and_constants(m, head, values)
     reduce("Local")
     stored = commit(m, values, targets, reads, false)
+    cells = parallel.resolve(m, layout)
     reduce("Global")
-    return true, false, defs, registers, (declared, targets, stored)
+    true.extend(layout[-1])
+    return true, false, defs, registers, cells, (declared, targets, stored)
 
 
 def execute(m):
     # The current register bank has room for a single call and a single
     # format. Reject a second use before it can silently reuse old bits.
-    for token in ("kwrandomseed", "kwformat"):
+    for token in ("kwrandomseed",):
         m.lookup("Limit" + token, [f"sub {token} {token}' by bad;"], [token])
 
     ready = ["beginRun", "execWildcard", "execDeclared", "execAssert", "execSemi"]
@@ -227,7 +232,10 @@ def execute(m):
     blocks(m)
     procedure, body = procedures(m, head)
     rng = randomseed(m)
-    true, false, defs, registers, (declared, targets, stored) = scalars(m, head, procedure)
+    layout = parallel.declare(m, head)
+    true, false, defs, registers, cells, (declared, targets, stored) = scalars(
+        m, head, procedure, layout
+    )
     ready += ["execLocalValue", "execJoin", "execPrint", "execBlock"]
     tail = m.array("tail", len(LETTERS + digits))
     rules = []
@@ -237,7 +245,8 @@ def execute(m):
         rules.append(f"sub {group(prev)} {group(inputs)}' {after} by {state};")
 
     ready.extend(["execStored", "execSeeded", "execFmtEnd", "execBlockEnd"])
-    ready.append("execSaved")
+    ready.extend(["execSaved", "execBound"])
+    parallel.statements(advance, ready, cells)
     advance(ready, ["procedure"], "execDefinition")
     code = m.array("execCode", len(body))
     rules.append(f"sub {group(['execDefinition', *code])} {group(body)}' by {group(code)};")

@@ -117,6 +117,8 @@ def commit(m, values, targets, reads, false):
     )
     # Recompute the first reachable destination after suppressing the
     # effects of inactive writes. A self-read still sees the previous value.
+    for j, value in enumerate(values):
+        m.lookup(f"FieldValue{j}", [f"sub {group(reads)} by {value};"], feature=None)
     for i, (target, read) in enumerate(zip(targets, reads)):
         first = m.mark(f"firstLive{i}")
         initial = {"arg": "argvTable", "debug": "debugTable"}.get(FIELDS[i], "kwnil")
@@ -133,7 +135,7 @@ def commit(m, values, targets, reads, false):
         m.lookup(f"PutField{i}", [f"sub {target} k61 {group(values)}' by {group(cells)};"])
         m.lookup(
             f"ReadField{i}",
-            [f"sub {c} {read}' by {v};" for c, v in zip(cells, values)],
+            [f"sub {c} {read}' lookup FieldValue{j};" for j, c in enumerate(cells)],
             [read, *cells],
         )
     return storage

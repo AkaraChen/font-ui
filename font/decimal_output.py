@@ -4,9 +4,7 @@ from machine import BODY, group
 
 
 def fmt_rules(m, head, advance, rules):
-    advance(["execPrintArgs"], ["kwstring"], "execString")
-    advance(["execString"], ["k46"], "execMethod")
-    advance(["execMethod"], ["kwformat"], "execFormat")
+    advance(["execPrintArgs"], ["formatSite"], "execFormat")
     advance(["execFormat"], ["k40"], "execFmtArgs")
     advance(["execFmtArgs"], ["openString"], "execFmtString")
     # Mark the template on a forward scan. Materialize its characters
@@ -66,6 +64,9 @@ def decimal(m, bits, prefix, slot, start="execRng", places=19):
     m.lookup(
         prefix + "Emit", [f"sub {c} by {slot} {v};" for c, v in zip(shifted, take)], feature=None
     )
+    # All decimal places use the same ten digit substitutions.
+    for digit, glyph in enumerate(shifted):
+        m.lookup(f"{prefix}Digit{digit}", [f"sub {slot} by {glyph};"], feature=None)
     for i in range(places):
         # Reverse chaining has to be top-level. It consumes the previous
         # (more significant) column's remainder before overwriting this bit.
@@ -85,7 +86,7 @@ def decimal(m, bits, prefix, slot, start="execRng", places=19):
         )
         m.lookup(
             prefix + "Extract" + str(i),
-            [f"sub [{low[r]} {low[r + 10]}] {slot}' by {shifted[r]};" for r in range(10)],
+            [f"sub [{low[r]} {low[r + 10]}] {slot}' lookup {prefix}Digit{r};" for r in range(10)],
             [*low, slot],
         )
         m.lookup(prefix + "Push" + str(i), [f"sub {group(shifted)}' lookup {prefix}Emit;"])
