@@ -3,12 +3,13 @@ const source = $('source')
 const enabled = $('enabled')
 const notice = $('notice')
 const output = $('output')
-const actions = [$('reset'), $('apply'), $('example'), enabled]
+const actions = [$('reset'), $('apply'), $('example'), $('restore'), enabled]
 
 let worker
 let program = ''
 let tape = ''
-let busy = false
+let pending = null
+let resizeTimer
 
 function shape(input, disable) {
   worker ??= new Worker('./worker.mjs', { type: 'module' })
@@ -52,7 +53,10 @@ function draw({ glyphs, ink, controls }) {
         row.setAttribute('aria-label', '按钮 ' + key)
         row.setAttribute('tabindex', '0')
         row.dataset.row = key
-        const send = () => run(program, tape + key)
+        const send = () => {
+          if (pending) pending.push(key)
+          else run(program, tape + key)
+        }
         row.onclick = send
         row.onkeydown = event => {
           if (event.key === 'Enter' || event.key === ' ') {
@@ -75,39 +79,54 @@ function draw({ glyphs, ink, controls }) {
   if (focus) svg.querySelector(`[data-row="${focus}"]`)?.focus({ preventScroll: true })
 }
 
-async function run(text, events) {
-  if (busy) return
-  busy = true
+async function render(text, events) {
   const input = text + (text.endsWith('\n') ? '' : '\n') + '--' + events
   $('raw').textContent = input
   $('glyphs').textContent = ''
   $('stats').textContent = ''
+  const { result, ms } = await shape(input, !enabled.checked)
+  $('stats').textContent = `${result?.glyphs.length ?? 0} 字形 · ${ms} ms`
+  if (!result) {
+    output.replaceChildren()
+    throw new Error(enabled.checked ? '排版失败，请检查输入字符和长度。' : 'Wasm 表已关闭，HarfBuzz 排版失败。')
+  }
+  $('glyphs').textContent = result.glyphs.map(g => g.join('\t')).join('\n')
+  draw(result)
+  if (!result.controls) throw new Error('字体未返回按钮。可恢复上次成功的排版。')
+  program = text
+  tape = events
+  $('events').textContent = '--' + tape
+  notice.textContent = ''
+}
+
+// Only a successful frame commits its history. While the Worker is busy,
+// keep raw row addresses, never tapes based on the previous frame.
+async function run(text, events) {
+  pending = []
   actions.forEach(action => { action.disabled = true })
   notice.classList.remove('error')
   try {
-    const { result, ms } = await shape(input, !enabled.checked)
-    $('stats').textContent = `${result?.glyphs.length ?? 0} 字形 · ${ms} ms`
-    if (!result) {
-      output.replaceChildren()
-      throw new Error(enabled.checked ? '排版失败，请检查输入字符和长度。' : 'Wasm 表已关闭，HarfBuzz 排版失败。')
-    }
-    $('glyphs').textContent = result.glyphs.map(g => g.join('\t')).join('\n')
-    draw(result)
-    if (!result.controls) throw new Error('字体未返回按钮。可恢复上次成功的排版。')
-    program = text
-    tape = events
-    $('events').textContent = '--' + tape
-    notice.textContent = ''
+    await render(text, events)
+    // The iterator also sees input received while awaiting later frames.
+    for (const key of pending) await render(program, tape + key)
   } catch (error) {
     notice.classList.add('error')
     notice.textContent = error.message
   } finally {
-    busy = false
+    pending = null
     actions.forEach(action => { action.disabled = false })
     $('apply').disabled = $('reset').disabled = !enabled.checked
     $('reset').disabled ||= !tape
     $('restore').hidden = !notice.classList.contains('error') || !enabled.checked
   }
+}
+
+// A reset, program change or recovery starts a new interaction. Retire
+// the previous targets before waiting for the new program's first frame.
+function replace(text, events = '') {
+  clearTimeout(resizeTimer)
+  output.replaceChildren()
+  run(text, events)
 }
 
 function lines() {
@@ -116,14 +135,14 @@ function lines() {
 }
 source.oninput = lines
 source.onscroll = () => { $('lines').scrollTop = source.scrollTop }
-$('apply').onclick = () => run(source.value, '')
-$('reset').onclick = () => run(program, '')
+$('apply').onclick = () => replace(source.value)
+$('reset').onclick = () => replace(program)
 $('restore').onclick = () => {
   source.value = program
   lines()
-  run(program, tape)
+  replace(program, tape)
 }
-enabled.onchange = () => run(program, tape)
+enabled.onchange = () => replace(program, tape)
 try {
   const response = await fetch('./double.lua')
   if (!response.ok) throw new Error()
@@ -133,7 +152,7 @@ try {
     source.value = example
     lines()
     enabled.checked = true
-    run(example, '')
+    replace(example)
   }
   program = example
   $('example').onclick()
@@ -144,13 +163,12 @@ try {
 // Re-run the same bytes after a width change. SVG scales continuously while
 // resizing. Changing the height or entering an error must not trigger retries.
 let width
-let resizeTimer
 new ResizeObserver(([entry]) => {
   const next = entry.contentRect.width
   if (width !== undefined && width !== next) {
     clearTimeout(resizeTimer)
     resizeTimer = setTimeout(() => {
-      if (!busy && !notice.textContent && enabled.checked) run(program, tape)
+      if (!pending && !notice.textContent && enabled.checked) run(program, tape)
     }, 100)
   }
   width = next

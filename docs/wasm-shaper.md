@@ -18,9 +18,9 @@ python3 -m http.server 8195 --bind 127.0.0.1 --directory dist/browser
 
 - [构建](../shaper/browser/build.sh)直接复制 wide/complete/experiment.ttf。已验证版本的 SHA-256 为 `b389cd244c383f2704fc4667471c8ab7e7c9ca304b0ddacebcc1851c191434f1`。引擎单独编译为 engine.wasm，包含 HarfBuzz 和 WAMR。只有 TTF 内含 Lua。此页面需要专用的浏览器内排版器，普通 CSS 字体加载不会调用它。
 - [页面](../shaper/browser/site/app.mjs)把原文与行地址注释送入[独立 Worker](../shaper/browser/site/worker.mjs)。[排版入口](../shaper/browser/display.cc)以原 TTF 新建 face，将完整 UTF-8 输入交给 `hb_shape_full`，只允许 wasm。HarfBuzz 从表内加载并调用 shape。禁表对照仅将该 face 的 Wasm 表读取替换成空表，仍调用同一个 API。每次排版后释放 face，避免程序之间共用虚拟机状态。
-- 输出按字形位置和 COLR 色层提取轮廓。SVG 直接绘制这些曲线，同一纵向偏移上的轮廓共用命中和键盘焦点。页面按行发出 A、B、C。宽度改变时重送相同输入，错误保留最近的成功源码与事件。当前协议只支持水平前进、纵向偏移的单列按钮。ASCII 与长度限制见下文。
+- 输出按字形位置和 COLR 色层提取轮廓。SVG 直接绘制这些曲线，同一纵向偏移上的轮廓共用命中和键盘焦点。页面按行发出 A、B、C。宽度改变时重送相同输入。在等待排版时，点击与键盘输入只按顺序记录行地址。每次成功返回后，将下一条地址追加到刚确认的历史。失败时丢弃该次失败操作和后续排队输入，恢复到上一次成功的状态。切换程序前移除旧按钮。当前协议只支持水平前进、纵向偏移的单列按钮。ASCII 与长度限制见下文。
 - [构建副本](../shaper/browser/port.py)使用 WAMR 32 位 C 解释器和 Emscripten 的 WASI 类型声明。WebAssembly 对间接调用做签名校验，通用寄存器桥在浏览器触发签名不匹配。[调用桥](../shaper/browser/dispatch.h)按 HarfBuzz 导入区分空返回值和 i32 返回值。另关闭 Linux 的大页对齐，避免 Emscripten 拒绝分段 munmap 导致连续两次排版后内存耗尽。保留软件边界检查和指令计量。外层 Worker 初始 192 MiB，上限 384 MiB。单次请求含加载限时 15 秒，超时终止 Worker。此页不挂载官方测试文件或导入系统命令。
-- [浏览器回归](../tests/shaper-browser.mjs)按响应字节比对套件 TTF，加载后断网。从截图蓝色区域取偏心点，覆盖改源码、改宽度、点间隙、Tab、空格、回车、禁表和错误恢复。截取实际 Worker 输入、输出，再启动独立 Linux HarfBuzz 逐项核对 GID、簇、推进量与偏移。输出在 `test-results/shaper/browser/`，可指定 `PREVIEW` 为带末尾斜杠的静态预览地址。
+- [浏览器回归](../tests/shaper-browser.mjs)按响应字节比对套件 TTF，加载后断网。从截图蓝色区域取偏心点，覆盖改源码、改宽度、点间隙、Tab、空格、回车、禁表和错误恢复。截取实际 Worker 输入、输出，再启动独立 Linux HarfBuzz 逐项核对 GID、簇、推进量与偏移。另由测试端暂扣一次真实 Worker 响应，检查快速连点、重排期间的键盘输入、回调失败恢复和换程序。每批的 `*-trace.json` 记录响应放行前的命中、放行后完整请求序列及返回字形，编号 `.glyphs` 文件为独立排版结果。输出在 `test-results/shaper/browser/`，可指定 `PREVIEW` 为带末尾斜杠的静态预览地址。
 
 ## 复现当前的分段执行
 
