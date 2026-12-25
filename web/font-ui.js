@@ -63,10 +63,17 @@ export class FontUI extends HTMLElement {
     return this.#source
   }
   set dsl(source) {
-    const layout = compile(source)
+    this.#display(compile(source), source)
+  }
+  // Alternate input for already encoded text and its hit ranges.
+  set layout(layout) {
+    this.#display(layout, '')
+  }
+  #display(layout, source) {
     this.#source = source
     this.#layout = layout
     this.#text.data = layout.text
+    this.#run.style.fontFeatureSettings = layout.features || ''
     this.#run.style.fontVariationSettings = '"PADX" ' + layout.pad
     this.#sync(layout.fields)
   }

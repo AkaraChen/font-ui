@@ -1,0 +1,22 @@
+name: Lua 5.5.1
+on: pull_request
+permissions:
+  contents: read
+jobs:
+  suite:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y locales libreadline-dev
+          bash lua/test.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: lua-logs
+          path: test-results/
+          retention-days: 7

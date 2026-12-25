@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>font-ui · Lua 函数组件</title>
+  <link rel="stylesheet" href="./font-ui.css">
+  <link rel="stylesheet" href="./demo.css">
+  <link rel="stylesheet" href="./lua/demo.css">
+  <script type="module" src="./lua/demo.js"></script>
+</head>
+<body>
+  <main>
+    <header>
+      <span class="mark">Aa</span><strong>font-ui</strong>
+      <nav><a href="./">表单示例</a><a href="./lua/components.lua" download>下载 Lua ↓</a></nav>
+    </header>
+    <h1>用 Lua 写两个计数按钮</h1>
+    <p>从上到下是 A 和 B。依次点击 A、B、A，观察两个实例的值。试着改掉步长或标签，重新运行。</p>
+    <section class="workbench">
+      <div class="tools">
+        <div class="options">
+          <label>字号<select id="size"><option>16</option><option selected>22</option><option>28</option></select></label>
+          <label><input id="replay" type="checkbox" checked> 字体执行事件</label>
+        </div>
+        <button id="reset" disabled>清空事件</button>
+      </div>
+      <div class="panes">
+        <section class="preview">
+          <h2>交互预览</h2>
+          <div id="view"><font-ui></font-ui></div>
+          <p>用 Tab 切换，按空格或回车触发。</p>
+          <div class="history">
+            <h3>事件记录 <span id="usage"></span></h3>
+            <output id="events" aria-live="polite"></output>
+          </div>
+        </section>
+        <section class="source">
+          <div class="heading">
+            <h2><label for="code">components.lua</label></h2>
+            <button id="run" disabled>运行代码</button>
+          </div>
+          <textarea id="code" maxlength="16384" spellcheck="false" autocapitalize="off" autocomplete="off" rows="14"></textarea>
+          <output id="message" role="status"></output>
+        </section>
+      </div>
+    </section>
+    <details>
+      <summary>查看编译结果和排版输入</summary>
+      <p>左侧是静态指令，add 按 A 到 D 排列。右侧是送给字体的码位，每行附上同一份事件。关闭字体执行时，事件保留，只显示初值。</p>
+      <div class="trace"><pre id="program"></pre><pre id="chars"></pre></div>
+    </details>
+    <footer>Portable UI &nbsp;·&nbsp; OpenType / ss01 / calt / COLR <nav><a href="./lua/LICENSE.txt">Lua 许可</a><a href="./fonts/OFL.txt">字体许可</a></nav></footer>
+  </main>
+</body>
+</html>

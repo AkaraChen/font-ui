@@ -1,5 +1,6 @@
 """Portable UI. All coordinates, including line spacing, are in 1/1000 em."""
 
+import events
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from fontTools.colorLib.builder import buildCOLR, buildCPAL
@@ -154,6 +155,9 @@ def master(extra):
     put(".notdef", rect(100, 0, 400, 700), CELL)
     put("space", empty, 260, 32)
     put("gap", empty, 1420, 0x2502)
+
+    for name, cp in events.controls():
+        put(name, empty, 0, cp)
 
     def letter(face, cp, dy=0, scale=1):
         g = face[sources[id(face)][32 if cp == 0x2500 else cp]]
@@ -312,7 +316,8 @@ def master(extra):
     declarations = "".join(
         "@%s = [%s];\n" % (key, " ".join(names)) for key, names in classes.items()
     )
-    addOpenTypeFeaturesFromString(font, declarations + (HERE / "rules.fea").read_text())
+    features = (HERE / "rules.fea").read_text().replace("# EVENT_RULES", "\n".join(events.rules()))
+    addOpenTypeFeaturesFromString(font, declarations + features)
     font["head"].created = font["head"].modified = EPOCH
     return font
 

@@ -2,6 +2,12 @@
 
 把 [profile.ui](web/profile.ui) 编译成一段带控制符的文本，交给 **Portable UI** 排版。浏览器中只有一个可见文本节点，macOS 中只有一个 `NSTextView`。输入框、按钮、勾选、焦点、选区和错误反馈由同一字体生成。
 
+## Lua 函数组件
+
+在根目录运行 `npm start`，打开 [Lua 示例](http://127.0.0.1:8123/lua.html)。依次点上、下、上两个按钮，观察 `Count 2` 和 `Count 5`。按 Tab 和 Enter 让第二行变成 `Count 10`。关掉「字体执行事件」查看初值，重新勾选恢复同一份事件。页面内可改 [components.lua](web/lua/components.lua) 的文字或步长再运行。
+
+初始页面使用 Lua 5.5.1 编译的 [指令](web/lua/program.json)。按钮和变化的数字都在同一个文本节点中，由 Portable UI 的 GSUB 处理。编译期支持 Lua 闭包与组件组合，本轮字体指令支持单个捕获变量加上固定步长。详见 [执行分工、构建与官方测试](docs/lua.md)。
+
 ## 先试表单
 
 仓库已包含字体成品。根目录运行 `npm start`，打开 [本地演示](http://127.0.0.1:8123/)。静态目录仅为 `web/`，需要 Python 3，页面没有运行时包依赖。
