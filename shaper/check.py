@@ -261,6 +261,12 @@ def check(mode):
         assert (r["child_assert_calls"], r["child_assert_returns"]) == (2, 1)
         assert r["command_exit"] == [0, 0, 0, 1, 127]
     if options.jobs:
+        results["locale"] = r = sample(
+            mode, "locale", Path("shaper/locale.lua").read_bytes(), fs=True
+        )
+        assert (r["lua_status"], r["assert_calls"], r["assert_returns"]) == (0, 16, 16)
+        results["no-locale"] = r = sample(mode, "no-locale", Path("shaper/locale.lua").read_bytes())
+        assert (r["lua_status"], r["assert_calls"], r["assert_returns"]) == (2, 1, 0)
         results["jobs"] = r = sample(mode, "jobs", Path("shaper/jobs.lua").read_bytes())
         assert r["lua_status"] == 0 and r["child_assert_returns"] == 1
         assert r["background_exit"] == [0, 0, 130]

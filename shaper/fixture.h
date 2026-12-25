@@ -10,6 +10,7 @@
 #include "ltests.h"
 #endif
 #ifdef FONTUI_JOBS
+#include "radix.h"
 typedef struct {
   void *cursor, *limit, *sp;
   unsigned resume;

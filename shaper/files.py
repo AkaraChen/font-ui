@@ -2,6 +2,7 @@
 
 import hashlib
 import struct
+import sys
 import tarfile
 from pathlib import Path
 
@@ -19,4 +20,10 @@ with tarfile.open(archive) as src, open("dist/shaper/files.bin", "wb") as out:
         path = name.encode()
         data = src.extractfile(member).read()
         print(hashlib.sha256(data).hexdigest(), len(data), name)
+        out.write(struct.pack("<II", len(path), len(data)) + path + data)
+    if "--jobs" in sys.argv:
+        path = b"locale/pt_BR.iso88591"
+        data = Path("dist/shaper/pt.bin").read_bytes()
+        assert len(data) == 1 + 256 * 35
+        print(hashlib.sha256(data).hexdigest(), len(data), path.decode())
         out.write(struct.pack("<II", len(path), len(data)) + path + data)

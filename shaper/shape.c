@@ -213,6 +213,7 @@ __attribute__((export_name("shape"))) bool_t shape(void *plan, font_t *font,
     rows = child = used = 0;
 #ifdef FONTUI_JOBS
     root_steps = 0;
+    locale_reset();
 #endif
     memset(assertions, 0, sizeof assertions);
     memset(chunks, 0, sizeof chunks);

@@ -107,4 +107,8 @@ python3 shaper/check.py --jobs --deep --cache 16384 --slice 262144 --suite
 
 - 用间隔 17 运行翻倍组件 --ABA，34 个字形、推进与偏移和单次排版一致。
 - 用间隔 262144 运行 7047 字节的 all.lua。最初 complete 在 calls.lua 遇到 512 KiB 操作数栈上限，internal 在 gc.lua 构造 20 万项链表时 16 MiB 内存不足。单独取 calls.lua 第 162–169 行，用默认增大版仍栈溢出，`--deep` 的 8192 KiB 栈允许 Lua 自己捕获预期错误。这个测试故意多次让 assert 抛错，断言调用数与正常返回数的差不能当作套件失败数。
-- 两项调整后两版都正常返回 main.lua、gc.lua、db.lua 和 calls.lua。首次到达 strings.lua 时，Emscripten 的 setlocale 接受 ptb，但 strcoll 仍按字节比较，在第 442 行失败。原始错误可用未提供语言数据的文件夹具复验。每轮查看 `test-results/shaper/jobs/deep/cache-16384/slice-262144/{complete,internal}/`。
+- 两项调整后两版都正常返回 main.lua、gc.lua、db.lua 和 calls.lua。首次到达 strings.lua 时，Emscripten 的 setlocale 接受 ptb，但 strcoll 仍按字节比较，在第 442 行失败。旧错误在 c570107 的构建中可复验。每轮查看 `test-results/shaper/jobs/deep/cache-16384/slice-262144/{complete,internal}/`。
+
+## 语言数据
+
+`--jobs` 另需安装 glibc 的 locales 包和 localedef。构建夹具时，[提取器](../shaper/locale-data.c) 只遍历 pt_BR.iso88591 的 256 个字节，保存字符分类、大小写映射、排序权重与小数点。8961 字节的数据随 FSys 提供，不含源码或预期结果。[字体内适配](../shaper/radix.c) 逐层比较排序键，处理 Lua 使用的数字转换和单个数值格式化。只支持 C 和单字节 pt_BR.iso88591（pt_BR 映射到同一份表），不实现完整 libc、跨字节排序规则、货币或日期翻译。无数据时请求这个区域设置会失败。[差分](../shaper/locale.lua) 测试重音、大小写、逗号与句点、十六进制和复原 C 区域，完整入口仍按原文件自行选择区域。

@@ -15,7 +15,7 @@ build() {
     dir=$out/jobs/$mode
     memory=31457280
     extra+=(-DFONTUI_JOBS -DLUA_USE_JUMPTABLE=0)
-    files+=(shaper/jobs.c -Wl,--wrap=signal)
+    files+=(shaper/jobs.c shaper/radix.c -Wl,--wrap=signal,--wrap=setlocale,--wrap=strcoll,--wrap=snprintf)
   fi
   mkdir -p "$dir"
   python3 shaper/observe.py "$src" "$dir" $jobs
@@ -60,4 +60,10 @@ jobs=
 if [[ ${1:-} == --jobs ]]; then jobs=--jobs; fi
 build complete
 build internal
-python3 shaper/files.py > "$out/files.log"
+if [[ $jobs ]]; then
+  mkdir -p "$out/locale"
+  localedef --no-archive -i pt_BR -f ISO-8859-1 "$out/locale/pt_BR.iso88591"
+  gcc -O2 shaper/locale-data.c -o "$out/locale-data"
+  LOCPATH="$PWD/$out/locale" "$out/locale-data" > "$out/pt.bin"
+fi
+python3 shaper/files.py $jobs > "$out/files.log"
