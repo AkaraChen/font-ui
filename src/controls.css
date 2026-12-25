@@ -1,0 +1,95 @@
+:host {
+  --ink: #17191f;
+  --quiet: #525c6b;
+  --paper: #fff;
+  --line: #9da5b3;
+  --accent: #244bd9;
+  --hover: #1637ae;
+  --danger: #ac291d;
+  --gap: 8px;
+  --radius: 8px;
+  display: block;
+  color: var(--ink);
+  background: var(--paper);
+  font: 400 16px/1.5 'Font UI Text', system-ui, sans-serif;
+  container-type: inline-size;
+}
+* { box-sizing: border-box; }
+form { margin: 0; overflow-wrap: anywhere; }
+.fields { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--gap); }
+.glyph {
+  font: 400 24px/1 'Font UI Controls';
+  font-synthesis: none;
+  user-select: none;
+  letter-spacing: normal;
+  flex: none;
+}
+.sample {
+  font-size: clamp(42px, 16cqi, 84px);
+  line-height: 1.15;
+  min-height: 1.15em;
+  margin-block: 0 20px;
+  white-space: pre-wrap;
+  color: var(--accent);
+}
+label[for], legend { font-size: 14px; font-weight: 600; }
+.field { display: flex; align-items: center; position: relative; }
+.field .glyph { position: absolute; inset-inline-start: 10px; font-size: 20px; color: var(--quiet); pointer-events: none; }
+input[type=text] {
+  width: 100%;
+  min-height: 46px;
+  padding: 10px 12px;
+  padding-inline-start: 38px;
+  font: inherit;
+  color: inherit;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+input[aria-invalid] { border-color: var(--danger); }
+fieldset {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 24px;
+  min-width: 0;
+  border: 0;
+  padding: 0;
+  margin: 14px 0 0;
+}
+legend { padding: 0; }
+.choice, button, .message { display: flex; align-items: center; gap: var(--gap); }
+.choice { position: relative; min-height: 44px; cursor: pointer; }
+/* Native inputs handle clicks, focus, arrow keys and successful control values.
+   The only visible mark is the adjacent text run in Font UI Controls. */
+.choice input {
+  position: absolute;
+  margin: 0;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+.choice .glyph { color: var(--accent); }
+.choice:has(:focus-visible), input[type=text]:focus, button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+  border-radius: var(--radius);
+}
+button {
+  justify-content: center;
+  font: inherit;
+  font-weight: 600;
+  color: var(--paper);
+  background: var(--accent);
+  margin-block-start: 12px;
+  border-radius: var(--radius);
+  border: none;
+  padding: 12px 20px;
+  min-height: 48px;
+  cursor: pointer;
+}
+button:hover { background: var(--hover); }
+.message { font-size: 14px; color: var(--ink); }
+.message .glyph, button .glyph { font-size: 20px; }
+[role=alert] { color: var(--danger); }

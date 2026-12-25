@@ -1,0 +1,13 @@
+languagesystem DFLT dflt;
+languagesystem latn dflt;
+
+# One input codepoint per control. Only the feature chooses the state.
+feature ss01 {
+    sub box by box.on;
+    sub radio by radio.on;
+} ss01;
+
+# Trim 60 units of side bearing on each side for inline icons.
+feature palt {
+    pos [arrow alert tick cursor] <-60 0 -120 0>;
+} palt;

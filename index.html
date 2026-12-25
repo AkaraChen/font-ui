@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>font-ui · OpenType form playground</title>
+  <link rel="icon" href="./demo/mark.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="./demo/demo.css">
+  <script type="module" src="./demo/demo.js"></script>
+</head>
+<body>
+  <main>
+    <header>
+      <img src="./demo/mark.svg" width="36" height="36" alt="">
+      <h1>font-ui</h1>
+      <span>OpenType form playground</span>
+    </header>
+    <div class="workspace">
+      <section>
+        <div class="bar">
+          <h2>Preview</h2>
+          <button type="button" id="reset">Reset</button>
+        </div>
+        <font-ui></font-ui>
+      </section>
+      <section class="source">
+        <div class="bar">
+          <h2>Live DSL</h2>
+          <span id="revision"></span>
+        </div>
+        <pre><code></code></pre>
+      </section>
+    </div>
+    <footer>
+      <strong>Font UI Controls</strong>
+      <span>Each checkbox and radio keeps its code point. <code>+ss01</code> selects its checked glyph.</span>
+    </footer>
+  </main>
+</body>
+</html>

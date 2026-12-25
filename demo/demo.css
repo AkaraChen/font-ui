@@ -1,0 +1,64 @@
+:root {
+  --ink: #17191f;
+  --quiet: #586173;
+  --accent: #244bd9;
+  --paper: #fff;
+  --line: #d7dce5;
+  --tint: #f5f7fb;
+  --string: #8e3b17;
+  --gutter: clamp(20px, 3vw, 40px);
+  font: 15px/1.5 'Font UI Text', system-ui, sans-serif;
+  color: var(--ink);
+  background: var(--paper);
+  -webkit-font-smoothing: antialiased;
+}
+* { box-sizing: border-box; }
+html, body { overscroll-behavior-y: none; }
+body, h1, h2, pre { margin: 0; }
+main { width: min(1120px, 92%); margin: clamp(24px, 6vh, 68px) auto; }
+header, footer, .bar { display: flex; align-items: center; gap: 12px; }
+header { margin-bottom: 32px; }
+h1 { font-size: 30px; letter-spacing: -0.06em; font-weight: 720; }
+header span { color: var(--quiet); border-inline-start: 1px solid var(--line); padding-inline-start: 16px; margin-inline-start: 6px; }
+.workspace {
+  display: grid;
+  grid-template-columns: 41% 59%;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+}
+section { min-width: 0; padding: 12px var(--gutter) 32px; }
+.bar { justify-content: space-between; min-height: 56px; border-bottom: 1px solid var(--line); margin-bottom: 24px; }
+h2 { font-size: 17px; font-weight: 630; letter-spacing: -0.025em; }
+#reset {
+  background: none;
+  color: var(--accent);
+  cursor: pointer;
+  min-height: 44px;
+  padding: 0 4px;
+  border: 0;
+  font: 550 14px 'Font UI Text', sans-serif;
+}
+#reset:hover { text-decoration: underline; }
+#reset:focus-visible { outline: 2px solid var(--accent); }
+.source {
+  background: var(--tint);
+  border-inline-start: 1px solid var(--line);
+  border-radius: 0 16px 16px 0;
+}
+#revision, code { font-family: ui-monospace, 'DejaVu Sans Mono', monospace; }
+#revision { color: var(--quiet); font-size: 13px; font-variant-numeric: tabular-nums; }
+pre { white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 2; font-size: 13px; line-height: 1.85; }
+code b { color: var(--accent); font-weight: 500; }
+code span { color: var(--string); overflow-wrap: anywhere; display: inline-block; max-width: 100%; vertical-align: top; }
+footer { margin-top: 20px; flex-wrap: wrap; gap: 4px 14px; font-size: 14px; color: var(--quiet); }
+strong { font-weight: 600; color: var(--ink); }
+footer code { color: var(--accent); }
+@media (max-width: 840px) {
+  .workspace { grid-template-columns: 100%; }
+  .source { border: none; border-top: 1px solid var(--line); border-radius: 0 0 16px 16px; }
+}
+@media (max-width: 520px) {
+  header { gap: 6px 10px; flex-wrap: wrap; margin-bottom: 20px; }
+  header span { width: 100%; padding: 0; margin: 0; border: 0; }
+  .bar { margin-bottom: 18px; }
+}
