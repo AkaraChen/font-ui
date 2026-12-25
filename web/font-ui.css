@@ -1,0 +1,31 @@
+@font-face {
+  font-family: 'Portable UI';
+  src: url('./fonts/PortableUI.woff2') format('woff2');
+}
+font-ui {
+  display: block;
+}
+.portable {
+  white-space: pre;
+  font:
+    normal 1em/normal 'Portable UI',
+    sans-serif;
+  font-feature-settings: 'calt' 1;
+  text-rendering: geometricPrecision;
+  letter-spacing: normal;
+  color: #192335;
+  direction: ltr;
+}
+/* One clipped bank for platform input, accessibility and focus. No field coordinates. */
+font-ui > [role='group'] {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+font-ui > .portable {
+  user-select: none;
+  touch-action: pan-y;
+}

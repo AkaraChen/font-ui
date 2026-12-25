@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>font-ui · 字体表单实验室</title>
+  <link rel="stylesheet" href="./font-ui.css">
+  <link rel="stylesheet" href="./demo.css">
+  <script type="module" src="./demo.js"></script>
+</head>
+<body>
+  <main>
+    <header>
+      <span class="mark">Aa</span><strong>font-ui</strong>
+      <nav><a href="./profile.ui" download>表单 DSL</a><a href="./fonts/PortableUI.ttf" download>下载字体 ↓</a></nav>
+    </header>
+    <h1>用一段文本排出表单</h1>
+    <p>输入、切换或提交，观察 DSL 如何变化。切到纯文本，检查哪些细节来自字体。</p>
+    <section class="workbench">
+      <div class="tools">
+        <div class="modes" role="group" aria-label="预览模式">
+          <button data-mode="live" aria-pressed="true">交互预览</button>
+          <button data-mode="plain" aria-pressed="false">纯文本</button>
+          <button data-mode="off" aria-pressed="false">禁用字体</button>
+        </div>
+        <div class="options">
+          <label>字号<select id="size"><option>14</option><option selected>16</option><option>20</option><option>24</option></select></label>
+          <label>格数<select id="cols"><option>18</option><option selected>24</option><option>32</option></select></label>
+          <label>留白<select id="pad"><option>0</option><option selected>20</option><option>100</option></select></label>
+          <button id="reset">重置</button>
+        </div>
+      </div>
+      <div class="panes">
+        <section class="preview">
+          <h2>Profile settings</h2>
+          <div id="view"></div>
+          <output id="message" aria-live="polite"></output>
+        </section>
+        <section class="source">
+          <div class="heading"><h2>profile.ui</h2><span>实时 DSL</span></div>
+          <pre id="source"></pre>
+        </section>
+      </div>
+    </section>
+    <details>
+      <summary>查看字符流与命中范围</summary>
+      <p>左边是传给排版引擎的原文。右边是当前字段的 UTF-16 半开区间，包含控件的两端。字符 ─ 表示空格，━ 补齐输入格。</p>
+      <div class="trace"><pre id="chars"></pre><pre id="ranges"></pre></div>
+    </details>
+    <footer>Portable UI &nbsp;·&nbsp; OpenType / calt / COLR / PADX <a href="./fonts/OFL.txt">字体许可</a></footer>
+  </main>
+</body>
+</html>
