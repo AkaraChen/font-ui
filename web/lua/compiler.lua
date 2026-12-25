@@ -62,8 +62,15 @@ local function encode(id, label)
     id, quote(label.prefix), cell.initial, table.concat(cell.add, ","), quote(label.suffix))
 end
 
-return function(source, decode)
-  local env = setmetatable({Button = Button, Column = Column}, {__index = _G})
+return function(source, vm)
+  -- A component cannot replace the instruction hook or run unobserved
+  -- render code in another thread. Only the compiler gets debug access.
+  local env = {
+    Button = Button, Column = Column, assert = assert, error = error,
+    ipairs = ipairs, pairs = pairs, select = select, type = type,
+    tonumber = tonumber, tostring = tostring, math = math, string = string,
+    table = table, utf8 = utf8, _VERSION = _VERSION
+  }
   local chunk = assert(load(source, "@components.lua", "t", env))
   local render = chunk()
   assert(type(render) == "function", "expected a root render function")
@@ -72,7 +79,7 @@ return function(source, decode)
   local rows, cells, writes = render(), {}, {}
   assert(#rows >= 1 and #rows <= 4, "expected 1..4 buttons")
   for i, row in ipairs(rows) do
-    local op = inspect(row.onClick, decode)
+    local op = inspect(row.onClick, vm.decode)
     writes[i] = op
     local initial = bounded(read(op.fn, op.index), 99)
     local cell = cells[op.id] or {initial = initial, add = {0, 0, 0, 0}}
@@ -88,10 +95,10 @@ return function(source, decode)
       cell = cells[op.id], prefix = "", suffix = ""
     }, symbol))
   end
-  local output, program = render(), {}
+  local output, program = vm.render(render, symbol, symbol.__concat), {}
   assert(#output == #rows, "render tree must be static")
   for i, row in ipairs(output) do
-    local op = inspect(row.onClick, decode)
+    local op = inspect(row.onClick, vm.decode)
     assert(op.id == writes[i].id and op.step == writes[i].step, "unstable callback binding")
     local label = row.label
     program[i] = encode(string.char(64 + i), label)

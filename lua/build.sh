@@ -37,7 +37,7 @@ build() {
     make -C "$dir/suite/libs" LUA_DIR="$dir/src" all
   fi
   make -C "$dir/src" -j4 linux "${flags[@]}"
-  gcc -O2 -Wall -fPIC -shared -I"$dir/src" ../lua/handler.c -o "$dir/handler.so"
+  gcc -O2 -Wall -fPIC -shared -I"$dir/src" ../lua/handler.c ../lua/render.c -o "$dir/handler.so"
   "$dir/src/lua" -v
   sha256sum "$dir/src/lua"
 }

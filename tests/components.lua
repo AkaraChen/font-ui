@@ -1,6 +1,6 @@
 -- Same native VM as the compiler and all.lua. Also run the original callback
 -- as ordinary Lua here, to provide an oracle independent of GSUB.
-local decode = assert(package.loadlib(arg[1], "luaopen_handler"))()
+local vm = assert(package.loadlib(arg[1], "luaopen_handler"))()
 local compile = dofile("web/lua/compiler.lua")
 local file <close> = assert(io.open("web/lua/components.lua"))
 local source = file:read("a")
@@ -32,7 +32,7 @@ local shared = [[
   end
   return function() return Column {a(), Column {b(), c()}, a()} end
 ]]
-local program = compile(shared, decode)
+local program = compile(shared, vm)
 assert(program:find('{"initial":98,"add":[2,3,0,2]}', 1, true))
 assert(program:find('{"initial":0,"add":[0,0,4,0]}', 1, true))
 print("shared upvalue, shadowing, immediate and nested columns", program)
@@ -43,6 +43,6 @@ for _, invalid in ipairs({
   source:gsub("a%(%), b%(%)", "a(), b(), a(), b(), a()"),
   (source:gsub("count %+ step", "count + step + 1"))
 }) do
-  assert(not pcall(compile, invalid, decode), "invalid program accepted")
+  assert(not pcall(compile, invalid, vm), "invalid program accepted")
 end
 print("PASS compiler diagnostics")

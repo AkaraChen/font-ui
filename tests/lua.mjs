@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { spawn, execFileSync } from 'node:child_process'
+import { spawn, spawnSync, execFileSync } from 'node:child_process'
 import { once } from 'node:events'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { chromium } from 'playwright'
@@ -136,6 +136,49 @@ try {
   await run(source.replace('count + step', 'count * step'), false)
   await run(`error('[{}]', 0)`, false)
   await check('rejected', 'ABA', null, ['Votes 6', 'Votes 7'])
+  const fixtures = out + 'dependencies'
+  mkdirSync(fixtures, { recursive: true })
+  const log = execFileSync(
+    'dist/complete/src/lua',
+    ['tests/dependencies.lua', 'dist/complete/handler.so', fixtures],
+    { encoding: 'utf8' },
+  )
+  console.log('native oracle and compiler', log.trim())
+  const previous = await rows()
+  for (const line of log.trim().split('\n')) {
+    const name = line.split('\t')[0]
+    const path = fixtures + '/' + name + '.lua'
+    const cli = spawnSync(
+      'dist/complete/src/lua',
+      ['lua/compile.lua', path, 'dist/complete/handler.so'],
+      { encoding: 'utf8' },
+    )
+    assert.equal(cli.status, 1)
+    assert.equal(cli.stdout, '')
+    assert.match(cli.stderr, /不支持状态依赖/)
+    await run(readFileSync(path, 'utf8').trim(), false)
+    assert.match(await page.textContent('#message'), /不支持状态依赖/)
+    assert.deepEqual(await rows(), previous)
+    assert.equal(await page.textContent('#events'), 'A → B → A')
+    assert.equal(await page.textContent('.portable'), layout(previous, [...'ABA'], null).text)
+    console.log(name, 'CLI + Wasm rejected, history unchanged')
+    await page.screenshot({ path: out + 'reject-' + name + '.png', fullPage: true })
+  }
+  await click(1)
+  await check('continued', 'ABAB', 'B', ['Votes 6', 'Votes 14'])
+  await run(
+    source
+      .replace(
+        'return Button',
+        `local by = step == 1 and 4 or 8
+    local current = count
+    return Button`,
+      )
+      .replace('count + step', 'count + by')
+      .replace('.. count,', '.. current,'),
+  )
+  for (const i of [0, 1, 0]) await click(i)
+  await check('static', 'ABA', 'A', ['Count 8', 'Count 8'])
   await run(source.replace('a(), b()', 'Column { b(), a() }, a(), b()'))
   for (const i of [2, 3, 1]) await click(i)
   await check('shared', 'CDB', 'B', ['Count 5', 'Count 2', 'Count 2', 'Count 5'])

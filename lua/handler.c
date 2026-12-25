@@ -40,7 +40,13 @@ unsupported:
     return luaL_error(L, "onClick: expected function() x = x + step end");
 }
 
+int guarded_render(lua_State *L);
+
 int luaopen_handler(lua_State *L) {
+    lua_createtable(L, 0, 2);
     lua_pushcfunction(L, decode);
+    lua_setfield(L, -2, "decode");
+    lua_pushcfunction(L, guarded_render);
+    lua_setfield(L, -2, "render");
     return 1;
 }

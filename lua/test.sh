@@ -18,6 +18,7 @@ for mode in complete internal internal-c99; do
   "$dir/src/lua" lua/compile.lua web/lua/components.lua "$dir/handler.so" > "$out/$mode.json"
   cmp web/lua/program.json "$out/$mode.json"
   "$dir/src/lua" tests/components.lua "$dir/handler.so" | tee "$out/$mode-component.log"
+  "$dir/src/lua" tests/dependencies.lua "$dir/handler.so" | tee "$out/$mode-dependencies.log"
   (
     cd "$dir/suite"
     # files.lua requires a non-seekable stdin and launches a bare 'lua' subprocess.

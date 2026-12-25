@@ -36,7 +36,7 @@ function run() {
     button.disabled = false
     editor.readOnly = false
     if (error) {
-      $('#message').textContent = error + '。预览保留上次结果。'
+      $('#message').textContent = error.replace(/^.*?:\d+: /, '') + '。预览保留上次结果和点击记录。'
       return
     }
     program = next
