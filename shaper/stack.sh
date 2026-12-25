@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Diagnostic builds. The deep test build also permits up to 128 MiB of linear memory.
+# Diagnostic builds. The deep test build also permits up to 256 MiB of linear memory.
 set -euo pipefail
 cd "$(dirname "$0")/../dist/shaper"
 stack=${1:-512}
 extra=()
 case $stack in
   512) name=large;;
-  8192) name=deep; extra+=(-DHB_WASM_MAX_MEMORY_MIN=134217728u);;
+  8192) name=deep; extra+=(-DHB_WASM_MAX_MEMORY_MIN=268435456u);;
   *) echo 'expected 512 or 8192 KiB' >&2; exit 64;;
 esac
 grep -Fx '  constexpr uint32_t stack_size = 32 * 1024;' hb/src/hb-wasm-shape.cc

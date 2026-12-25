@@ -33,8 +33,15 @@ FILE *job_open(const char *, const char *);
 int job_close(FILE *);
 #define l_popen(L, c, m) job_open((c), (m))
 #define l_pclose(L, f) job_close(f)
-#endif
-#ifdef FONTUI_JOBS
+/* Negative values represent termination signals from our process model. */
+#define l_inspectstat(stat, what)                                              \
+  do {                                                                         \
+    if ((stat) < 0) {                                                          \
+      (stat) = -(stat);                                                        \
+      (what) = "signal";                                                       \
+    }                                                                          \
+  } while (0)
+int list_files(FILE *out);
 void origins_reset(void);
 void origins_free(const void *);
 void origins_file(lua_State *, const char *);

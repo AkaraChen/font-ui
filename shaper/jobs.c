@@ -133,8 +133,37 @@ static void dispose(void) {
   memset(&job, 0, sizeof job);
 }
 
+/* A synchronous pipeline uses a private, unlinked file as its spool.
+ * Complete a reader before returning it, and run a writer at pclose. */
+static struct {
+  FILE *pipe;
+  char *command;
+  int status;
+} foreground;
+
+static FILE *open_foreground(const char *command, int write) {
+  FILE *pipe = tmpfile();
+  if (!pipe)
+    return NULL;
+  if (write) {
+    foreground.command = strdup(command);
+    if (!foreground.command) {
+      fclose(pipe);
+      return NULL;
+    }
+  } else {
+    FILE *parent = stdout;
+    stdout = pipe;
+    foreground.status = system(command);
+    stdout = parent;
+    rewind(pipe);
+  }
+  foreground.pipe = pipe;
+  return pipe;
+}
+
 FILE *job_open(const char *command, const char *mode) {
-  if (child || job.pid || strcmp(mode, "r")) {
+  if (child || job.pid || foreground.pipe) {
     errno = ENOSYS;
     return NULL;
   }
@@ -142,7 +171,11 @@ FILE *job_open(const char *command, const char *mode) {
   if (!job.words)
     return NULL;
   const char *p = parse(command, job.words, &job.cmd);
-  if (!p || *p != '&' || strcmp(job.cmd.args[0], "lua") || job.cmd.path[0] ||
+  if (p && *p != '&') {
+    dispose();
+    return open_foreground(command, *mode == 'w');
+  }
+  if (!p || *mode != 'r' || strcmp(job.cmd.args[0], "lua") || job.cmd.path[0] ||
       job.cmd.path[1] || job.cmd.path[2] || job.cmd.join) {
     dispose();
     errno = ENOSYS;
@@ -170,6 +203,22 @@ FILE *job_open(const char *command, const char *mode) {
 }
 
 int job_close(FILE *pipe) {
+  if (pipe && pipe == foreground.pipe) {
+    int status = foreground.status;
+    if (foreground.command) {
+      rewind(pipe);
+      FILE *parent = stdin;
+      stdin = pipe;
+      status = system(foreground.command);
+      stdin = parent;
+      free(foreground.command);
+    }
+    memset(&foreground, 0, sizeof foreground);
+    if (fclose(pipe))
+      return -1;
+    errno = 0;
+    return status;
+  }
   if (!job.pid || pipe != job.pipe) {
     errno = EBADF;
     return -1;

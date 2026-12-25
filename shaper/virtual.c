@@ -25,6 +25,14 @@ typedef struct {
 static Node *root;
 static unsigned serial;
 
+int list_files(FILE *out) {
+  for (Node *n = root; n; n = n->next)
+    if (!strchr(n->name, '/') && n->name[0] != '.' &&
+        fprintf(out, "%s\n", n->name) < 0)
+      return 1;
+  return ferror(out) != 0;
+}
+
 static void release(Node *n) {
   if (--n->refs == 0) {
     free(n->bytes);
@@ -191,6 +199,18 @@ char *__wrap_tmpnam(char *name) {
   return name;
 }
 
+static ssize_t full(void *ptr, const char *s, size_t count) {
+  if (!count)
+    return 0;
+  errno = ENOSPC;
+  return -1;
+}
+
+static ssize_t zeroes(void *ptr, char *s, size_t count) {
+  memset(s, 0, count);
+  return count;
+}
+
 static ssize_t discard(void *ptr, const char *s, size_t n) { return n; }
 static ssize_t capture(void *ptr, const char *s, size_t n) {
   output(s, n);
@@ -202,6 +222,15 @@ static FILE *open_node(const char *name, const char *mode) {
   if (!strcmp(name, "/dev/null"))
     return fopencookie(
         NULL, mode, (cookie_io_functions_t){.read = empty, .write = discard});
+  if (!strcmp(name, "/dev/full"))
+    return fopencookie(NULL, mode,
+                       (cookie_io_functions_t){.read = zeroes, .write = full});
+  /* Absolute paths have only /dev/null, /dev/full and flat /tmp.
+   * In particular, opening a file never creates parent directories. */
+  if (name[0] == '/' && (strncmp(name, "/tmp/", 5) || strchr(name + 5, '/'))) {
+    errno = ENOENT;
+    return NULL;
+  }
   Node *n = *find(name);
   if (!n) {
     if (*mode == 'r') {

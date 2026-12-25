@@ -5,6 +5,7 @@
 #include <ctype.h>
 #include <errno.h>
 #include <setjmp.h>
+#include <signal.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -12,8 +13,15 @@
 char **environment;
 static jmp_buf leave;
 static int exit_status;
+#ifdef FONTUI_JOBS
+static int shell_depth;
+#endif
 
 char *__wrap_getenv(const char *key) {
+  /* The module's built-in CLI lives in the virtual working directory. */
+  static char path[] = ".";
+  if (!environment && !strcmp(key, "PATH"))
+    return path;
   size_t n = strlen(key);
   for (char **e = environment; e && *e && strchr(*e, '='); e++)
     if (!strncmp(*e, key, n) && (*e)[n] == '=')
@@ -79,6 +87,13 @@ const char *parse(const char *p, char *out, Command *c) {
         --p;
         break;
       }
+      if (ch == '$' && *p == '$' && quote != '\'' && c->argc &&
+          out == c->args[c->argc - 1] && (!p[1] || strchr(" \t<>|", p[1]))) {
+        /* An isolated PID namespace for this virtual shell. */
+        *out++ = (char)('1' + shell_depth);
+        ++p;
+        continue;
+      }
       if (ch == '$' && *p == '!' && quote != '\'' && job_pid()) {
         /* Expand the pid in a separate argv slot, never grow words. */
         *out++ = ch;
@@ -111,6 +126,45 @@ const char *parse(const char *p, char *out, Command *c) {
   return (redirect != -1 || !c->argc) ? NULL : p;
 }
 
+#ifdef FONTUI_JOBS
+static int cat(char **files) {
+  char data[1024];
+  do {
+    FILE *src = !*files || !strcmp(*files, "-") ? stdin : fopen(*files, "rb");
+    if (!src)
+      return 1;
+    size_t n;
+    while ((n = fread(data, 1, sizeof data, src)) &&
+           fwrite(data, 1, n, stdout) == n) {
+    }
+    int error = n || ferror(src);
+    if (src != stdin)
+      fclose(src);
+    if (error)
+      return 1;
+  } while (*files && *++files);
+  return 0;
+}
+
+/* Model a shell's default signal termination only inside its virtual
+ * namespace. A nested shell exposes the conventional 128+signal exit. */
+static int terminate_shell(const char *sig, const char *target) {
+  char *end;
+  long pid = strtol(target, &end, 10);
+  if (*end || pid != 1 + shell_depth)
+    return 1;
+  if (!strcmp(sig, "HUP"))
+    return -SIGHUP;
+  if (!strcmp(sig, "KILL"))
+    return -SIGKILL;
+  if (!strcmp(sig, "TERM"))
+    return -SIGTERM;
+  if (!strcmp(sig, "INT"))
+    return -SIGINT;
+  return 2;
+}
+#endif
+
 int execute(Command *c) {
   char **v = c->args;
   if (!strcmp(*v, "env")) {
@@ -123,8 +177,27 @@ int execute(Command *c) {
     ++v;
   int status = 127;
 #ifdef FONTUI_JOBS
-  if (*v && !strcmp(*v, "kill") && v[1] && !strcmp(v[1], "-INT") && v[2] &&
-      !v[3]) {
+  if (*v && !strcmp(*v, "cat")) {
+    status = cat(v + 1);
+  } else if (*v && !strcmp(*v, "ls") && !v[1]) {
+    status = list_files(stdout);
+  } else if (*v && !strcmp(*v, "exit") && v[1] && !v[2]) {
+    char *end;
+    long code = strtol(v[1], &end, 10);
+    status = (*end || !*v[1]) ? 2 : (unsigned char)code;
+  } else if (*v && !strcmp(*v, "sh") && v[1] && !strcmp(v[1], "-c") && v[2] &&
+             !v[3] && !shell_depth) {
+    environment = NULL;
+    ++shell_depth;
+    status = system(v[2]);
+    --shell_depth;
+    if (status < 0)
+      status = 128 - status;
+  } else if (*v && !strcmp(*v, "kill") && v[1] && !strcmp(v[1], "-s") && v[2] &&
+             v[3] && !v[4]) {
+    status = terminate_shell(v[2], v[3]);
+  } else if (*v && !strcmp(*v, "kill") && v[1] && !strcmp(v[1], "-INT") &&
+             v[2] && !v[3]) {
     char *end;
     long pid = strtol(v[2], &end, 10);
     status = (*end || pid <= 0) ? 2 : job_signal(pid);

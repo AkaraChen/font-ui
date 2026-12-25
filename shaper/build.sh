@@ -14,7 +14,10 @@ build() {
   if [[ $jobs ]]; then
     dir=$out/$variant/$mode
     memory=31457280
-    if [[ $variant == wide ]]; then memory=125829120; fi
+    if [[ $variant == wide ]]; then
+      memory=125829120
+      if [[ $mode == internal ]]; then memory=260046848; fi
+    fi
     extra+=(-DFONTUI_JOBS -DLUA_USE_JUMPTABLE=0)
     files+=(shaper/jobs.c shaper/radix.c shaper/provenance.c -Wl,--wrap=signal,--wrap=setlocale,--wrap=strcoll,--wrap=snprintf)
   fi

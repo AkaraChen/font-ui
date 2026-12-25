@@ -41,7 +41,7 @@ ARGS.add_argument("--slice", type=int, help="Lua instructions per shaping call f
 ARGS.add_argument(
     "--wide",
     action="store_true",
-    help="use the fixed 120 MiB jobs font and the deep shaper",
+    help="use the fixed 120 MiB (248 MiB internal) jobs font and the deep shaper",
 )
 options = ARGS.parse_args()
 if options.wide:
@@ -158,7 +158,11 @@ def sample(mode, name, data, *, fs=False, shaper="wasm", remove=False, tick=None
         "child_assert_calls": get("child assert calls: "),
         "child_assert_returns": get("child assert returns: "),
         "block_addr_cache_size": options.cache or 64,
-        "memory_mib": 120 if options.wide else 30 if options.jobs else 16,
+        "memory_mib": (248 if mode == "internal" else 120)
+        if options.wide
+        else 30
+        if options.jobs
+        else 16,
         "operand_stack_kib": 8192 if options.deep else 512 if options.large else 32,
         "slice_interval": tick,
         "slice_calls": [int(v) for v in re.findall(r"╴: slice: (\d+)", log)],
@@ -325,6 +329,12 @@ def check(mode):
         assert partial["skips"] == [("code.lua", "testC not active: skipping opcode tests")]
         assert partial["files"]["code.lua"]["assert_calls"] == 0
     if options.wide:
+        raw_files = Path("dist/complete/suite/files.lua").read_bytes()
+        results["files"] = r = sample(mode, "files", raw_files, fs=True, tick=262144)
+        assert r["lua_status"] == 0 and r["assert_returns"] > 800
+        assert (
+            r["returned"][-1] == "@stdin" and "testing date/time" in (out / "files.log").read_text()
+        )
         big = Path("dist/complete/suite/big.lua").read_bytes().splitlines(True)[:22]
         results["big-load"] = r = sample(mode, "big-load", b"".join(big), tick=262144)
         assert r["lua_status"] == 0 and r["assert_returns"] == 1
