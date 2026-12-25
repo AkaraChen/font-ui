@@ -22,3 +22,5 @@ for _, f in ipairs{a, b} do
   assert(source == "=?" and value == 42)
 end
 print("identity preserved")
+-- Keep this alive until lua_close, after the entry has returned.
+_G.finalizer = setmetatable({}, {__gc=function() print(">>> closing fixture <<<") end})

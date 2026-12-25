@@ -160,3 +160,5 @@ s=dist/shaper
 sed -n '13,16p;605,618p' dist/complete/suite/errors.lua |
   "$s/shape-deep-16384" --slice 262144 "$s/wide/complete/experiment.ttf" wasm
 ```
+
+d2a2cac 的原版入口在 complete 运行 242.256 秒，30 项进入、29 项返回。主状态 614939/595037，子命令 8/8。在 files.lua:10 验证虚拟环境的 PATH 时断言失败。sort.lua 正常返回 258536/258536，verybig.lua 正常返回 14/14。旧审计曾把 lua_close 期间的 closing state 横幅算为第 14 条。重新解析原日志，lua status 之后的终结器输出原样保留，套件期间逐项匹配 13 条跳过。内部构建运行 140.402 秒，在 constructs.lua 期间进程收到了 SIGABRT，外层脚本返回 134。已进入 11 项、返回 10 项。最后采样主状态 155089/139183、子命令 8/8，未获最终计数。该次完整模式和内部模式的字体 SHA-256 分别为 `bc9c0a1f0d8b32bff16a8b1e9fc7f12dc1f1c1ec31c856c753878a08bf0fdcca` 和 `2a69732a7acf925631df57588534006d323fa7f7cf649f8802273c3808070fd3`。

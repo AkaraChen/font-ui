@@ -64,6 +64,7 @@ def inventory(entry, probe_status, log, mode):
     checkpoint = None
     skips, gaps, entered, completed = [], [], [], []
     final = False
+    cleanup = False
     for line in log.splitlines():
         # Keep VM observations separate from prefixed guest text.
         event = line.partition("╴: ")[2]
@@ -97,7 +98,11 @@ def inventory(entry, probe_status, log, mode):
                 start, end = row["enter_counters"], row["return_counters"]
                 row["assert_calls"], row["assert_returns"] = [b - a for a, b in zip(start, end)]
             checkpoint = None
-        if event.startswith("print "):
+        # lua_close runs finalizers after lua_pcall has produced a status.
+        # Their banners remain in the transcript, outside the suite run.
+        if event.startswith("lua status: "):
+            cleanup = True
+        if not cleanup and event.startswith("print "):
             message = event[6:].strip()
             if message == "final OK !!!":
                 final = True

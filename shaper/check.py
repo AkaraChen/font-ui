@@ -295,7 +295,11 @@ def check(mode):
         assert r["lua_status"] == 0 and r["assert_returns"] == 16
         assert r["chunks"] == ["@stdin", "@first.lua", "@second.lua"]
         assert r["returned"] == ["@first.lua", "@second.lua", "@stdin"]
-        assert "origin reload @unused.lua" in (out / "stripped.log").read_text()
+        transcript = (out / "stripped.log").read_text()
+        assert "origin reload @unused.lua" in transcript
+        assert transcript.index("lua status: 0") < transcript.index(">>> closing fixture <<<")
+        partial = inventory(r, None, transcript, mode)
+        assert not partial["skips"] and partial["gaps"]
         results["locale"] = r = sample(
             mode, "locale", Path("shaper/locale.lua").read_bytes(), fs=True
         )
