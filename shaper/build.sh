@@ -12,8 +12,9 @@ build() {
   local mode=$1 dir=$out/$1 src=dist/$1/src memory=16777216
   local files=() extra=()
   if [[ $jobs ]]; then
-    dir=$out/jobs/$mode
+    dir=$out/$variant/$mode
     memory=31457280
+    if [[ $variant == wide ]]; then memory=125829120; fi
     extra+=(-DFONTUI_JOBS -DLUA_USE_JUMPTABLE=0)
     files+=(shaper/jobs.c shaper/radix.c -Wl,--wrap=signal,--wrap=setlocale,--wrap=strcoll,--wrap=snprintf)
   fi
@@ -57,7 +58,12 @@ build() {
   sha256sum "$dir"/{experiment.ttf,without.ttf,linked.wasm}
 }
 jobs=
-if [[ ${1:-} == --jobs ]]; then jobs=--jobs; fi
+case ${1:-} in
+  --jobs) jobs=--jobs; variant=jobs;;
+  --wide) jobs=--jobs; variant=wide;;
+  "") ;;
+  *) exit 64;;
+esac
 build complete
 build internal
 if [[ $jobs ]]; then
@@ -66,5 +72,5 @@ if [[ $jobs ]]; then
   gcc -O2 shaper/locale-data.c -o "$out/locale-data"
   LOCPATH="$PWD/$out/locale" "$out/locale-data" > "$out/pt.bin"
 fi
-if [[ $jobs ]]; then out=$out/jobs; fi
-python3 shaper/files.py $jobs > "$out/files.log"
+if [[ $jobs ]]; then out=$out/$variant; fi
+python3 shaper/files.py "$out" > "$out/files.log"

@@ -30,14 +30,21 @@ ARGS.add_argument(
 )
 ARGS.add_argument("--deep", action="store_true", help="use an 8192 KiB Wasm operand stack")
 ARGS.add_argument("--slice", type=int, help="Lua instructions per shaping call for the suite")
+ARGS.add_argument(
+    "--wide", action="store_true", help="use the fixed 120 MiB jobs font and the deep shaper"
+)
 options = ARGS.parse_args()
+if options.wide:
+    options.deep = options.jobs = True
 if options.slice is not None and (not options.jobs or options.slice <= 0):
     ARGS.error("--slice requires --jobs and a positive interval")
 options.large = options.large or bool(options.cache) or options.jobs or options.deep
 FONTS = BASE / "jobs" if options.jobs else BASE
 HOST = BASE / ("shape-large" if options.large else "shape")
 if options.jobs:
-    OUT = OUT / "jobs"
+    if options.wide:
+        FONTS = BASE / "wide"
+    OUT = OUT / FONTS.name
 elif options.large:
     OUT = OUT / "large"
 if options.deep:
@@ -72,7 +79,7 @@ def sample(mode, name, data, *, fs=False, shaper="wasm", remove=False, tick=None
         run = subprocess.CompletedProcess(
             cmd, 124, exc.stdout or b"", (exc.stderr or b"") + f"\nTimeout: {timeout}s\n".encode()
         )
-    log = re.sub(r"0x[0-9a-f]+\)", "module)", run.stderr.decode())
+    log = re.sub(r"0x[0-9a-f]+\)", "module)", run.stderr.decode(errors="replace"))
     (out / (name + ".lua")).write_bytes(data)
     (out / (name + ".log")).write_text(log)
     (out / (name + ".glyphs")).write_bytes(run.stdout)
@@ -136,6 +143,7 @@ def sample(mode, name, data, *, fs=False, shaper="wasm", remove=False, tick=None
         "child_assert_calls": get("child assert calls: "),
         "child_assert_returns": get("child assert returns: "),
         "block_addr_cache_size": options.cache or 64,
+        "memory_mib": 120 if options.wide else 30 if options.jobs else 16,
         "operand_stack_kib": 8192 if options.deep else 512 if options.large else 32,
         "slice_interval": tick,
         "slice_calls": [int(v) for v in re.findall(r"╴: slice: (\d+)", log)],
@@ -246,6 +254,9 @@ def check(mode):
     results["libraries"] = r = sample(mode, "libraries", Path("shaper/libraries.lua").read_bytes())
     assert r["lua_status"] == 0 and len(set(r["libraries"])) == 5
     if options.large:
+        # Nested dofile in the path probe exceeds 32 KiB in the internal build.
+        results["paths"] = r = sample(mode, "paths", Path("shaper/paths.lua").read_bytes())
+        assert r["lua_status"] == 0 and r["assert_returns"] == 15
         hooks = Path("shaper/hooks.lua").read_bytes()
         results["hooks"] = r = sample(mode, "hooks", hooks)
         assert (r["lua_status"], r["assert_calls"], r["assert_returns"]) == (0, 4, 4)
@@ -276,12 +287,15 @@ def check(mode):
         assert r["labels"] == ["Value 4", "Value 6"] and r["lua_status"] == 0
         assert r["pending"] and r["slice_calls"] == list(range(1, len(r["pending"]) + 2))
         assert (out / "sliced.glyphs").read_bytes() == (out / "ABA.glyphs").read_bytes()
+    if options.wide:
+        results["depth"] = r = sample(
+            mode, "depth", Path("shaper/depth.lua").read_bytes(), tick=262144
+        )
+        assert r["lua_status"] == 0 and "stack overflow" in (out / "depth.log").read_text()
     if options.deep:
         overflow = Path("dist/complete/suite/calls.lua").read_bytes().splitlines(True)[161:169]
         results["overflow"] = r = sample(mode, "overflow", b"".join(overflow))
         assert r["lua_status"] == 0 and r["assert_returns"] > 0
-    results["paths"] = r = sample(mode, "paths", Path("shaper/paths.lua").read_bytes())
-    assert r["lua_status"] == 0 and r["assert_returns"] == 15
     results["testC"] = r = sample(mode, "testC", Path("shaper/testC.lua").read_bytes())
     if mode == "internal":
         assert r["lua_status"] == 0 and r["assert_returns"] == 1
