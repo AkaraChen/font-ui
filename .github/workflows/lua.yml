@@ -59,3 +59,50 @@ jobs:
           name: gsub-differential-glyphs
           path: test-results/suite/
           retention-days: 7
+  wasm-shaper:
+    name: Wasm shaper controls
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Install build tools and Emscripten 7.0.5
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libreadline-dev libfreetype-dev libcairo2-dev pkg-config
+          python -m pip install -r requirements.txt
+          cd "$RUNNER_TEMP"
+          release=0c579737e35d4ae5609d3984dbda51ac113f7dff
+          curl -fsSL "https://storage.googleapis.com/webassembly/emscripten-releases-builds/linux/$release/wasm-binaries.tar.xz" -o em.tar.xz
+          echo "7f9040402eddaa48a673ba1d4268a83b3271222fe6534d7d579f8607e715ebd0  em.tar.xz" | sha256sum --check
+          tar xf em.tar.xz
+          echo "$RUNNER_TEMP/install/bin" >> "$GITHUB_PATH"
+          echo "$RUNNER_TEMP/install/emscripten" >> "$GITHUB_PATH"
+          export PATH="$RUNNER_TEMP/install/bin:$RUNNER_TEMP/install/emscripten:$PATH"
+          emcc --generate-config
+      - name: Build both fonts and verify shaper selection and glyphs
+        run: |
+          bash shaper/runtime.sh
+          bash lua/build.sh --test
+          bash shaper/build.sh
+          g++ -std=c++17 -O2 shaper/raster.cc $(pkg-config --cflags --libs freetype2 cairo) -o dist/shaper/raster
+          python shaper/check.py --raster
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: wasm-shaper-glyphs
+          path: |
+            test-results/shaper/
+            dist/shaper/complete/*.ttf
+            dist/shaper/internal/*.ttf
+            web/lua/LICENSE.txt
+            web/fonts/OFL.txt
+            dist/shaper/hb/COPYING
+          retention-days: 7

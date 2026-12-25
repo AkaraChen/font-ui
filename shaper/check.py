@@ -204,7 +204,8 @@ def check(mode):
             "heavy": "not run",
         }
         (out / "inventory.json").write_text(json.dumps(audit, indent=2) + "\n")
-    (out / "results.json").write_text(json.dumps(results, indent=2) + "\n")
+    summary = "results.json" if options.suite else "controls.json"
+    (out / summary).write_text(json.dumps(results, indent=2) + "\n")
     assert (
         len({v["font_sha256"] for k, v in results.items() if k not in ("no-table", "no-entry")})
         == 1

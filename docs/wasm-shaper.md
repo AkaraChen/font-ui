@@ -52,3 +52,5 @@ sha256sum "$f" "$s/complete/linked.wasm" dist/complete/suite/all.lua
 - [翻倍组件](../shaper/double.lua) 初值 1、3。追加 A、AB、ABA，依次得到 2/3、2/6、4/6。输出包含 34 个控件字形。二行相对偏移为 −11400、−3400。改成乘 3 和新标签后得到 Triple 9、Triple 9。共享示例 CAB 得到 14/2/14。指定 ot 返回 ERROR。删表再指定 wasm，两个输入均排版失败。反例排除了回退到 GSUB。
 - 原版入口为 7047 字节，SHA-256 为 `f1b8b8075a71e7abc40260f6b9112e8d2a1057772f26374df4bc800d10296309`。最初直接 loadbuffer 在第一行 # 失败。改用 Lua 文件入口后，无夹具时在第 152 行缺少 main.lua。挂载文件后实际执行 loadfile、string.dump、load 和第一个子文件。通过原始 C assert 函数身份的 call/return 钩子计数。两种构建均记录 4 次调用、3 次返回。子文件首个断言检查系统命令处理器，失败后排出 `main.lua:14: assertion failed!`。进入 1/30，完成 0/30，另外 29 个未启动。C 测试动态库和 heavy.lua 未执行。
 - internal 单独通过了 [T.testC 探针](../shaper/testC.lua)，普通版按预期报告 T 不存在。探针不能替代内部套件。[原生套件](lua.md)、[纯 GSUB 文件实验](font-suite.md)和这里的 Wasm shaper 分别报告。
+
+[CI 的 Wasm shaper controls](../.github/workflows/lua.yml) 在 Ubuntu 24.04 重新构建引擎和两份字体，验证组件、testC 探针、去表、指定 ot 和不挂载文件的反证。下载 wasm-shaper-glyphs 可见两份实验字体、去表对照、输入、字形和 PNG。这个作业只做差分，完整文件夹具仍需用前面的 `--suite` 命令单独验证。
