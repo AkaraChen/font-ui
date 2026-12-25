@@ -7,6 +7,7 @@ assertion failure or advance the cursor. An incomplete prefix remains ERROR.
 from string import digits
 
 from components import NAMES
+from decimal_output import fmt_rules, render_format
 from environment import WORDS, commit, environment
 from machine import BODY, LETTERS, group, key
 from randomstate import randomseed
@@ -26,6 +27,8 @@ KEYWORDS = [
     "print",
     "math",
     "randomseed",
+    "string",
+    "format",
     "_VERSION",
     *[w for w in WORDS if w not in NAMES],
 ]
@@ -150,7 +153,7 @@ def execute(m):
         m.mark(state)
         rules.append(f"sub {group(prev)} {group(inputs)}' {after} by {state};")
 
-    ready.append("execStored")
+    ready.extend(["execStored", "execSeeded", "execFmtEnd", "execBlockEnd"])
     advance(ready, targets, "execField")
     advance(["execField"], [key("=")], "execPut")
     advance(["execPut"], stored, "execStored")
@@ -165,6 +168,8 @@ def execute(m):
     advance(ready, ["kwdo"], "execBlock")
     advance(ready, ["kwprint"], "execWrite")
     advance(["execWrite"], [key("(")], "execPrintArgs")
+    templates = fmt_rules(m, head, advance, rules)
+    advance(["execFmtEnd", "execSeeded"], ["kwend"], "execBlockEnd")
     advance(["execPrintArgs"], ["openString"], "execText")
     output = [m.mark(f"execOut{ord(c)}") for c in BODY + "\n\t"]
     rules.append(
@@ -183,7 +188,7 @@ def execute(m):
     advance(["execMulti"], ["seedStart"], "execRng")
     state = m.array("execBit", len(rng))
     rules.append(f"sub {group(['execRng', *state])} {group(rng)}' by {group(state)};")
-    advance(state, ["seedEnd"], "execLocalValue")
+    advance(state, ["seedEnd"], "execSeeded")
     advance(["execName"], [key("=")], "execAssign")
     advance(["execAssign"], registers, "execLocalValue")
     # A non-nested false branch walks over tokens without evaluating calls.
@@ -221,11 +226,12 @@ def execute(m):
     states = [g for g in m.hidden if g.startswith("exec")]
     pending = [g for g in m.hidden if not g.startswith("exec") and g != "assertionFailed"]
     m.lookup("Locate", [f"sub {group(states)} {group(pending)}' by {m.mark('unsupported')};"])
+    render_format(m, head, state, first, second, templates, output)
     m.lookup(
         "Outcome",
         [
             f"sub beginRun' execDone by {m.mark('complete')};",
             f"sub beginRun' assertionFailed by {m.mark('failed')};",
         ],
-        ["beginRun", "execDone", "assertionFailed"],
+        ["beginRun", "execDone", "assertionFailed", "unsupported"],
     )

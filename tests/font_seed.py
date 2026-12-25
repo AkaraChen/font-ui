@@ -23,3 +23,22 @@ for a, b in [(0, 0), (1007, 17), (3212510771, 4294967295), (12345678, 7777)]:
         )
     )
     assert words[4:] == [b, native % (1 << 64)]
+    for name, args in [("forward", "x,y"), ("reverse", "y,x"), ("repeat", "y,y")]:
+        case = out / f"format-{a}-{name}.lua"
+        output = case.with_suffix(".json")
+        case.write_text(
+            source.read_text() + 'print(string.format("Numbers %d and %d!", ' + args + "))\n"
+        )
+        assert shape(case, face, output, (a, b)) == "completed"
+        expected = subprocess.check_output(
+            [
+                "dist/complete/src/lua",
+                "-e",
+                f"math.randomseed({a}) local x, y = {b}, math.random(0) "
+                + 'print(string.format("Numbers %d and %d!", '
+                + args
+                + "))",
+            ],
+            text=True,
+        )
+        assert json.loads(output.read_text())["stdout"] == expected, expected
