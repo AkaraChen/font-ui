@@ -283,7 +283,11 @@ def execute(m):
         "stringC": "C",
         "stringVersion": "Lua 5.5",
     }
-    printable.update((key(c), c) for c in digits)
+    numout = m.array("execNumber", 10)
+    rules.append(
+        f"sub {group(['execPrintArgs', *numout])} {group(map(key, digits))}' by {group(numout)};"
+    )
+    advance(numout, [key(")")], "execPrint")
     outputs = m.array("execScalar", len(printable))
     rules.append(f"sub execPrintArgs {group(printable)}' by {group(outputs)};")
     advance(outputs, [key(")")], "execPrint")
@@ -359,14 +363,24 @@ def execute(m):
     advance(["execFalsy"], [key(")")], "assertionFailed")
     # Leave empty input to the component diagnostic.
     advance([g for g in ready[1:] if g != "execBlock"], ["endRun"], "execDone")
+    # Limit direct decimal printing to the same width as the integer
+    # comparisons. Longer literals can lose precision in Lua.
+    decimal = group(map(key, digits))
+    m.lookup("PrintWidth", [f"sub kwprint k40 {decimal}' " + (decimal + " ") * 4 + "by bad;"])
     m.lookup("Execute", rules)
     # First token beyond the consumed prefix carries its source cluster.
     states = [g for g in m.hidden if g.startswith("exec")]
     pending = [g for g in m.hidden if not g.startswith("exec") and g != "assertionFailed"]
     m.lookup("Locate", [f"sub {group(states)} {group(pending)}' by {m.mark('unsupported')};"])
+    pad = m.mark("integerPadding")
+    m.lookup(
+        "IntegerPadding", [f"sub [execPrintArgs {pad}] {numout[0]}' {group(numout)} by {pad};"]
+    )
+    m.lookup("DropPadding", [f"sub {pad} by NULL;"])
     m.lookup(
         "ScalarText",
-        [
+        [f"sub {g} by execOut{i + 48};" for i, g in enumerate(numout)]
+        + [
             f"sub {value} by " + " ".join(f"execOut{ord(c)}" for c in text) + ";"
             for value, text in zip(outputs, printable.values())
         ],

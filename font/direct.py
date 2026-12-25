@@ -2,12 +2,11 @@
 
 from string import digits
 
+from channels import channel
 from components import NAMES, SLOTS, WORDS, components
 from loadfile import CHARS, scan
 from machine import ASCII, BODY, LETTERS, Machine, group, key, text, tile
-from randomstate import entropy_channel
 from statements import KEYWORDS, execute
-from system_values import channel
 
 
 def lex(m):
@@ -28,8 +27,8 @@ def lex(m):
         context = f"{raw} {raw}'" if start else f"{raw}' {raw}"
         m.lookup(name + "Run", [f"ignore sub {context}; sub {raw}' lookup {name};"])
     m.lookup("Keys", [f"sub {raw} by {group(m.mark(key(c)) for c in CHARS)};"])
-    entropy_channel(m)
-    channel(m)
+    channel(m, "cv01", "Entropy", "auxHead", "bank")
+    channel(m, "cv02", "Time", "timeHeader", "timeBank")
     scan(m)
     m.lookup(
         "Symbols",

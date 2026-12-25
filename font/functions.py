@@ -7,6 +7,7 @@ carries the selected scalar in its result, never in the caller's name.
 
 from string import digits
 
+import branch
 from fraction import apply_offset, offset
 from machine import group, key
 
@@ -79,6 +80,7 @@ def functions(m, names):
     )
     fixed = offset(m, names, formal)
     bodies = child + fixed
+    conditional = branch.define(m, names, param, [head, *bodies], atoms)
     m.lookup("OuterBody", [f"sub {group([head, *bodies])} kwreturn' by {m.mark('fnReturn')};"])
     m.lookup(
         "ChildReference",
@@ -120,6 +122,7 @@ def functions(m, names):
     target = m.mark("functionUse")
     for i, (ident, d) in enumerate(zip(names, outer)):
         m.lookup(f"LocalFn{i}", [f"sub {d} {ident}' by {target};"], [ident, d, "closeDo"])
+    branch.invoke(m, target, conditional, atoms)
     allcode = direct + curry + addition
     instruction = m.array("unaryCall", len(allcode))
     m.lookup(
@@ -149,11 +152,12 @@ def functions(m, names):
     )
     m.lookup("ImmediateCall", [f"sub {group(unary)}' lookup CallInner;"])
     # Preserve the distinct declaration markers for the statement trace.
-    return unary, (outer, param, inner, formal, bodies, allcode)
+    return unary, (outer, param, inner, formal, bodies, allcode, conditional)
 
 
 def enter(advance, ready, code):
-    outer, param, inner, formal, child, allcode = code
+    outer, param, inner, formal, child, allcode, conditional = code
+    branch.enter(advance, conditional)
     advance(ready, ["firstFn"], "execLocalFn")
     advance(["execLocalFn"], outer, "execFnName")
     advance(["execFnName"], ["k40"], "execFnArgs")

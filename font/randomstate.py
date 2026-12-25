@@ -5,8 +5,7 @@ transport entropy and returned values unchanged through the seed warm-up.
 See Lua 5.5.1 lmathlib.c nextrand and setseed.
 """
 
-from loadfile import CHARS
-from machine import group, key
+from machine import group
 
 
 def selected(array, test):
@@ -76,37 +75,6 @@ def multiply(m, name, bits, shift):
     m.lookup(name + "Wrap", [f"sub {group(result)} by {group(bits * 2)};"])
 
 
-def entropy_channel(m):
-    """Use a single ranged alternate instead of competing for feature masks.
-
-    Keep the input characters and their offsets intact. A temporary mark
-    beside each of the first 16 keys receives one nibble of auxiliary data.
-    Copy those marks into a prefix bank before lexing the original source.
-    """
-    header = m.array("auxHead", 16)
-    m.lookup("EntropyHeader", [f"sub beginRun by {' '.join(header)} beginRun;"], feature="cv01")
-    channel = m.mark("aux")
-    m.lookup("EntropyKeys", [f"sub {key(c)} by {key(c)} {channel};" for c in CHARS], feature="cv01")
-    raw = m.array("nibble", 16)
-    m.lookup("EntropyNibbles", [f"sub {channel} from {group(raw)};"], feature="cv01")
-    slots = [m.array(f"aux{i}v", 16) for i in range(16)]
-    data = [g for slot in slots for g in slot]
-    m.lookup(
-        "NumberNibbles",
-        [f"sub {group(slots[i - 1])} {group(raw)}' by {group(slots[i])};" for i in range(1, 16)]
-        + [f"sub {group(raw)}' by {group(slots[0])};"],
-        raw + data,
-    )
-    for i, slot in enumerate(slots):
-        bank = m.array(f"bank{i}v", 16)
-        m.lookup(
-            f"Save{i}",
-            [f"sub {header[i]}' {g} by {v};" for g, v in zip(slot, bank)],
-            [header[i], *slot],
-        )
-    m.lookup("ClearNibbles", [f"sub {g} by NULL;" for g in [channel, *data, *raw]])
-
-
 def randomseed(m):
     # The file fixture supplies two independent uint32s of system entropy
     # (Lua initialization and randomseed()). The second returned word is
@@ -124,11 +92,17 @@ def randomseed(m):
         "SeedInput",
         [f"sub {call} by seedStart {' '.join(channels)} " + (a[0] + " ") * 32 + "seedEnd;"],
     )
+    for j in range(16):
+        m.lookup(
+            f"UnpackNibble{j}",
+            [f"sub {group(channels)} by {group([lo[j]] * 4 + [hi[j]] * 12)};"],
+            feature=None,
+        )
     for i, channel in enumerate(channels):
         bank = m.array(f"bank{i}v", 16)
         m.lookup(
             f"Entropy{i}",
-            [f"sub {g} {channel}' by {v};" for g, v in zip(bank, lo if i < 4 else hi)],
+            [f"sub {g} {channel}' lookup UnpackNibble{j};" for j, g in enumerate(bank)],
             [channel, *bank],
         )
     m.lookup(

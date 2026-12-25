@@ -5,36 +5,9 @@ the run. Each call returns a reference to one of the two immutable values.
 """
 
 from decimal_output import decimal
-from loadfile import CHARS
-from machine import group, key
+from machine import group
 
 CLOCKS = ("clock", "time")
-
-
-def channel(m):
-    # First 16 input clusters carry 8 little-endian nibbles per clock.
-    header = m.array("timeHeader", 16)
-    m.lookup("TimeHeader", [f"sub beginRun by {' '.join(header)} beginRun;"], feature="cv02")
-    channel = m.mark("timeInput")
-    m.lookup("TimeInput", [f"sub {key(c)} by {key(c)} {channel};" for c in CHARS], feature="cv02")
-    raw = m.array("timeNibble", 16)
-    m.lookup("TimeValue", [f"sub {channel} from {group(raw)};"], feature="cv02")
-    slots = [m.array(f"timeSlot{i}v", 16) for i in range(16)]
-    data = [g for slot in slots for g in slot]
-    m.lookup(
-        "TimeIndex",
-        [f"sub {group(slots[i - 1])} {group(raw)}' by {group(slots[i])};" for i in range(1, 16)]
-        + [f"sub {group(raw)}' by {group(slots[0])};"],
-        raw + data,
-    )
-    for i, slot in enumerate(slots):
-        bank = m.array(f"timeBank{i}v", 16)
-        m.lookup(
-            f"KeepTime{i}",
-            [f"sub {header[i]}' {g} by {v};" for g, v in zip(slot, bank)],
-            [header[i], *slot],
-        )
-    m.lookup("TimeCleanup", [f"sub {g} by NULL;" for g in [channel, *data, *raw]])
 
 
 def clock_calls(m):
@@ -67,11 +40,13 @@ def display_time(m):
             name + "Initialize",
             [f"sub execRead{name} by {start} {' '.join(indices)} {bits[0]} {end} {slot}{suffix};"],
         )
+        for col, n in enumerate(nums):
+            m.lookup(f"{name}Load{col}", [f"sub {group(indices)} by {n};"], feature=None)
         for i, k in enumerate(indices):
             bank = m.array(f"timeBank{8 * j + i}v", 16)
             m.lookup(
                 name + "Read" + str(i),
-                [f"sub {v} {k}' by {n};" for v, n in zip(bank, nums)],
+                [f"sub {v} {k}' lookup {name}Load{col};" for col, v in enumerate(bank)],
                 [*bank, k],
             )
         m.lookup(
