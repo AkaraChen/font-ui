@@ -8,6 +8,7 @@ from string import digits
 
 import functions
 import parallel
+import symbols
 from blocks import blocks, tables
 from components import NAMES
 from decimal_output import fmt_rules, render_format
@@ -237,6 +238,9 @@ def execute(m):
     ready = ["beginRun", "execWildcard", "execDeclared", "execAssert", "execSemi"]
     head = [*map(key, LETTERS), *["kw" + n for n in NAMES + VARIABLES]]
     blocks(m)
+    head.extend(symbols.intern(m))
+    symbols.initialize(m, head)
+    arm_defs, arm_cells = symbols.arm_local(m, head)
     procedure, body = procedures(m, head)
     rng = randomseed(m)
     layout = parallel.declare(m, head)
@@ -331,6 +335,8 @@ def execute(m):
     advance(["execFalse"], ["kwthen"], "execSkip")
     advance(["execSkip"], ["kwend"], "execJoin")
     advance(["execSkip"], ["kwelse"], "execThen")
+    advance(["execThen"], arm_defs, "execArmLocal")
+    advance(["execArmLocal"], arm_cells, "execThen")
     advance(["execThen", "execArmAssert"], targets, "execArmField")
     advance(["execArmField"], [key("=")], "execArmPut")
     advance(["execArmPut"], stored, "execThen")

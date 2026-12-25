@@ -39,20 +39,21 @@ def lex(m):
     m.lookup(
         "Tape", [f"sub {group(['tape', *events])} {key(c)}' by {e};" for c, e in zip("ABC", events)]
     )
+    tail = m.array("tail", len(LETTERS + digits))
+    m.lookup(
+        "Words",
+        [
+            f"sub {group(list(map(key, LETTERS)) + tail)} {group(map(key, LETTERS + digits))}' by {group(tail)};"
+        ],
+    )
+
+    # Identify digits inside names before rejecting e.g. 3x as a malformed number.
     m.lookup(
         "Adjacent",
         [
             f"sub {group(map(key, digits))} {group(map(key, LETTERS))}' by {m.mark('bad')};",
             f"sub {group([*map(key, digits), m.mark('afterNumber')])} {key(' ')}' by afterNumber;",
             f"sub afterNumber {group(map(key, digits))}' by bad;",
-        ],
-    )
-
-    tail = m.array("tail", len(LETTERS + digits))
-    m.lookup(
-        "Words",
-        [
-            f"sub {group(list(map(key, LETTERS)) + tail)} {group(map(key, LETTERS + digits))}' by {group(tail)};"
         ],
     )
 
@@ -64,8 +65,11 @@ def lex(m):
     )
     # A ligature can match a prefix (e.g. do in dofile). Unknown words
     # must stay identifiers, particularly during delimiter pairing.
-    words = ["kw" + s for s in WORDS + NAMES + KEYWORDS]
-    m.lookup("WholeWord", [f"sub {group(words)}' {group(tail)} by {m.mark('unknownWord')};"])
+    spellings = list(dict.fromkeys(WORDS + NAMES + KEYWORDS))
+    words = ["kw" + s for s in spellings]
+    partial = m.array("partialWord", len(words))
+    m.prefixes = list(zip(partial, map(word, spellings)))
+    m.lookup("WholeWord", [f"sub {group(words)}' {group(tail)} by {group(partial)};"])
     m.lookup("Space", [f"sub {key(' ')} by NULL;", "sub afterNumber by NULL;"])
 
 
