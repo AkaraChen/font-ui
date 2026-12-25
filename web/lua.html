@@ -3,34 +3,38 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>font-ui · Lua 函数组件</title>
-  <link rel="stylesheet" href="./font-ui.css">
+  <title>font-ui · 用字体直接排印 Lua</title>
   <link rel="stylesheet" href="./demo.css">
   <link rel="stylesheet" href="./lua/demo.css">
-  <script type="module" src="./lua/demo.js"></script>
+  <link rel="stylesheet" href="./direct/style.css">
+  <script type="module" src="./direct/input.js"></script>
 </head>
 <body>
   <main>
     <header>
       <span class="mark">Aa</span><strong>font-ui</strong>
-      <nav><a href="./">表单示例</a><a href="./lua/components.lua" download>下载 Lua ↓</a></nav>
+      <nav><a href="./">表单</a><a href="./plain-lua.html">无脚本示例</a><a href="./compiled.html">编译器对照</a></nav>
     </header>
-    <h1>用 Lua 写两个计数按钮</h1>
-    <p>从上到下是 A 和 B。依次点击 A、B、A，观察两个实例的值。试着改掉步长或标签，重新运行。</p>
+    <h1>让字体直接运行 Lua</h1>
+    <p>从上往下依次是 A、B、C。试着点 A、B、A，然后关闭事件重放，看同一段文本如何排出不同的数字。</p>
     <section class="workbench">
       <div class="tools">
         <div class="options">
           <label>字号<select id="size"><option>16</option><option selected>22</option><option>28</option></select></label>
-          <label><input id="replay" type="checkbox" checked> 字体执行事件</label>
+          <label><input id="replay" type="checkbox" checked> 字体重放事件</label>
         </div>
         <button id="reset" disabled>清空事件</button>
       </div>
       <div class="panes">
         <section class="preview">
-          <h2>交互预览</h2>
-          <div id="view"><font-ui></font-ui></div>
+          <h2>字体输出</h2>
+          <div id="view">
+            <div id="stack">
+              <span class="run" id="wire" aria-hidden="true"></span>
+              <div id="hits"></div>
+            </div>
+          </div>
           <p>用 Tab 切换，按空格或回车触发。</p>
-          <p class="limits">支持 1–4 个按钮，初值 0–99，每次固定加 0–9。计数值只能拼接到标签，不能用来选择文案或步长。最多记录 64 次点击。</p>
           <div class="history">
             <h3>事件记录 <span id="usage"></span></h3>
             <output id="events" aria-live="polite"></output>
@@ -38,20 +42,27 @@
         </section>
         <section class="source">
           <div class="heading">
-            <h2><label for="code">components.lua</label></h2>
+            <h2><label for="code">单行 Lua</label></h2>
+            <select id="example" aria-label="示例源码">
+              <option value="direct.lua">独立实例</option>
+              <option value="direct/label.lua">条件文案</option>
+              <option value="direct/step.lua">条件步长</option>
+              <option value="direct/share.lua">共享实例</option>
+            </select>
             <button id="run" disabled>运行代码</button>
           </div>
-          <textarea id="code" maxlength="16384" spellcheck="false" autocapitalize="off" autocomplete="off" rows="14"></textarea>
+          <textarea id="code" spellcheck="false" autocapitalize="off" autocomplete="off" rows="8"></textarea>
           <output id="message" role="status"></output>
+          <p>字体支持有限语法。一个工厂返回按钮函数，Column 调用 1–3 个子组件。初值 0–99，步长 0–9，可按相等条件切换文案或步长。文案最多 12 个字符。请保留单行，使用可打印 ASCII。</p>
         </section>
       </div>
     </section>
-    <details>
-      <summary>查看编译结果和排版输入</summary>
-      <p>左侧是静态指令，add 按 A 到 D 排列。右侧是送给字体的码位，每行附上同一份事件。关闭字体执行时，事件保留，只显示初值。</p>
-      <div class="trace"><pre id="program"></pre><pre id="chars"></pre></div>
+    <details open>
+      <summary>实际排版输入</summary>
+      <p>源码末尾的 Lua 注释记录每次点击。字体通过 GSUB 解析、计算，再用 GPOS 纵向排列按钮。</p>
+      <pre id="source"></pre>
     </details>
-    <footer>Portable UI &nbsp;·&nbsp; OpenType / ss01 / calt / COLR <nav><a href="./lua/LICENSE.txt">Lua 许可</a><a href="./fonts/OFL.txt">字体许可</a></nav></footer>
+    <footer>LuaUI · OpenType <nav><a href="./direct.lua" download>源码</a><a href="./fonts/LuaUI.ttf" download>TTF</a><a href="./fonts/LuaUI.woff2" download>WOFF2</a><a href="./fonts/OFL.txt">许可</a></nav></footer>
   </main>
 </body>
 </html>

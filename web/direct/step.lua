@@ -1,0 +1,1 @@
+local function Counter(step) local count = 0 return function() local by = count == 1 and 5 or step return Button { label = "Count " .. count, onClick = function() count = count + by end } end end local a, b = Counter(1), Counter(5) return function() return Column { a(), b() } end

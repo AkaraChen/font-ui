@@ -4,9 +4,10 @@
 
 ## Lua 函数组件
 
-在根目录运行 `npm start`，打开 [Lua 示例](http://127.0.0.1:8123/lua.html)。依次点上、下、上两个按钮，观察 `Count 2` 和 `Count 5`。按 Tab 和 Enter 让第二行变成 `Count 10`。关掉「字体执行事件」查看初值，重新勾选恢复同一份事件。页面内可改 [components.lua](web/lua/components.lua) 的文字或步长再运行。
+运行 `npm start`，打开 [直接排印 Lua](http://127.0.0.1:8123/lua.html)。依次点上、下、上，观察 Count 2 和 Count 5。切换「共享实例」再点下、上、中，三行得到 14、2、14。页面只把[单行源码](web/direct.lua) 和原始事件交给 LuaUI。解析、捕获、条件、加法、标签选择、按钮与纵向排版在同一份字体内完成。
 
-初始页面使用 Lua 5.5.1 编译的 [指令](web/lua/program.json)。按钮和变化的数字都在同一个文本节点中，由 Portable UI 的 GSUB 处理。编译期支持 Lua 闭包与组件组合，本轮字体指令支持单个捕获变量加上固定步长。详见 [执行分工、构建与官方测试](docs/lua.md)。
+- [无脚本示例](web/plain-lua.html) 可直接打开。参见[字体下载、支持的语法和独立 HarfBuzz 验证](docs/direct.md)。这一实现仅覆盖有界的 Lua 子集。
+- [编译器对照](http://127.0.0.1:8123/compiled.html) 沿用原 Web Component 和固定加法指令。官方 Lua 5.5.1 全套测试针对这条路径的原生核心。详见[构建与测试边界](docs/lua.md)。
 
 ## 先试表单
 

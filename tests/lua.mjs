@@ -16,7 +16,7 @@ const url =
   process.env.PREVIEW ||
   'http://127.0.0.1:' +
     String((await once(server.stdout, 'data'))[0]).match(/port (\d+)/)[1] +
-    '/lua.html'
+    '/compiled.html'
 const size = { width: 1250, height: 940 }
 const page = await browser.newPage({ viewport: size })
 const reference = await browser.newPage({ viewport: size })

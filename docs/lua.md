@@ -1,10 +1,12 @@
-# Lua 函数组件
+# Lua 函数组件 · 编译器对照
+
+默认示例见[直接排印 Lua](direct.md)。本页记录保留的固定加法编译器和官方 Lua 核心验证。
 
 [示例源码](../web/lua/components.lua) 的两次 `Counter` 调用各自创建一个局部 `count`，返回的函数捕获它和 `step`。根函数可调用子函数并嵌套 `Column`。同一个实例放两次会共享状态。每次排版从初始值重放事件，刷新页面或重新编译清空历史。
 
 ## 运行和修改
 
-仓库带有成品。根目录运行 `npm start`，打开 [组件页](http://127.0.0.1:8123/lua.html)。将 `"Count "` 改为 `"Votes "`，将两次调用改为 `Counter(3), Counter(7)`，按「运行代码」再依次点击 A、B、A。会看到 Votes 6 和 Votes 7。编译错误保留上次的预览。
+仓库带有成品。根目录运行 `npm start`，打开 [组件页](http://127.0.0.1:8123/compiled.html)。将 `"Count "` 改为 `"Votes "`，将两次调用改为 `Counter(3), Counter(7)`，按「运行代码」再依次点击 A、B、A。会看到 Votes 6 和 Votes 7。编译错误保留上次的预览。
 
 直接修改仓库内的 Lua 文件后，可以在 Linux 上用 `npm run build:lua` 生成默认程序再刷新页面。首次运行需要 Bash、curl、sha256sum、tar、GCC 和 GNU Make。与表单一样，发布时只需静态目录 `web/`。
 
