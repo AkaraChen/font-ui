@@ -9,6 +9,7 @@ from string import digits
 from components import NAMES
 from environment import WORDS, commit, environment
 from machine import BODY, LETTERS, group, key
+from randomstate import randomseed
 
 KEYWORDS = [
     "global",
@@ -23,6 +24,8 @@ KEYWORDS = [
     "else",
     "do",
     "print",
+    "math",
+    "randomseed",
     "_VERSION",
     *[w for w in WORDS if w not in NAMES],
 ]
@@ -68,31 +71,74 @@ def locals_and_constants(m, names, values):
     return defs, registers
 
 
+def operators(m, values, false):
+    """Lua 5.5 lparser.c: unary 12, equality 3, and 2, or 1.
+
+    A binding may still be unresolved on either side. Defer a reduction
+    if a tighter neighbour or a left-associative predecessor remains.
+    For example, x == nil or false must not reduce nil or false while
+    waiting for x. Bounded passes leave unhandled tokens for Locate.
+    """
+    unary = [f"sub kwnot {g} by kw{str(g in false).lower()};" for g in values]
+    m.lookup("Unary", unary, feature=None)
+    levels = [("Compare", ["equal", "unequal"]), ("And", ["kwand"]), ("Or", ["kwor"])]
+    higher = ["kwnot"]
+    for name, ops in levels:
+        table = []
+        for op in ops:
+            for a in values:
+                for b in values:
+                    if op == "kwor":
+                        result = b if a in false else a
+                    elif op == "kwand":
+                        result = a if a in false else b
+                    else:
+                        if a == b == "stringOther":
+                            continue
+                        result = "kw" + str((a == b) == (op == "equal")).lower()
+                    table.append(f"sub {a} {op} {b} by {result};")
+        m.lookup(name, table, feature=None)
+        expr = f"{group(values)}' {group(ops)}' {group(values)}'"
+        m.lookup(
+            name + "Guard",
+            [
+                f"ignore sub {group(higher + ops)} {expr}, {expr} {group(higher)};",
+                f"sub {group(values)}' lookup {name} {group(ops)}' {group(values)}';",
+            ],
+            feature=None,
+        )
+        higher += ops
+
+    def reduce(stage):
+        for i in range(8):
+            m.lookup(f"{stage}Not{i}", [f"sub kwnot' lookup Unary {group(values)}';"])
+        for name, ops in levels:
+            for i in range(8):
+                m.lookup(
+                    f"{stage}{name}{i}",
+                    [f"sub {group(values)}' lookup {name}Guard {group(ops)}' {group(values)}';"],
+                )
+
+    return reduce
+
+
 def scalars(m, head):
-    # Lua truth is independent of numeric value, including zero.
     false = ["kwnil", "kwfalse"]
-    true = ["kwtrue", *map(key, digits), "stringVersion", "stringOther"]
+    true = ["kwtrue", *map(key, digits), m.mark("stringVersion"), m.mark("stringOther")]
     true.extend([m.mark("debugTable"), m.mark("argvTable")])
     values = false + true
-    declared, targets, reads = environment(m, values, false)
+    reduce = operators(m, values, false)
+    declared, targets, reads = environment(m)
+    reduce("Literal")
     defs, registers = locals_and_constants(m, head, values)
+    reduce("Local")
     stored = commit(m, values, targets, reads, false)
-    unary = [f"sub kwnot {g} by kw{str(g in false).lower()};" for g in values]
-    for i in range(4):
-        m.lookup(f"Not{i}", unary)
-    comparison = []
-    for op in ("equal", "unequal"):
-        for a in values:
-            for b in values:
-                if a == b == "stringOther":
-                    continue
-                result = (a == b) == (op == "equal")
-                comparison.append(f"sub {a} {op} {b} by kw{str(result).lower()};")
-    m.lookup("Compare", comparison)
+    reduce("Global")
     return true, false, defs, registers, (declared, targets, stored)
 
 
 def execute(m):
+    rng = randomseed(m)
     ready = ["beginRun", "execWildcard", "execDeclared", "execAssert", "execSemi"]
     head = [*map(key, LETTERS), *["kw" + n for n in NAMES]]
     true, false, defs, registers, (declared, targets, stored) = scalars(m, head)
@@ -128,6 +174,16 @@ def execute(m):
     advance(["execFinishText"], [key(")")], "execPrint")
     advance(ready, ["kwlocal"], "execLocal")
     advance(["execLocal"], defs, "execName")
+    first = m.array("execFirst", len(head))
+    second = m.array("execSecond", len(head))
+    rules.append(f"sub execLocal {group(head)}' k44 by {group(first)};")
+    advance(first, [key(",")], "execPair")
+    rules.append(f"sub execPair {group(head)}' k61 by {group(second)};")
+    advance(second, [key("=")], "execMulti")
+    advance(["execMulti"], ["seedStart"], "execRng")
+    state = m.array("execBit", len(rng))
+    rules.append(f"sub {group(['execRng', *state])} {group(rng)}' by {group(state)};")
+    advance(state, ["seedEnd"], "execLocalValue")
     advance(["execName"], [key("=")], "execAssign")
     advance(["execAssign"], registers, "execLocalValue")
     # A non-nested false branch walks over tokens without evaluating calls.

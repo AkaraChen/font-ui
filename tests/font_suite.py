@@ -9,7 +9,7 @@ from pathlib import Path
 import uharfbuzz as hb
 
 
-def shape(path, face, output):
+def shape(path, face, output, entropy=None):
     program = path.read_bytes()
     data = face.read_bytes()
     font = hb.Font(hb.Face(data))
@@ -17,7 +17,15 @@ def shape(path, face, output):
     b.add_utf8(program)
     b.guess_segment_properties()
     start = time.perf_counter()
-    hb.shape(font, b)
+    features = {}
+    if entropy:
+        first, second = entropy
+        assert all(0 <= word < 2**32 for word in entropy)
+        features["cv01"] = [
+            (i, i + 1, 1 + ((first >> (2 * i)) & 3) + (((second >> (2 * i)) & 3) << 2))
+            for i in range(16)
+        ]
+    hb.shape(font, b, features)
     elapsed = (time.perf_counter() - start) * 1000
     glyphs = [
         [info.cluster, font.glyph_to_string(info.codepoint), pos.x_advance]
@@ -32,6 +40,12 @@ def shape(path, face, output):
         if name == "execPrint":
             stdout += chunk + "\n"
             chunk = ""
+    state = [int(g[7:]) for g in markers if g.startswith("execBit")]
+    words = (
+        [sum(((v >> k) & 1) << i for i, v in enumerate(state)) for k in range(6)]
+        if len(state) == 64
+        else []
+    )
     cursor = next(
         (pos for pos, name, _ in glyphs if name in ("unsupported", "assertionFailed")), None
     )
@@ -48,6 +62,8 @@ def shape(path, face, output):
         "ms": round(elapsed, 3),
         "status": result,
         "stdout": stdout,
+        "entropy": entropy,
+        "state_and_seeds": words,
         "assertions_passed": markers.count("execAssert"),
         "missing": markers.count(".notdef"),
         "stop_byte": cursor,
@@ -66,6 +82,7 @@ if __name__ == "__main__":
     p.add_argument("source", type=Path)
     p.add_argument("--font", type=Path, default=Path("web/fonts/LuaUI.ttf"))
     p.add_argument("--out", type=Path, required=True)
+    p.add_argument("--entropy", type=int, nargs=2)
     args = p.parse_args()
-    result = shape(args.source, args.font, args.out)
+    result = shape(args.source, args.font, args.out, args.entropy)
     raise SystemExit({"completed": 0, "assertion failed": 1, "incomplete": 2}[result])

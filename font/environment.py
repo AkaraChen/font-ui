@@ -34,7 +34,7 @@ def field(n):
     return key(n) if len(n) == 1 else "kw" + n
 
 
-def environment(m, values, false):
+def environment(m):
     names = [field(n) for n in FIELDS]
     idx = len(names)
     targets = m.array("gTarget", idx)
@@ -76,11 +76,6 @@ def environment(m, values, false):
         )
         m.lookup(f"SelfRead{i}", [f"sub {first} k61 {read}' by {initial};"])
         m.lookup(f"Restore{i}", [f"sub {first} by {target};"])
-    # In this pass only an actual value may be the operand of 'or'.
-    m.lookup(
-        "OrValue",
-        [f"sub {a} kwor {b} by {b if a in false else a};" for a in values for b in values],
-    )
     return declared, targets, reads
 
 

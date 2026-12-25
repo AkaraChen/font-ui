@@ -14,6 +14,10 @@ TICKS = 48
 LIMIT = 12
 WORDS = ["local", "function", "return", "end", "and", "or", "Column", "Button", "label", "onClick"]
 NAMES = [
+    "random_x",
+    "random_y",
+    "leftSeed",
+    "rightSeed",
     "usertests",
     "enabled",
     "active",

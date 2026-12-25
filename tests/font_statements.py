@@ -47,6 +47,7 @@ assert(rawget(_G, "foo") == 7)
 check(
     "else",
     """
+global <const> *
 global x
 local active = false
 if active then x = true else x = rawget(_G, "x") end
@@ -57,6 +58,7 @@ assert(x == nil)
 check(
     "non-nil",
     """
+global <const> *
 global flag
 flag = 0
 assert(rawget(_G, "flag") == nil)
