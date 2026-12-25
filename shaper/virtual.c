@@ -98,7 +98,49 @@ static int close_bytes(void *ptr) {
   return 0;
 }
 
-int __wrap_remove(const char *name) {
+/* Canonicalize only at the I/O boundary. Lua keeps the spelling that
+ * matched in package.searchpath, including any explicit "./" components. */
+static char *canonical(const char *path) {
+  char *out = strdup(path);
+  if (!out)
+    return NULL;
+  size_t used = 0, rootlen = (*path == '/');
+  if (rootlen)
+    out[used++] = '/';
+  while (*path) {
+    if (*path == '/') {
+      ++path;
+      continue;
+    }
+    size_t n = strcspn(path, "/");
+    if (n == 2 && !strncmp(path, "..", 2)) {
+      if (used == rootlen) {
+        free(out);
+        errno = ENOENT;
+        return NULL;
+      }
+      while (used > rootlen && out[used - 1] != '/')
+        --used;
+      if (used > rootlen)
+        --used;
+    } else if (n != 1 || *path != '.') {
+      if (used > rootlen)
+        out[used++] = '/';
+      memcpy(out + used, path, n);
+      used += n;
+    }
+    path += n;
+  }
+  if (used == rootlen) {
+    free(out);
+    errno = ENOENT;
+    return NULL;
+  }
+  out[used] = 0;
+  return out;
+}
+
+static int unlink_node(const char *name) {
   Node **p = find(name);
   if (!*p) {
     errno = ENOENT;
@@ -107,6 +149,35 @@ int __wrap_remove(const char *name) {
   Node *n = *p;
   *p = n->next;
   release(n);
+  return 0;
+}
+
+int __wrap_remove(const char *path) {
+  char *name = canonical(path);
+  if (!name)
+    return -1;
+  int rc = unlink_node(name);
+  free(name);
+  return rc;
+}
+
+int __wrap_rename(const char *from, const char *to) {
+  char *a = canonical(from);
+  if (!a)
+    return -1;
+  Node *n = *find(a);
+  free(a);
+  if (!n) {
+    errno = ENOENT;
+    return -1;
+  }
+  char *b = canonical(to);
+  if (!b)
+    return -1;
+  if (strcmp(n->name, b) && *find(b))
+    unlink_node(b);
+  free(n->name);
+  n->name = b;
   return 0;
 }
 
@@ -127,7 +198,7 @@ static ssize_t capture(void *ptr, const char *s, size_t n) {
 }
 static ssize_t empty(void *ptr, char *s, size_t n) { return 0; }
 
-FILE *__wrap_fopen(const char *name, const char *mode) {
+static FILE *open_node(const char *name, const char *mode) {
   if (!strcmp(name, "/dev/null"))
     return fopencookie(
         NULL, mode, (cookie_io_functions_t){.read = empty, .write = discard});
@@ -162,6 +233,15 @@ FILE *__wrap_fopen(const char *name, const char *mode) {
   return f;
 }
 
+FILE *__wrap_fopen(const char *path, const char *mode) {
+  char *name = canonical(path);
+  if (!name)
+    return NULL;
+  FILE *f = open_node(name, mode);
+  free(name);
+  return f;
+}
+
 FILE *__wrap_freopen(const char *name, const char *mode, FILE *f) {
   fclose(f);
   return __wrap_fopen(name, mode);
@@ -188,5 +268,5 @@ void stop_io(void) {
   for (int i = 0; i < 3; i++)
     fclose(streams[i]);
   while (root)
-    __wrap_remove(root->name);
+    unlink_node(root->name);
 }

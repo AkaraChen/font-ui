@@ -33,7 +33,7 @@ build() {
   emcc "${flags[@]}" -Dluaopen_lib2=luaopen_version2 -c "$libs/lib22.c" -o "$dir/version2.o"
   emcc "${flags[@]}" -DLUA_USE_DLOPEN -DLUA_READLINELIB='"stdio-readline"' \
     -Wl,--wrap=dlopen,--wrap=dlclose,--wrap=dlsym,--wrap=dlerror \
-    -Wl,--wrap=fopen,--wrap=freopen,--wrap=tmpnam,--wrap=tmpfile,--wrap=remove \
+    -Wl,--wrap=fopen,--wrap=freopen,--wrap=tmpnam,--wrap=tmpfile,--wrap=remove,--wrap=rename \
     -Wl,--wrap=system,--wrap=getenv,--wrap=exit \
     -I"$out/hb/src" "${files[@]}" shaper/{shape,virtual,command,cli,modules}.c \
     "$libs"/lib{1,11,2,21}.c "$dir/version2.o" \
@@ -66,4 +66,5 @@ if [[ $jobs ]]; then
   gcc -O2 shaper/locale-data.c -o "$out/locale-data"
   LOCPATH="$PWD/$out/locale" "$out/locale-data" > "$out/pt.bin"
 fi
+if [[ $jobs ]]; then out=$out/jobs; fi
 python3 shaper/files.py $jobs > "$out/files.log"

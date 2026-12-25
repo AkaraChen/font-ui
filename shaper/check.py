@@ -62,7 +62,7 @@ def sample(mode, name, data, *, fs=False, shaper="wasm", remove=False, tick=None
     if tick:
         cmd[1:1] = ["--slice", str(tick)]
     if fs:
-        cmd.append(BASE / "files.bin")
+        cmd.append(FONTS / "files.bin")
     timeout = 180 if name == "entry" else 30
     try:
         run = subprocess.run(cmd, input=data, capture_output=True, timeout=timeout, check=False)
@@ -280,6 +280,8 @@ def check(mode):
         overflow = Path("dist/complete/suite/calls.lua").read_bytes().splitlines(True)[161:169]
         results["overflow"] = r = sample(mode, "overflow", b"".join(overflow))
         assert r["lua_status"] == 0 and r["assert_returns"] > 0
+    results["paths"] = r = sample(mode, "paths", Path("shaper/paths.lua").read_bytes())
+    assert r["lua_status"] == 0 and r["assert_returns"] == 15
     results["testC"] = r = sample(mode, "testC", Path("shaper/testC.lua").read_bytes())
     if mode == "internal":
         assert r["lua_status"] == 0 and r["assert_returns"] == 1

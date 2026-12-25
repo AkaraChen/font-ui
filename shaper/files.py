@@ -10,7 +10,8 @@ archive = Path("dist/lua-5.5.1-tests.tar.gz")
 digest = "da07b543872dc0bb2ff12aabd0c248578d78df3eb6b67efdc537a46d455c7f31"
 if hashlib.sha256(archive.read_bytes()).hexdigest() != digest:
     raise SystemExit("test archive checksum mismatch")
-with tarfile.open(archive) as src, open("dist/shaper/files.bin", "wb") as out:
+output = Path("dist/shaper/jobs" if "--jobs" in sys.argv else "dist/shaper")
+with tarfile.open(archive) as src, (output / "files.bin").open("wb") as out:
     for member in src:
         if not member.isfile():
             continue
