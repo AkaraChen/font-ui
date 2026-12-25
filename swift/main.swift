@@ -82,7 +82,7 @@ window.contentView = view
 window.title = "Portable UI"
 try view.displayDSL(String(contentsOfFile: "web/profile.ui", encoding: .utf8))
 #if VERIFY
-try verify(view)
+try MainActor.assumeIsolated { try verify(view) }
 exit(0)
 #endif
 window.center()
