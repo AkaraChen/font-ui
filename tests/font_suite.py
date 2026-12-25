@@ -24,6 +24,14 @@ def shape(path, face, output):
         for info, pos in zip(b.glyph_infos, b.glyph_positions)
     ]
     markers = [name for _, name, _ in glyphs]
+    stdout = ""
+    chunk = ""
+    for name in markers:
+        if name.startswith("execOut"):
+            chunk += chr(int(name[7:]))
+        if name == "execPrint":
+            stdout += chunk + "\n"
+            chunk = ""
     cursor = next(
         (pos for pos, name, _ in glyphs if name in ("unsupported", "assertionFailed")), None
     )
@@ -39,6 +47,7 @@ def shape(path, face, output):
         "font_sha256": hashlib.sha256(data).hexdigest(),
         "ms": round(elapsed, 3),
         "status": result,
+        "stdout": stdout,
         "assertions_passed": markers.count("execAssert"),
         "missing": markers.count(".notdef"),
         "stop_byte": cursor,

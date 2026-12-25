@@ -198,6 +198,7 @@ try {
     input.replace('a(), b()', 'a(), z()'),
     input.replace('= 0', '= 100'),
     input + ' '.repeat(512),
+    input + ' -- comment',
     'return 1',
     '中文',
   ]) {

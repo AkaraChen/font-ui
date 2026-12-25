@@ -13,4 +13,5 @@ run "$out/primitive.lua" primitive
 status=0
 run "$out/negative.lua" negative || status=$?
 test "$status" = 1
+python3 tests/font_statements.py
 run "$suite/all.lua" all

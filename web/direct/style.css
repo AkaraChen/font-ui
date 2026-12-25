@@ -8,6 +8,7 @@
   font-kerning: normal;
   font-feature-settings:
     'calt',
+    'ss08',
     'liga' var(--replay, 1),
     var(--state, 'ss02' 0);
   text-rendering: geometricPrecision;

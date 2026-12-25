@@ -14,6 +14,14 @@ TICKS = 48
 LIMIT = 12
 WORDS = ["local", "function", "return", "end", "and", "or", "Column", "Button", "label", "onClick"]
 NAMES = [
+    "usertests",
+    "enabled",
+    "active",
+    "mode",
+    "version",
+    "expected",
+    "actual",
+    "flag",
     "Counter",
     "count",
     "step",
@@ -182,6 +190,8 @@ def parse(m):
     step(end + tape + events, "endRun", "accepted")
     # A single forward scan tags tokens with their lexical roles.
     m.lookup("Parse", rules, raw + [g for s in states.values() for g in s])
+    # In interactive mode a line comment must never swallow the event tape.
+    m.lookup("RequireTape", [f"sub {group(end)} accepted' by bad;"], feature="ss08")
     m.lookup(
         "Bound",
         [

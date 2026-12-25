@@ -128,7 +128,7 @@ if __name__ == "__main__":
     machine = Machine()
     lex(machine)
     expression(machine)
-    execute(machine)
     components(machine)
+    execute(machine)
     reveal(machine)
     machine.make()
