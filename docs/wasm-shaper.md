@@ -1,6 +1,6 @@
 # 从字体的 Wasm 表执行 Lua 5.5.1
 
-**调用链已验证，官方套件仍失败。** 在启用实验性 Wasm shaper 的 HarfBuzz 上，同一份字体可以接收翻倍组件和原版 `all.lua`。原版 HarfBuzz 的 32 KiB Wasm 操作数栈在第一个子文件中溢出。只扩大到 512 KiB 后，complete 和 internal 都在 `main.lua:562` 缺少后台管道。未启用裁剪选项。这个独立实验不改变[网页的 GSUB 路径](direct.md)，也不要求浏览器支持这个 shaper。
+**调用链已验证，官方套件仍失败。** 在启用实验性 Wasm shaper 的 HarfBuzz 上，同一份字体可以接收翻倍组件和原版 `all.lua`。原版 HarfBuzz 的 32 KiB Wasm 操作数栈在第一个子文件中溢出。只扩大到 512 KiB 后，最初在 `main.lua:562` 缺少后台管道。新增后台调度后，两版都完成 main.lua 并在 gc.lua 耗尽单次排版的指令预算。未启用裁剪选项。这个独立实验不改变[网页的 GSUB 路径](direct.md)，也不要求浏览器支持这个 shaper。
 
 ## 复现
 
@@ -50,7 +50,7 @@ sha256sum "$f" "$s/complete/linked.wasm" dist/complete/suite/all.lua
 5. 字体模块使用 `luaL_loadfilex` 和内存文件加载原始输入。Lua 自己处理首行 # 和 BOM 规则，当前输入通道只接受 ASCII。根程序返回渲染函数时，模块解析最后的 `--ABC` 式注释作为行地址，每次调用对应的 onClick 后重新调用根函数。状态、回调、标签和行顺序均由字体里的 Lua 执行。模块选择端帽、填充、文案，按字体度量在缓冲区内纵排。当前支持单个 Column 的 1–3 行，每行 1–15 个可打印 ASCII 字符，排除双引号和反斜线。输入上限 131071 字节，print 日志保留前 8191 字节。没有浏览器事件适配器。
 6. [只读夹具](../shaper/files.py) 从校验后的官方测试包逐字节打包除 all.lua 外的 33 个 Lua 文件。宿主可挂载虚拟 FSys 表，不修改字体。模块内的 fopen 读取这些字节。[内存文件](../shaper/virtual.c) 支持临时文件、二进制读写、定位、删除和重定向。所有文件限于本次排版。宿主不提供 shell、网络、文件写入或本机动态库。
 7. [命令通道](../shaper/command.c) 支持串行管道、单双引号、env、echo、lua、输入输出重定向和错误流合并。参数上限 128，环境从空表开始，禁用嵌套命令。支持的命令由字体执行，未知命令退出 127。子状态共用同一模块和 C 静态存储，internal 的内存账本按命令保存恢复。没有完整进程隔离，ltests 的静态警告配置可能跨调用保留。没有宿主子进程。
-8. [模块表](../shaper/modules.c) 提供基于 stdio 的行输入和 5 个静态链接的官方 C 模块。.so 路径读取的是注册键，dlopen/dlsym 在字体内解析白名单，lib22.c 与 lib2.c 的同名入口分开链接。直接验证真实 C 函数调用，不能证明原生共享库装载或卸载行为。
+8. [模块表](../shaper/modules.c) 提供基于 stdio 的行输入和 5 个静态链接的官方 C 模块。`.so` 路径读取的是注册键，dlopen/dlsym 在字体内解析白名单，lib22.c 与 lib2.c 的同名入口分开链接。直接验证真实 C 函数调用，不能证明原生共享库装载或卸载行为。
 9. [计数](../shaper/observe.py) 校验官方 lbaselib.c 与 lvm.c 的 SHA-256 后，只在构建副本插入 C 计数和块进出日志。luaB_assert 的进入与真值分支分别计数，故意触发且被捕获的失败也记录。主程序与子命令分开。主块以原型的起始行 0 识别，在进入首条指令与正常返回时记录，尾调用替换和剥离文件名的块不推断完成。没有 Lua 调试钩子，没有更改 gethook 或测试输入。旧版计数钩子在 db.lua 第 16 行会产生外部钩子误报。
 
 ## 可证伪的结果
@@ -62,3 +62,31 @@ sha256sum "$f" "$s/complete/linked.wasm" dist/complete/suite/all.lua
 - internal 单独通过了 [T.testC 探针](../shaper/testC.lua)，普通版按预期报告 T 不存在。探针不能替代内部套件。[原生套件](lua.md)、[纯 GSUB 文件实验](font-suite.md)和这里的 Wasm shaper 分别报告。
 
 [CI 的 Wasm shaper controls](../.github/workflows/lua.yml) 在 Ubuntu 24.04 重新构建引擎和两份字体，在两种栈配置下验证组件、钩子与命令对照、testC 探针、去表、指定 ot 和不挂载文件的反证。下载 wasm-shaper-glyphs 可见两份实验字体、去表对照、输入、字形和 PNG。这个作业只做差分，完整文件夹具仍需用前面的 `--suite` 命令单独验证。
+
+## 后台命令和单次排版的指令限额
+
+在前述构建之外执行以下命令。这个配置下的组件、阴性对照、命令和原版入口也共用每个模式的一份字体。普通 `--large` 构建作为前一轮对照保留。
+
+```sh
+bash shaper/build.sh --jobs
+python3 shaper/check.py --jobs --raster
+python3 shaper/check.py --jobs --suite
+bash shaper/cache.sh 4096
+bash shaper/cache.sh 16384
+python3 shaper/check.py --jobs --cache 4096 --suite
+python3 shaper/check.py --jobs --cache 16384 --suite
+```
+
+- [调度器](../shaper/jobs.c) 支持一个 `io.popen` 只读后台 Lua 命令。虚拟 PID 在字体内分配。`&` 后的前台命令向管道写入 PID，关闭管道得到前台状态。虚拟 `sleep` 每秒让出 16 个时间片。没有原生并行进程和墙钟等待。
+- [构建](../shaper/build.sh) 选用官方 switch 分派，在虚拟机取指和字符串模式单字符匹配处安排调度点。每 4096 个调度点用 Binaryen Asyncify 保存后台 CLI 的调用栈。读管道、让出时间和发信号可恢复执行。[链接步骤](../shaper/fiber.py) 在最终模块内部连接暂停、恢复和独立 C 栈，宿主仍只有 11 个 HarfBuzz 导入。帧存储和子命令 C 栈各 256 KiB。
+- `kill -INT` 只查找字体内的活动任务。第一次调用由官方 lua.c 注册的 SIGINT 处理器，处理器恢复默认信号动作并安装 Lua 的中断钩子。这个钩子来自 CLI 自己的信号逻辑，与断言统计无关。若长时间留在 C 代码中，第二次信号执行默认终止动作。强制终止跳出子 CLI，未关闭的子状态内存留到模块回收。仅在独立测试客户端运行可信样本。
+- [差分](../shaper/jobs.lua) 对有限循环核对 200010000，另测无限循环收到中断、捕获错误后继续打印 55，长匹配在第二次中断退出 130。两版都通过。官方入口实际从 main.lua 返回并进入 gc.lua，辅助文件 tracegc.lua 单列。每 65536 条主程序 Lua 指令和具名块进出时输出检查点。此处“主程序”包括同步调用的子文件。瞬间的调用和返回次数是下界。引擎陷阱后没有最终 Lua 状态和结果字形，计数保留为 null。
+- [缓存对照](../shaper/cache.sh) 只改变 WAMR 的 BLOCK_ADDR_CACHE_SIZE。操作数栈均为 512 KiB。单次输入 7047 字节时指令预算为 2147483647。保留相同计量器。结果目录为 `test-results/shaper/jobs/` 及下属的 `cache-4096`、`cache-16384`。计时包含首次模块载入和排版。
+
+| WAMR 缓存 | complete | internal |
+| --- | ---: | ---: |
+| 64 | 58.056 s | 63.553 s |
+| 4096 | 8.464 s | 10.424 s |
+| 16384 | 8.002 s | 8.211 s |
+
+三次均为原入口失败，已启动 2/30、完成 1/30。TTF 的 SHA-256 分别为 `65c6cc28abe52b36d7a95d1db644742a9e190afa9d500f44b8d3c0fbd922ac85` 和 `2309efe6fe8fe5b42f276433df16d038f80a33761e660376eb7026ff0ccc4cc9`。最后一次可观察的主状态检查点分别是 gc.lua 第 114 行的 5445/5445 和第 179 行的 5314/5314，子状态均为 8/8。行号是最后一次采样位置，没有断言失败证据。可在 `inventory.json` 核对另外 28 项未观察到的子文件。

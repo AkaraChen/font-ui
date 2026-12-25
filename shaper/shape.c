@@ -49,9 +49,22 @@ FILE *archive_open(const char *name) {
   return NULL;
 }
 
-void observe_assert(int returned) {
-  ++assertions[child][returned];
+void observe_assert(int returned) { ++assertions[child][returned]; }
+
+#ifdef FONTUI_JOBS
+unsigned root_steps;
+
+/* An engine trap prevents the usual final report. Emit dated snapshots
+ * independently so partial counts cannot be mistaken for final totals. */
+void observe_sample(const char *name, int line) {
+  char msg[256];
+  snprintf(msg, sizeof msg,
+           "snapshot steps=%u at %.120s:%d root=%u/%u child=%u/%u", root_steps,
+           name ? name : "?", line, assertions[0][0], assertions[0][1],
+           assertions[1][0], assertions[1][1]);
+  debugprint(msg);
 }
+#endif
 
 void observe_chunk(int returned, const char *name) {
   ++chunks[child][returned];
@@ -61,6 +74,10 @@ void observe_chunk(int returned, const char *name) {
   snprintf(msg, sizeof msg, "%s %s %.200s", child ? "child" : "root",
            returned ? "return" : "enter", name);
   debugprint(msg);
+#ifdef FONTUI_JOBS
+  if (!child)
+    observe_sample(name, 0);
+#endif
 }
 
 static int element(lua_State *L) {
@@ -154,6 +171,9 @@ __attribute__((export_name("shape"))) bool_t shape(void *plan, font_t *font,
   if (!buffer_copy_contents(buffer, &b))
     return 0;
   rows = child = used = 0;
+#ifdef FONTUI_JOBS
+  root_steps = 0;
+#endif
   memset(assertions, 0, sizeof assertions);
   memset(chunks, 0, sizeof chunks);
   printed[0] = 0;

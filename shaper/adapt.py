@@ -18,6 +18,8 @@ keep = {
     "face_copy_table",
     "font_get_face",
     "blob_free",
+    "pause_child",
+    "drive_child",
 }
 
 

@@ -11,11 +11,17 @@ emcc --version
 build() {
   local mode=$1 dir=$out/$1 src=dist/$1/src
   local files=() extra=()
+  if [[ $jobs ]]; then
+    dir=$out/jobs/$mode
+    extra+=(-DFONTUI_JOBS -DLUA_USE_JUMPTABLE=0)
+    files+=(shaper/jobs.c -Wl,--wrap=signal)
+  fi
   mkdir -p "$dir"
-  python3 shaper/observe.py "$src" "$dir"
+  python3 shaper/observe.py "$src" "$dir" $jobs
   for f in "$src"/*.c; do
     case ${f##*/} in
       lua.c|luac.c) continue;;
+      lstrlib.c) if [[ $jobs ]]; then f="$dir/lstrlib.c"; fi;;
       lvm.c|lbaselib.c) f="$dir/${f##*/}";;
     esac
     files+=("$f")
@@ -36,11 +42,21 @@ build() {
   wasm-dis "$dir/main.wasm" -o "$dir/main.wat"
   python3 shaper/adapt.py "$dir/main.wat" "$dir/linked.wat" > "$dir/adapter.log"
   wasm-as --all-features --disable-compact-imports "$dir/linked.wat" -o "$dir/linked.wasm"
+  if [[ $jobs ]]; then
+    wasm-opt "$dir/linked.wasm" --enable-exception-handling --enable-sign-ext \
+      --enable-bulk-memory --enable-nontrapping-float-to-int --asyncify \
+      --pass-arg=asyncify-imports@env.pause_child -Oz -o "$dir/fiber.wasm"
+    wasm-dis "$dir/fiber.wasm" -o "$dir/fiber.wat"
+    python3 shaper/fiber.py "$dir/fiber.wat" "$dir/jobs.wat"
+    wasm-as --all-features --disable-compact-imports "$dir/jobs.wat" -o "$dir/linked.wasm"
+  fi
   wasm-dis "$dir/linked.wasm" -o "$dir/final.wat"
   grep -E '^ \((import|export)' "$dir/final.wat" > "$dir/imports.log"
   python3 shaper/pack.py "$dir/linked.wasm" "$dir/experiment.ttf" "$dir/without.ttf"
   sha256sum "$dir"/{experiment.ttf,without.ttf,linked.wasm}
 }
+jobs=
+if [[ ${1:-} == --jobs ]]; then jobs=--jobs; fi
 build complete
 build internal
 python3 shaper/files.py > "$out/files.log"

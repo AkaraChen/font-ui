@@ -1,4 +1,4 @@
-"""Insert C-only coverage probes in build copies of two pinned Lua units.
+"""Insert C-only coverage probes and optional scheduler ticks in pinned Lua units.
 
 No Lua API calls, changes to Lua stacks, changes to hook masks, wrappers
 around assert or extra Lua frames. Never rewrite tests or extracted sources.
@@ -8,7 +8,8 @@ import hashlib
 import sys
 from pathlib import Path
 
-src, out = map(Path, sys.argv[1:])
+src, out = map(Path, sys.argv[1:3])
+jobs = "--jobs" in sys.argv
 
 
 def insert(name, digest, anchors):
@@ -16,6 +17,16 @@ def insert(name, digest, anchors):
     if hashlib.sha256(data).hexdigest() != digest:
         raise ValueError(f"{name} is not the Lua 5.5.1 release")
     text = data.decode()
+    if jobs and name == "lvm.c":
+        anchors.append(
+            (
+                "    Instruction i;  /* instruction being executed */",
+                """    scheduler_tick();
+    if (!child && !(++root_steps & 65535))
+      observe_sample(cl->p->source ? getstr(cl->p->source) : NULL,
+                     luaG_getfuncline(cl->p, cast_int(pc - cl->p->code)));""",
+            )
+        )
     for before, after in anchors:
         if text.count(before) != 1:
             raise ValueError(before)
@@ -58,3 +69,10 @@ insert(
         ),
     ],
 )
+
+if jobs:
+    insert(
+        "lstrlib.c",
+        "a8de67c6e3dfb773fdc0a599f887f559864a7061c1e633ec48a4e093fbd5dd72",
+        [("                        const char *ep) {", "  scheduler_tick();")],
+    )

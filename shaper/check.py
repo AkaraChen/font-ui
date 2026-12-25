@@ -22,10 +22,24 @@ ARGS = argparse.ArgumentParser(description=__doc__)
 ARGS.add_argument("--suite", action="store_true")
 ARGS.add_argument("--raster", action="store_true")
 ARGS.add_argument("--large", action="store_true", help="use the 512 KiB operand stack build")
+ARGS.add_argument(
+    "--jobs", action="store_true", help="use the background CLI font with the larger stack"
+)
+ARGS.add_argument(
+    "--cache", type=int, choices=(4096, 16384), help="use a larger WAMR block address cache"
+)
 options = ARGS.parse_args()
+options.large = options.large or bool(options.cache)
+options.large = options.large or options.jobs
+FONTS = BASE / "jobs" if options.jobs else BASE
 HOST = BASE / ("shape-large" if options.large else "shape")
-if options.large:
+if options.jobs:
+    OUT = OUT / "jobs"
+elif options.large:
     OUT = OUT / "large"
+if options.cache:
+    HOST = BASE / f"shape-{options.cache}"
+    OUT = OUT / f"cache-{options.cache}"
 
 
 def sha(data):
@@ -34,11 +48,19 @@ def sha(data):
 
 def sample(mode, name, data, *, fs=False, shaper="wasm", remove=False):
     out = OUT / mode
-    face = BASE / mode / ("without.ttf" if remove else "experiment.ttf")
+    face = FONTS / mode / ("without.ttf" if remove else "experiment.ttf")
     cmd = [HOST, face, shaper]
     if fs:
         cmd.append(BASE / "files.bin")
-    run = subprocess.run(cmd, input=data, capture_output=True, timeout=30, check=False)
+    timeout = 180 if name == "entry" else 30
+    try:
+        run = subprocess.run(cmd, input=data, capture_output=True, timeout=timeout, check=False)
+    except subprocess.TimeoutExpired as exc:
+        if name != "entry":
+            raise
+        run = subprocess.CompletedProcess(
+            cmd, 124, exc.stdout or b"", (exc.stderr or b"") + f"\nTimeout: {timeout}s\n".encode()
+        )
     log = re.sub(r"0x[0-9a-f]+\)", "module)", run.stderr.decode())
     (out / (name + ".lua")).write_bytes(data)
     (out / (name + ".log")).write_text(log)
@@ -53,7 +75,7 @@ def sample(mode, name, data, *, fs=False, shaper="wasm", remove=False):
     status = get("lua status: ")
     # Retain actual VM failures for both modes even if no glyphs came back.
     trap = shaper == "wasm" and not remove and run.returncode == 2 and "Exception:" in log
-    if trap:
+    if trap or run.returncode == 124:
         assert name == "entry" and not names and status is None, log
     elif shaper == "wasm" and not remove:
         assert run.returncode == 0, log
@@ -102,7 +124,12 @@ def sample(mode, name, data, *, fs=False, shaper="wasm", remove=False):
         "assert_returns": get("assert returns: "),
         "child_assert_calls": get("child assert calls: "),
         "child_assert_returns": get("child assert returns: "),
+        "block_addr_cache_size": options.cache or 64,
         "operand_stack_kib": 512 if options.large else 32,
+        "timeout": run.returncode == 124,
+        "snapshots": re.findall(r"╴: snapshot ([^\n]+)", log),
+        "background_exit": [int(v) for v in re.findall(r"╴: background exit: (\d+)", log)],
+        "slices": [int(v) for v in re.findall(r"╴: timeslices: (\d+)", log)],
         "exception": re.findall(r"Exception: ([^\n]+)", log),
         "chunks": re.findall(r"╴: root enter (@[^\n]+)", log),
         "returned": re.findall(r"╴: root return (@[^\n]+)", log),
@@ -129,13 +156,28 @@ def sample(mode, name, data, *, fs=False, shaper="wasm", remove=False):
 
 
 def check(mode):
-    base = BASE / mode
+    base = FONTS / mode
     out = OUT / mode
     out.mkdir(exist_ok=True, parents=True)
     for name in ("adapter.log", "imports.log"):
         shutil.copyfile(base / name, out / name)
     face = TTFont(base / "experiment.ttf")
     control = TTFont(base / "without.ttf")
+    imports = re.findall(r'\(import "([^"]+)" "([^"]+)"', (base / "imports.log").read_text())
+    assert len(imports) == 11 and {module for module, _ in imports} == {"env"}
+    assert {name for _, name in imports} == {
+        "buffer_contents_free",
+        "buffer_copy_contents",
+        "buffer_set_contents",
+        "font_get_glyph",
+        "debugprint",
+        "debugprint1",
+        "font_get_glyph_h_advance",
+        "buffer_contents_realloc",
+        "face_copy_table",
+        "font_get_face",
+        "blob_free",
+    }
     assert face.getTableData("Wasm") == (base / "linked.wasm").read_bytes()
     assert "Wasm" not in control and set(face.keys()) - set(control.keys()) == {"Wasm"}
     for tag in list(control.reader.keys()):
@@ -204,6 +246,12 @@ def check(mode):
         assert (r["lua_status"], r["assert_calls"], r["assert_returns"]) == (0, 20, 20)
         assert (r["child_assert_calls"], r["child_assert_returns"]) == (2, 1)
         assert r["command_exit"] == [0, 0, 0, 1, 127]
+    if options.jobs:
+        results["jobs"] = r = sample(mode, "jobs", Path("shaper/jobs.lua").read_bytes())
+        assert r["lua_status"] == 0 and r["child_assert_returns"] == 1
+        assert r["background_exit"] == [0, 0, 130]
+        assert len(r["slices"]) == 3 and min(r["slices"]) > 1
+        assert "72\t55\n" in (out / "jobs.log").read_text()
     results["testC"] = r = sample(mode, "testC", Path("shaper/testC.lua").read_bytes())
     if mode == "internal":
         assert r["lua_status"] == 0 and r["assert_returns"] == 1
@@ -217,7 +265,7 @@ def check(mode):
     assert "cannot open main.lua" in r["message"] and r["chunks"] == ["@stdin"]
     if options.suite:
         results["entry"] = r = sample(mode, "entry", ENTRY, fs=True)
-        print("official", mode, r["exception"] or r["message"])
+        print("official", mode, r["exception"] or r["message"], r["snapshots"][-1:], flush=True)
         observed = {s[1:] for s in r["chunks"] if s.startswith("@")}
         # This is an audit inventory, never sent to the font.
         children = [
