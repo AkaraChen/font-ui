@@ -12,13 +12,24 @@ build() {
   local mode=$1 dir=$out/$1 src=dist/$1/src
   local files=() extra=()
   mkdir -p "$dir"
+  python3 shaper/observe.py "$src" "$dir"
   for f in "$src"/*.c; do
-    case ${f##*/} in lua.c|luac.c) continue;; esac
+    case ${f##*/} in
+      lua.c|luac.c) continue;;
+      lvm.c|lbaselib.c) f="$dir/${f##*/}";;
+    esac
     files+=("$f")
   done
   if [[ $mode == internal ]]; then extra+=(-DFONTUI_INTERNAL); fi
-  emcc -Oz -Ishaper -DLUA_USER_H='"fixture.h"' -Wl,--wrap=fopen,--wrap=system \
-    -I"$src" -I"$out/hb/src" "${extra[@]}" "${files[@]}" shaper/shape.c \
+  local libs=dist/$mode/suite/libs
+  local flags=(-Oz -Ishaper -I"$src" -DLUA_USER_H='"fixture.h"' "${extra[@]}")
+  emcc "${flags[@]}" -Dluaopen_lib2=luaopen_version2 -c "$libs/lib22.c" -o "$dir/version2.o"
+  emcc "${flags[@]}" -DLUA_USE_DLOPEN -DLUA_READLINELIB='"stdio-readline"' \
+    -Wl,--wrap=dlopen,--wrap=dlclose,--wrap=dlsym,--wrap=dlerror \
+    -Wl,--wrap=fopen,--wrap=freopen,--wrap=tmpnam,--wrap=tmpfile,--wrap=remove \
+    -Wl,--wrap=system,--wrap=getenv,--wrap=exit \
+    -I"$out/hb/src" "${files[@]}" shaper/{shape,virtual,command,cli,modules}.c \
+    "$libs"/lib{1,11,2,21}.c "$dir/version2.o" \
     -sWASM_LEGACY_EXCEPTIONS -sSUPPORT_LONGJMP=wasm -sERROR_ON_UNDEFINED_SYMBOLS=0 \
     -sFILESYSTEM=0 -sSTACK_SIZE=524288 -sINITIAL_MEMORY=16777216 -sABORTING_MALLOC=0 \
     --no-entry -o "$dir/main.wasm"

@@ -9,12 +9,12 @@
 #include <stdio.h>
 #include <string.h>
 
-extern void debugprint(const char *);
-extern void debugprint1(const char *, int32_t);
 static char source[131072], printed[8192], label[3][16];
 static size_t length, used;
-static int rows, assertions, passed, chunks;
-static lua_CFunction original_assert;
+static int rows;
+static unsigned assertions[2][2]; /* [parent or child][call or return] */
+static unsigned chunks[2][2];
+int child;
 static blob_t files;
 
 void output(const char *s, size_t n) {
@@ -25,13 +25,8 @@ void output(const char *s, size_t n) {
   printed[used] = 0;
 }
 
-/* This virtual filesystem contains only stdin and the supplied archive.
- * The Lua library handles BOM, #, binary detection, reading and diagnostics. */
-FILE *__wrap_fopen(const char *name, const char *mode) {
-  if (strcmp(mode, "r") && strcmp(mode, "rb")) {
-    errno = EROFS;
-    return NULL;
-  }
+/* Read-only input files come from the buffer and the optional FSys table. */
+FILE *archive_open(const char *name) {
   if (!strcmp(name, "stdin"))
     return fmemopen(source, length, "r");
   if (!strncmp(name, "./", 2))
@@ -54,27 +49,18 @@ FILE *__wrap_fopen(const char *name, const char *mode) {
   return NULL;
 }
 
-int __wrap_system(const char *command) {
-  if (!command)
-    return 0;
-  errno = ENOSYS;
-  return -1;
+void observe_assert(int returned) {
+  ++assertions[child][returned];
 }
 
-static void audit(lua_State *L, lua_Debug *ar) {
-  if (!lua_getinfo(L, "Sf", ar))
+void observe_chunk(int returned, const char *name) {
+  ++chunks[child][returned];
+  if (!name || name[0] != '@')
     return;
-  if (lua_tocfunction(L, -1) == original_assert) {
-    if (ar->event == LUA_HOOKRET)
-      ++passed;
-    else
-      ++assertions;
-  }
-  if (ar->event != LUA_HOOKRET && strcmp(ar->what, "main") == 0) {
-    ++chunks;
-    debugprint(ar->source);
-  }
-  lua_pop(L, 1);
+  char msg[256];
+  snprintf(msg, sizeof msg, "%s %s %.200s", child ? "child" : "root",
+           returned ? "return" : "enter", name);
+  debugprint(msg);
 }
 
 static int element(lua_State *L) {
@@ -95,10 +81,6 @@ static int run(lua_State *L) {
   lua_pushliteral(L, "stdin");
   lua_seti(L, -2, 0);
   lua_setglobal(L, "arg");
-  lua_getglobal(L, "assert");
-  original_assert = lua_tocfunction(L, -1);
-  lua_pop(L, 1);
-  lua_sethook(L, audit, LUA_MASKCALL | LUA_MASKRET, 0);
   if (luaL_loadfilex(L, "stdin", "t"))
     return lua_error(L);
   lua_call(L, 0, 1);
@@ -171,7 +153,9 @@ __attribute__((export_name("shape"))) bool_t shape(void *plan, font_t *font,
   buffer_contents_t b = BUFFER_CONTENTS_INIT;
   if (!buffer_copy_contents(buffer, &b))
     return 0;
-  rows = assertions = passed = chunks = used = 0;
+  rows = child = used = 0;
+  memset(assertions, 0, sizeof assertions);
+  memset(chunks, 0, sizeof chunks);
   printed[0] = 0;
   length = b.length;
   if (length >= sizeof source)
@@ -187,15 +171,20 @@ __attribute__((export_name("shape"))) bool_t shape(void *plan, font_t *font,
   debugprint(LUA_RELEASE);
   debugprint1("source bytes", length);
   lua_State *L = luaL_newstate();
-  if (!L)
+  if (!L || !start_io())
     return 0;
   lua_pushcfunction(L, run);
   int rc = lua_pcall(L, 0, 0, 0);
-  lua_sethook(L, NULL, 0, 0);
-  debugprint1("assert calls", assertions);
-  debugprint1("assert returns", passed);
-  debugprint1("main chunks", chunks);
+  debugprint1("assert calls", assertions[0][0]);
+  debugprint1("assert returns", assertions[0][1]);
+  debugprint1("child assert calls", assertions[1][0]);
+  debugprint1("child assert returns", assertions[1][1]);
+  debugprint1("main chunks", chunks[0][0]);
+  debugprint1("main returns", chunks[0][1]);
+  debugprint1("child chunks", chunks[1][0]);
+  debugprint1("child returns", chunks[1][1]);
   debugprint1("lua status", rc);
+  fflush(NULL);
   if (used)
     debugprint(printed);
   const char *msg = rc ? lua_tostring(L, -1) : "LUA OK";
@@ -227,6 +216,7 @@ __attribute__((export_name("shape"))) bool_t shape(void *plan, font_t *font,
       glyph(&b, font, i, msg[i], 0, 0);
   }
   lua_close(L);
+  stop_io();
   blob_free(&files);
   unsigned capacity = b.length;
   b.length = size;

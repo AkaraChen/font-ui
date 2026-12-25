@@ -21,7 +21,11 @@ SOURCE = Path("shaper/double.lua").read_bytes()
 ARGS = argparse.ArgumentParser(description=__doc__)
 ARGS.add_argument("--suite", action="store_true")
 ARGS.add_argument("--raster", action="store_true")
+ARGS.add_argument("--large", action="store_true", help="use the 512 KiB operand stack build")
 options = ARGS.parse_args()
+HOST = BASE / ("shape-large" if options.large else "shape")
+if options.large:
+    OUT = OUT / "large"
 
 
 def sha(data):
@@ -31,7 +35,7 @@ def sha(data):
 def sample(mode, name, data, *, fs=False, shaper="wasm", remove=False):
     out = OUT / mode
     face = BASE / mode / ("without.ttf" if remove else "experiment.ttf")
-    cmd = [BASE / "shape", face, shaper]
+    cmd = [HOST, face, shaper]
     if fs:
         cmd.append(BASE / "files.bin")
     run = subprocess.run(cmd, input=data, capture_output=True, timeout=30, check=False)
@@ -47,10 +51,15 @@ def sample(mode, name, data, *, fs=False, shaper="wasm", remove=False):
         return int(hit[1]) if hit else None
 
     status = get("lua status: ")
-    assert run.returncode == (2 if remove else 0), log
-    if shaper == "wasm" and not remove:
+    # Retain actual VM failures for both modes even if no glyphs came back.
+    trap = shaper == "wasm" and not remove and run.returncode == 2 and "Exception:" in log
+    if trap:
+        assert name == "entry" and not names and status is None, log
+    elif shaper == "wasm" and not remove:
+        assert run.returncode == 0, log
         assert "Lua 5.5.1" in log and status is not None and get("source bytes: ") == len(data), log
     else:
+        assert run.returncode == (2 if remove else 0), log
         assert status is None and "Lua 5.5.1" not in log
     labels = []
     if names and names[0] == "line0.begin":
@@ -70,7 +79,9 @@ def sample(mode, name, data, *, fs=False, shaper="wasm", remove=False):
             )
         if options.raster:
             subprocess.run(
-                [BASE / "raster", face, out / (name + ".png")], input=run.stdout, check=True
+                [BASE / "raster", face, out / (name + ".png")],
+                input=run.stdout,
+                check=True,
             )
     message = (
         "".join(
@@ -89,14 +100,30 @@ def sample(mode, name, data, *, fs=False, shaper="wasm", remove=False):
         "lua_status": status,
         "assert_calls": get("assert calls: "),
         "assert_returns": get("assert returns: "),
-        "chunks": re.findall(r"╴: (@[^\n]+)", log),
+        "child_assert_calls": get("child assert calls: "),
+        "child_assert_returns": get("child assert returns: "),
+        "operand_stack_kib": 512 if options.large else 32,
+        "exception": re.findall(r"Exception: ([^\n]+)", log),
+        "chunks": re.findall(r"╴: root enter (@[^\n]+)", log),
+        "returned": re.findall(r"╴: root return (@[^\n]+)", log),
+        "child_chunks": get("child chunks: "),
+        "child_returns": get("child returns: "),
+        "command_exit": [int(v) for v in re.findall(r"╴: command exit: (\d+)", log)],
+        "libraries": re.findall(r"╴: (libs/[^\n]+\.so)\n", log),
         "us": get(" us="),
         "glyphs": len(names),
         "labels": labels,
         "message": message,
     }
     print(
-        mode, name, record["us"], "us", run.returncode, status, labels or message[:100], flush=True
+        mode,
+        name,
+        record["us"],
+        "us",
+        run.returncode,
+        status,
+        labels or message[:100],
+        flush=True,
     )
     return record
 
@@ -115,12 +142,20 @@ def check(mode):
         if tag != "head":
             assert face.getTableData(tag) == control.getTableData(tag), tag
     results = {}
-    for tape, a, b in [("", 1, 3), ("A", 2, 3), ("AB", 2, 6), ("ABA", 4, 6), ("AAAA", 16, 3)]:
+    for tape, a, b in [
+        ("", 1, 3),
+        ("A", 2, 3),
+        ("AB", 2, 6),
+        ("ABA", 4, 6),
+        ("AAAA", 16, 3),
+    ]:
         key = tape or "initial"
         results[key] = r = sample(mode, key, SOURCE + b"--" + tape.encode())
         assert r["labels"] == [f"Value {a}", f"Value {b}"] and r["lua_status"] == 0
     results["edited"] = r = sample(
-        mode, "edited", SOURCE.replace(b"* 2", b"* 3").replace(b"Value ", b"Triple ") + b"--ABA"
+        mode,
+        "edited",
+        SOURCE.replace(b"* 2", b"* 3").replace(b"Value ", b"Triple ") + b"--ABA",
     )
     assert r["labels"] == ["Triple 9", "Triple 9"]
     results["shared"] = r = sample(
@@ -129,7 +164,9 @@ def check(mode):
     assert r["labels"] == ["Count 14", "Count 2", "Count 14"]
     for tape in ("A", "AB", "ABA"):
         results["step" + tape] = r = sample(
-            mode, "step" + tape, Path("web/direct.lua").read_bytes() + b"--" + tape.encode()
+            mode,
+            "step" + tape,
+            Path("web/direct.lua").read_bytes() + b"--" + tape.encode(),
         )
         if tape == "ABA":
             assert r["labels"] == ["Count 2", "Count 5"]
@@ -144,6 +181,29 @@ def check(mode):
         0,
     )
     assert "false\n" in (out / "swap.log").read_text()
+    # db.lua line 16 verbatim, then exercise Lua's own public hook API.
+    db16 = Path("dist/complete/suite/db.lua").read_bytes().splitlines(True)[15]
+    assert db16 == b"assert(not debug.gethook())\n"
+    results["db16"] = r = sample(mode, "db16", db16)
+    assert (r["lua_status"], r["assert_calls"], r["assert_returns"]) == (0, 1, 1)
+    assert r["returned"] == ["@stdin"]
+    results["libraries"] = r = sample(mode, "libraries", Path("shaper/libraries.lua").read_bytes())
+    assert r["lua_status"] == 0 and len(set(r["libraries"])) == 5
+    if options.large:
+        hooks = Path("shaper/hooks.lua").read_bytes()
+        results["hooks"] = r = sample(mode, "hooks", hooks)
+        assert (r["lua_status"], r["assert_calls"], r["assert_returns"]) == (0, 4, 4)
+        assert "lines\t4\n" in (out / "hooks.log").read_text()
+        results["failure"] = r = sample(mode, "failure", hooks + b'assert(false, "probe failed")\n')
+        assert (
+            r["lua_status"] == 2
+            and r["message"] == f"stdin:{len(hooks.splitlines()) + 1}: probe failed"
+        )
+        assert (r["assert_calls"], r["assert_returns"], r["returned"]) == (5, 4, [])
+        results["commands"] = r = sample(mode, "commands", Path("shaper/commands.lua").read_bytes())
+        assert (r["lua_status"], r["assert_calls"], r["assert_returns"]) == (0, 20, 20)
+        assert (r["child_assert_calls"], r["child_assert_returns"]) == (2, 1)
+        assert r["command_exit"] == [0, 0, 0, 1, 127]
     results["testC"] = r = sample(mode, "testC", Path("shaper/testC.lua").read_bytes())
     if mode == "internal":
         assert r["lua_status"] == 0 and r["assert_returns"] == 1
@@ -157,7 +217,7 @@ def check(mode):
     assert "cannot open main.lua" in r["message"] and r["chunks"] == ["@stdin"]
     if options.suite:
         results["entry"] = r = sample(mode, "entry", ENTRY, fs=True)
-        print("official", mode, r)
+        print("official", mode, r["exception"] or r["message"])
         observed = {s[1:] for s in r["chunks"] if s.startswith("@")}
         # This is an audit inventory, never sent to the font.
         children = [
@@ -195,11 +255,13 @@ def check(mode):
                 "files",
             ]
         ]
+        returned = {s[1:] for s in r["returned"]}
         audit = {
             "entry": r,
             "entered": [name for name in children if name in observed],
             "not_observed": [name for name in children if name not in observed],
-            "C_libraries": "not provided",
+            "completed": [name for name in children if name in observed and name in returned],
+            "linked_C_libraries_opened": sorted(set(r["libraries"])),
             "internal_probe_status": results["testC"]["lua_status"],
             "heavy": "not run",
         }
@@ -219,6 +281,5 @@ statuses = [check(mode) for mode in ("complete", "internal")]
 print("Shaper controls passed.")
 if options.suite:
     print("Lua entry statuses (complete/internal)", statuses)
-    # The current read-only fixture lacks the C libraries. Even a clean
-    # return cannot certify coverage until that is addressed.
-    raise SystemExit(max(statuses) or 2)
+    # A missing Lua status is a shaper failure, never a successful run.
+    raise SystemExit(max(2 if status is None else status for status in statuses))

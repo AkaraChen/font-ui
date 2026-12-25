@@ -1,0 +1,22 @@
+assert(os.execute())
+local out = os.tmpname()
+local function read()
+  local f = assert(io.open(out))
+  local data = f:read("a")
+  assert(f:close())
+  assert(os.remove(out))
+  return data
+end
+local command = [[lua -e 'assert(not debug.gethook()); print(7 * 9)' > ]] .. out
+assert(os.execute(command))
+assert(read() == "63\n")
+assert(os.execute([[echo "print(x + 2)" | env LUA_INIT="x=11" lua - > ]] .. out))
+assert(read() == "13\n")
+assert(x == nil and not os.getenv("LUA_INIT"))
+local ok, why, code = os.execute([[lua -e 'assert(false, "child failure")' > ]] .. out .. " 2>&1")
+assert(not ok and why == "exit" and code == 1)
+assert(read():find("child failure", 1, true))
+ok, why, code = os.execute("no-such-command")
+assert(not ok and why == "exit" and code == 127)
+assert(not os.execute("echo blocked ; lua -v"))
+assert(not io.open("/etc/passwd"))

@@ -94,6 +94,8 @@ jobs:
           bash shaper/build.sh
           g++ -std=c++17 -O2 shaper/raster.cc $(pkg-config --cflags --libs freetype2 cairo) -o dist/shaper/raster
           python shaper/check.py --raster
+          bash shaper/stack.sh
+          python shaper/check.py --raster --large
       - uses: actions/upload-artifact@v4
         if: always()
         with:
