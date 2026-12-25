@@ -6,7 +6,9 @@
 #define stdin streams[0]
 #define stdout streams[1]
 #define stderr streams[2]
-#ifdef FONTUI_INTERNAL
+#ifdef FONTUI_C99
+#include "ltests-c99.h"
+#elif defined(FONTUI_INTERNAL)
 #include "ltests.h"
 #endif
 #ifdef FONTUI_JOBS

@@ -43,7 +43,12 @@ ARGS.add_argument(
     action="store_true",
     help="use the fixed 120 MiB (248 MiB internal) jobs font and the deep shaper",
 )
+ARGS.add_argument(
+    "--internal-c99", action="store_true", help="run the supplemental testC/C99 font alone"
+)
 options = ARGS.parse_args()
+if options.internal_c99:
+    options.wide = True
 if options.wide:
     options.deep = options.jobs = True
 if options.slice is not None and (not options.jobs or options.slice <= 0):
@@ -158,7 +163,7 @@ def sample(mode, name, data, *, fs=False, shaper="wasm", remove=False, tick=None
         "child_assert_calls": get("child assert calls: "),
         "child_assert_returns": get("child assert returns: "),
         "block_addr_cache_size": options.cache or 64,
-        "memory_mib": (248 if mode == "internal" else 120)
+        "memory_mib": (248 if mode != "complete" else 120)
         if options.wide
         else 30
         if options.jobs
@@ -347,7 +352,7 @@ def check(mode):
         results["overflow"] = r = sample(mode, "overflow", b"".join(overflow))
         assert r["lua_status"] == 0 and r["assert_returns"] > 0
     results["testC"] = r = sample(mode, "testC", Path("shaper/testC.lua").read_bytes())
-    if mode == "internal":
+    if mode != "complete":
         assert r["lua_status"] == 0 and r["assert_returns"] == 1
     else:
         assert r["lua_status"] != 0 and r["assert_returns"] == 0
@@ -389,10 +394,11 @@ def check(mode):
 
 if sha(ENTRY) != "f1b8b8075a71e7abc40260f6b9112e8d2a1057772f26374df4bc800d10296309":
     raise SystemExit("unverified entry file")
-with ThreadPoolExecutor(max_workers=2) as pool:
-    statuses = list(pool.map(check, ("complete", "internal")))
+modes = ("internal-c99",) if options.internal_c99 else ("complete", "internal")
+with ThreadPoolExecutor(max_workers=len(modes)) as pool:
+    statuses = list(pool.map(check, modes))
 print("Shaper controls passed.")
 if options.suite:
-    print("Lua entry statuses (complete/internal)", statuses)
+    print("Suite exit codes", dict(zip(modes, statuses, strict=True)))
     # A missing Lua status is a shaper failure, never a successful run.
     raise SystemExit(max(2 if status is None else status for status in statuses))

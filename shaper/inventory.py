@@ -129,7 +129,7 @@ def inventory(entry, probe_status, log, mode):
         gaps.append(f"{len(entered)} enters and {len(completed)} returns, expected 30 in order")
     if skips != (NO_TEST_C if mode == "complete" else []):
         gaps.append("incomplete or unexpected skip inventory")
-    if mode == "internal" and (probe_status != 0 or not files["code.lua"].get("assert_calls")):
+    if mode != "complete" and (probe_status != 0 or not files["code.lua"].get("assert_calls")):
         gaps.append("missing internal probe or opcode assertions")
     if not final or "@stdin" not in entry["returned"]:
         gaps.append("missing final OK or entry return")

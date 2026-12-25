@@ -16,7 +16,7 @@ build() {
     memory=31457280
     if [[ $variant == wide ]]; then
       memory=125829120
-      if [[ $mode == internal ]]; then memory=260046848; fi
+      if [[ $mode != complete ]]; then memory=260046848; fi
     fi
     extra+=(-DFONTUI_JOBS -DLUA_USE_JUMPTABLE=0)
     files+=(shaper/jobs.c shaper/radix.c shaper/provenance.c -Wl,--wrap=signal,--wrap=setlocale,--wrap=strcoll,--wrap=snprintf)
@@ -31,7 +31,8 @@ build() {
     esac
     files+=("$f")
   done
-  if [[ $mode == internal ]]; then extra+=(-DFONTUI_INTERNAL); fi
+  if [[ $mode != complete ]]; then extra+=(-DFONTUI_INTERNAL); fi
+  if [[ $mode == internal-c99 ]]; then extra+=(-DFONTUI_C99); fi
   local libs=dist/$mode/suite/libs
   local flags=(-Oz -DFONTUI_MEMORY="$memory" -Ishaper -I"$src" -DLUA_USER_H='"fixture.h"' "${extra[@]}")
   emcc "${flags[@]}" -Dluaopen_lib2=luaopen_version2 -c "$libs/lib22.c" -o "$dir/version2.o"
@@ -68,6 +69,12 @@ jobs=
 case ${1:-} in
   --jobs) jobs=--jobs; variant=jobs;;
   --wide) jobs=--jobs; variant=wide;;
+  --internal-c99)
+    jobs=--jobs
+    variant=wide
+    [[ -f $out/wide/files.bin ]] || { echo "run --wide first" >&2; exit 64; }
+    build internal-c99
+    exit 0;;
   "") ;;
   *) exit 64;;
 esac

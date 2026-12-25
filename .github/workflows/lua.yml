@@ -104,6 +104,8 @@ jobs:
           python shaper/check.py --jobs --deep --cache 16384 --raster
           bash shaper/build.sh --wide
           python shaper/check.py --wide --cache 16384 --raster
+          bash shaper/build.sh --internal-c99
+          python shaper/check.py --internal-c99 --cache 16384 --raster
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -117,6 +119,7 @@ jobs:
             dist/shaper/jobs/files.log
             dist/shaper/wide/complete/*.ttf
             dist/shaper/wide/internal/*.ttf
+            dist/shaper/wide/internal-c99/*.ttf
             dist/shaper/wide/files.log
             web/lua/LICENSE.txt
             web/fonts/OFL.txt
