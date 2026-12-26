@@ -60,10 +60,12 @@ def meta(m, register, promote, remove, pop, env, getenv, getcaller):
     r(["raise", VAL, "protected"], ["received", COUNT[2], 2, "false"])
     # Unwind only known continuations. A stuck VM state cannot
     # masquerade as an exception caught by pcall.
-    from lex import FOR, WHILE
+    from lex import FOR, REPEAT, WHILE
 
     r(["raise", VAL, ["ignore", "ret", "group", "negate", "firstHook", "ignoreHook"]], ["raise", 2])
+    r(["raise", VAL, ["let", "set"], NAMES], ["raise", 2])
     r(["raise", VAL, "block", ENV], ["raise", 2])
+    r(["raise", VAL, "retry", REPEAT], ["raise", 2])
     r(["raise", VAL, "again", WHILE], ["raise", 2])
     r(["raise", VAL, "advance", SIGNED, SIGNED, SIGNED, NAMES, FOR], ["raise", 2])
     r(["raise", VAL, "got"], ["errorFrame", "?", 2], after=[remove, pop, *getenv])

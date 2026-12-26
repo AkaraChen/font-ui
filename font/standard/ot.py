@@ -145,7 +145,7 @@ class Assembler:
         into disjoint sets when the resulting rules still fit in a subtable.
         Keep input order for each leading class, including singleton matches.
         """
-        if len(rules) > 96 or any(len(rule) != 2 for rule in rules):
+        if len(rules) > 256:
             return
         # A bit in a glyph's signature denotes membership in one of the
         # original input sets. Only identical signatures share a class.
@@ -153,9 +153,10 @@ class Assembler:
         sets = {}
         rows = []
         coverage = set()
-        for inputs, actions in rules:
+        for inputs, actions, *context in rules:
+            back, ahead = context or ([], [])
             row = []
-            for item in inputs:
+            for item in [*inputs, *back, *ahead]:
                 key = tuple(seq(item))
                 if key not in sets:
                     bit = sets[key] = 1 << len(sets)
@@ -163,25 +164,39 @@ class Assembler:
                         signatures[g] = signatures.get(g, 0) | bit
                 row.append(sets[key])
             coverage.update(seq(inputs[0]))
-            rows.append((row, actions))
+            rows.append((row, actions, len(inputs), len(back)))
         classes = {}
         ids = {}
         for g, sig in signatures.items():
             ids[self.gid(g)] = classes.setdefault(sig, len(classes) + 1)
         options = {bit: [i for sig, i in classes.items() if sig & bit] for bit in sets.values()}
         groups = {}
-        budget = 3 * len(rules)
-        for slots, actions in rows:
+        budget = 12 * len(rules)
+        # Include every rule and its offset before encoding any 16-bit
+        # offsets. A small number of long, overlapping rows can exhaust
+        # the subtable even when their expansion stays below the row cap.
+        space = 65535
+        for slots, actions, count, previous in rows:
             choices = [options[bit] for bit in slots]
             size = 1
             for values in choices:
                 size *= len(values)
             budget -= size
-            if budget < 0:
+            space -= size * (8 + 2 * len(slots) + 4 * len(actions))
+            if budget < 0 or space < 0:
                 return
-            tail = words(0, len(actions), *(n for pair in actions for n in pair))
+            tail = words(len(actions), *(n for pair in actions for n in pair))
+            end = count + previous
             for row in product(*choices):
-                groups.setdefault(row[0], []).append(words(0, len(row), *row[1:]) + tail)
+                record = words(
+                    previous,
+                    *row[count:end],
+                    count,
+                    *row[1:count],
+                    len(row) - end,
+                    *row[end:],
+                )
+                groups.setdefault(row[0], []).append(record + tail)
         runs = []
         for gid, idx in sorted(ids.items()):
             if runs and runs[-1][1] + 1 == gid and runs[-1][2] == idx:
@@ -268,6 +283,10 @@ class Assembler:
         gdef.MarkGlyphSetsDef = buildMarkGlyphSetsDef(self.filters, self.ids)
         # Each top-level pass has a distinct lookup index, even if it shares
         # storage. HarfBuzz deduplicates feature lookups by index.
+        # HarfBuzz counts repeated references when sanitizing the
+        # LookupList. Exceeding the limit silently disables the GSUB.
+        logical = sum(len(parts) for _, parts in self.entries)
+        assert logical < 0x4000, f"{logical} GSUB subtable visits"
         headers = sorted(self.headers, key=lambda h: len(h[1]))
         start = 2 + 2 * len(self.entries)
         # LookupList -> lookup and lookup -> ExtensionSubst both use

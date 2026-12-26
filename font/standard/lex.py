@@ -3,13 +3,13 @@ the terminator. Keep literal bytes beside the program for later copying."""
 
 from string import ascii_letters, digits
 
-from labels import JUMPS, LABELS, resolve
+from labels import JUMPS, LABELS, NAME_COUNT, resolve
 from machine import bank, rename
 from ot import seq
 
 CHARS = "".join(map(chr, range(32, 127))) + "\n\r\t\v\f" + "".join(map(chr, range(128, 256)))
 KEYS = ascii_letters + digits
-NAMES = bank("id", 96)
+NAMES = bank("id", NAME_COUNT)
 FUN = bank("fn", 64)
 END = bank("end", len(FUN))
 IF_COUNT = 32
@@ -101,6 +101,11 @@ BUILTINS = [
     "math.min",
     "math.max",
     "math.abs",
+    "math.sin",
+    "math.cos",
+    "math.log",
+    "math.exp",
+    "math.sqrt",
     "math.fmod",
     "math.modf",
     "math.ult",
@@ -900,8 +905,16 @@ def intern(a, alphabet):
     # Compare one column at a time against the first remaining identifier.
     # A mismatch is restored so it can be selected on a later pass.
     root, other = "root", "name"
+    # Two octal digits encode each of the 63 legal name characters.
+    # A ninth symbol terminates the spelling, so a prefix cannot alias
+    # a longer name. This keeps column storage linear in 16 rather
+    # than 63 glyphs per character, with no hashing or truncation.
+    digits = alphabet[:8]
+    pairs = [(digits[i // 8], digits[i % 8]) for i in range(len(alphabet) - 1)]
+    a.change(dict(zip(alphabet[:-1], pairs)), repeat=1)
+    alphabet = [*digits, alphabet[-1]]
     size = len(alphabet)
-    width = 17
+    width = 2 * 80 + 1
     ref = [bank(f"ref{i}.", size) for i in range(width)]
     cand = [bank(f"other{i}.", size) for i in range(width)]
     same, miss, valid = [bank(prefix, size) for prefix in ("same", "miss", "valid")]
@@ -909,10 +922,20 @@ def intern(a, alphabet):
         [([other], [], [[other, root]], []), ([other], [(0, a.change({other: root}))])],
         visible=[root, other],
     )
+    # Factor the column number into row and column selectors just like
+    # source labels. The first selector preserves the digit as well.
+    grid = ref + cand
+    stride = 18
+    groups = [bank(f"column{i}.", size) for i in range(0, len(grid), stride)]
+    select_row = [a.change(rename(alphabet, row)) for row in groups]
+    select_col = [
+        a.change({x: y for row, col in zip(groups, grid[i::stride]) for x, y in zip(row, col)})
+        for i in range(stride)
+    ]
     columns = []
-    for head, rows in [(root, ref), (other, cand)]:
-        for prev, row in zip([head, *rows], rows):
-            columns.append(([alphabet], [(0, a.change(rename(alphabet, row)))], [prev], []))
+    for i, prev in enumerate([root, *ref[:-1], other, *cand[:-1]]):
+        actions = [(0, select_row[i // stride]), (0, select_col[i % stride])]
+        columns.append(([alphabet], actions, [prev], []))
     order = a.context(columns)
     tests = []
     yes = a.change({g: s for row in cand for g, s in zip(row, same)})
@@ -925,42 +948,59 @@ def intern(a, alphabet):
     compare = a.context(tests)
     # The representative retains its characters in a private projection.
     # Only the duplicates go through the reverse deletion pass.
-    saved = PRESERVED
+    saved = [*bank("spellingDigit", 8), PRESERVED[-1]]
     own = a.change(
         {g: s for row in ref for g, s in zip(row, saved)} | dict.fromkeys(ref[-1][:-1], "bad")
     )
     check = a.context(
         [([same], [(0, a.change(rename(same, valid)))], [[root, other, *valid[:-1]]], [])]
     )
-    reset = a.change({g: s for row in [valid, miss, same] for g, s in zip(row, alphabet)})
-    # ReverseChainSingleSubst goes from an accepted terminator to its start.
+    reset = a.change(
+        {g: s for row in [valid, miss, same] for g, s in zip(row, alphabet)}
+        | {"drop": [], valid[-1]: []}
+    )
+    # Walk back from a matched terminator to the candidate marker.
+    # A shorter prefix never reaches that terminator. Only complete
+    # duplicates become references to this pass's representative.
     from ot import words
 
-    left = a.cover(valid[:-1])
+    accepted = sorted([*valid[:-1], other], key=a.gid)
+    left = a.cover(accepted)
     right = a.cover([valid[-1], "drop"])
+    base = 12 + 2 * len(accepted)
     rev = (
         words(
             1,
-            12 + 2 * (size - 1),
+            base,
             0,
             1,
-            12 + 2 * (size - 1) + len(left),
-            size - 1,
-            *([a.gid("drop")] * (size - 1)),
+            base + len(left),
+            len(accepted),
+            *(a.gid("duplicate" if g == other else "drop") for g in accepted),
         )
         + left
         + right
     )
     erase = a.lookup(8, [rev])
-    trim = a.change({"drop": [], valid[-1]: [], root: "bad"})
-    for n, key in zip(NAMES, IDENTIFIERS):
-        apply_name = a.change({root: [n, "spell." + key], other: n})
-        assign = a.context(
-            [
-                ([root], [(0, apply_name)]),
-                ([other], [(0, apply_name)], [], ["drop"]),
-            ]
+    # Only the pass index changes. Select its row and column using
+    # shared lookups, keeping the spelling on the first token alone.
+    width = 12
+    rows = bank("nameRow", (len(NAMES) + width - 1) // width)
+    unique = bank("rootRow", len(rows))
+    row = [a.change({root: u, "duplicate": n}) for u, n in zip(unique, rows)]
+    column = [
+        a.change(
+            {u: [n, k] for u, n, k in zip(unique, NAMES[i::width], SPELLINGS[i::width])}
+            | dict(zip(rows, NAMES[i::width]))
         )
-        for k in [select, order, compare, own, check, erase, assign, trim, reset]:
+        for i in range(width)
+    ]
+    for i in range(len(NAMES)):
+        assign = [row[i // width], column[i % width]]
+        for k in [select, order, compare, own, check, erase, *assign, reset]:
             a.passes.append(len(a.entries))
             a.entries.append(a.entries[k])
+    # Reconstitute the actual key bytes once, after all comparisons.
+    # The unassigned suffix of an overlong name remains a lexical error.
+    encoded = dict(zip(digits, saved))
+    a.join({(encoded[x], encoded[y]): g for (x, y), g in zip(pairs, PRESERVED)})

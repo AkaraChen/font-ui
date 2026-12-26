@@ -234,6 +234,9 @@ def numbers(m, take, register, look, promote):
         ["shr", (2, dec), (3, {g: UINT[i >> 1] for i, g in enumerate(UINT)})],
     )
     r(["shl", UINT[1:64], list(twice)], ["shl", (2, dec), (3, twice)])
+    from elementary import elementary
+
+    elementary(m, register)
     absolute = {g: UINT[abs(n)] for n, g in VALUES.items()}
     r(
         ["call", COUNT[1], PTR, ["math.abs", "math.floor", "math.ceil", "math.tointeger"]],
@@ -363,10 +366,9 @@ def numbers(m, take, register, look, promote):
     # Carry an exact integral float outside the immediate range in a
     # decimal record with a wide whole part. Do not lose its Lua subtype.
     r(["got", PTR, "asFloat"], ["read", 2, "floatResult", 2])
-    r(
-        ["floatResult", ["wideNumber", "longBits"], DATA, DATA, PTR],
-        ["new", "decimalValue", ZERO, 5, "got"],
-    )
+    from integral_float import integral_float
+
+    integral_float(m, register)
     r(["floatResult", DATA, DATA, DATA, PTR], ["got", 5])
     r(["negNumber", "decimalValue", ZERO, PTR], ["read", 4, "negNumber", "asFloat"])
     r(

@@ -648,6 +648,168 @@ assert(not a[6])""",
         1,
     )
     check(
+        "break-repeat-skip",
+        "local n=0 local function step() n=n+1 return false end "
+        "repeat if n==0 then do break end end until step() or error('dead') "
+        "assert(n==0)",
+        1,
+    )
+    check(
+        "break-repeat-nested",
+        "local n=0 for i=1,3 do repeat repeat break until error('inner') "
+        "n=n+i break until (function() error('outer') end)() end assert(n==6)",
+        1,
+        fuel=8192,
+    )
+    check(
+        "break-repeat-scope",
+        "local x=false local f repeat local x=9 f=function() return x end "
+        "if x then break end until x>7 assert(x==false and f()==9)",
+        1,
+    )
+    check(
+        "break-repeat-checked",
+        "repeat break until (true and ) assert(false)",
+        0,
+        "syntax.error.operand",
+        REJECTED,
+    )
+    check(
+        "break-repeat-selected",
+        "local i=0 repeat i=i+1 if i==3 then break end until i==4 assert(i==3)",
+        1,
+    )
+    check(
+        "break-repeat-wrong",
+        "local i=0 repeat i=i+1 if i==3 then break end until i==4 assert(i==4)",
+        0,
+        status=FAILED,
+    )
+    for opening, closing in [
+        ("repeat", "until error('dead')"),
+        ("while true do", "end"),
+        ("for i=1,2 do", "end"),
+        ("do", "end"),
+    ]:
+        check(
+            "empty-return-" + opening.split()[0],
+            f"local function f() {opening} return {closing} end assert(select('#',f())==0)",
+            1,
+        )
+    check(
+        "repeat-results",
+        "local function f() repeat return 4,nil,3 until error('dead') end "
+        "local a,b,c=f() assert(a==4 and b==nil and c==3)",
+        1,
+    )
+    check(
+        "long-name-difference",
+        "local " + "x" * 79 + "A=9 local " + "x" * 79 + "B=7 "
+        "local t={" + "x" * 79 + "A=" + "x" * 79 + "B} "
+        "assert(t['" + "x" * 79 + "A']==7 and " + "x" * 79 + "A==9)",
+        1,
+        fuel=8192,
+    )
+    check(
+        "many-names",
+        " ".join(f"local variable{i}={i}" for i in range(112))
+        + " assert(variable0+variable111==111)",
+        1,
+        fuel=32768,
+    )
+    check(
+        "trigonometry",
+        "local f=math.sin assert(f(1)>0.84 and f(1)<0.85) "
+        "assert(f(-1)<0 and math.type(f(0))=='float') "
+        "assert(math.cos(0.0)==1 and math.cos(2)<0 and f(0-4)>0)",
+        3,
+        fuel=8192,
+    )
+    check("trig-wrong", "assert(math.sin(-4)==0)", 0, status=FAILED, fuel=8192)
+    check(
+        "elementary",
+        "local log=math.log assert(log(625.0,5)==4 and math.type(log(2,2))=='float') "
+        "assert(log(3<<42,2)>43.58 and log(3<<42,2)<43.59) "
+        "assert(log(65536,2)==16 and log(1<<32,2)==32) "
+        "assert(log(1)==0 and log(2)>0.69 and log(2)<0.7) "
+        "assert(math.sqrt(49)==7 and math.sqrt(2)>1.41 and math.sqrt(2)<1.42) "
+        "assert(math.exp(0)==1 and math.exp(1)>2.71 and math.exp(1)<2.72)",
+        6,
+        fuel=16384,
+    )
+    check("log-wrong", "assert(math.log(0x8000000000,2)==38)", 0, status=FAILED, fuel=8192)
+    check(
+        "log-range",
+        "assert(math.log(0)==-math.huge) local y=math.log(-1) assert(y~=y)",
+        2,
+        fuel=8192,
+    )
+    check(
+        "integral-float-round",
+        "local x=2.0^53 assert(x+1.0==x) assert(x+2.0~=x) assert(x+3.0==x+4.0) "
+        "local y=2.0^61 assert(y+255==y and y+257==y+512) "
+        "local z=-(2.0^53) assert(z-1==z and z-2~=z)",
+        5,
+        fuel=32768,
+    )
+    check("integer-pair", "assert(math.tointeger('12'..'34')==1234)", 1)
+    check(
+        "non-final-list",
+        "local a,b local function f()return 1,2,3 end a,b=f(),5 assert(a==1 and b==5)",
+        1,
+        fuel=8192,
+    )
+    check(
+        "assign-tail",
+        "local a,b,c,d local function f()return 1,nil,3 end a,b,c,d=7,f() assert(a==7 and b==1 and c==nil and d==3)",
+        1,
+        fuel=8192,
+    )
+    check(
+        "side-effect-after-last",
+        "local n=0 local function f() n=n+1 return 4,5 end local a,b a,b=1,2,3,4,5,f(),f() assert(a==1 and b==2 and n==2)",
+        1,
+        fuel=8192,
+    )
+    check(
+        "nil-index",
+        'local ok,e=pcall(function() local a={} a[nil]=1 end) assert(not ok and e=="table index is nil")',
+        1,
+        fuel=8192,
+    )
+    check(
+        "nan-index",
+        'local ok,e=pcall(rawset,{},0/0,1) assert(not ok and e=="table index is NaN")',
+        1,
+        fuel=8192,
+    )
+    check(
+        "index-rhs-before-error",
+        "local a={} local n=0 local function f() n=1 return n end assert(not pcall(function() a[nil]=f() end)) assert(n==1 and a[nil]==nil)",
+        2,
+        fuel=8192,
+    )
+    check(
+        "repeat-error",
+        'local ok,e=pcall(function() repeat if true then error("test") end until false end) assert(not ok and e=="test")',
+        1,
+        fuel=8192,
+    )
+    check("power-order", "assert(2^64>2^63 and 2^63==2^63) assert(-2^64< -2^63)", 2, fuel=8192)
+    check(
+        "power-limit",
+        "assert(2^63>math.maxinteger and 2^63~=math.maxinteger and 2^63==math.maxinteger+0.0)",
+        1,
+        fuel=8192,
+    )
+    check("overflow-infinity", "assert(math.huge==2^1024)", 1, fuel=8192)
+    check(
+        "mantissa-bits",
+        excerpt("math", 23, 30) + b"assert(floatbits==53)",
+        1,
+        fuel=32768,
+    )
+    check(
         "while-break",
         "local n=0 while true do n=n+1 if n==3 then break end end assert(n==3)",
         1,

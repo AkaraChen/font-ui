@@ -17,6 +17,13 @@ def tables(m, look, take, register, get_target, target, promote, argc):
     position, get_position = register("position", INT)
     next_position = {v: position[w] for v, w in successor.items()}
 
+    # Invalid keys fail at the write, after the value expression has
+    # run. A read with the same key can still return nil.
+    for k, err in [("nil", "nilIndexError"), ("notANumber", "nanIndexError")]:
+        r(["post", terminators, VAL, "field", k, ENV, "table", INT], ["raise", err])
+        r(["writeIndex", VAL, k, PTR, "stmt"], ["raise", err])
+        r(["call", argc[3], VAL, k, PTR, "rawset"], ["raise", err])
+
     # Constructor stack carries head, kind and running array index.
     look(["fields", ENV], ["fieldStart", 2])
     r(["fieldStart", "rb", ENV, kinds], ["node", 3, 4], [take])

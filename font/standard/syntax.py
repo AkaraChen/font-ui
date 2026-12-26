@@ -349,6 +349,7 @@ def syntax(m, look, take, remove, ops):
         r(["tailLiteral", "comma", state], ["checkExpr", state], [take])
     r(["tailLiteral", TOKENS, "returns"], ["returnEnd", 2])
     r(["tailLiteral", TOKENS, "untilCond"], ["checkStmt", 2])
+    r(["tailLiteral", TOKENS, "skipUntil"], ["finishBreak"])
     r(["tailLiteral", TOKENS, "initializer"], ["checkStmt", 2])
     for state in [
         "checkStmt",

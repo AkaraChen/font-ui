@@ -88,6 +88,15 @@ def long_arithmetic(m, register, promote, rhs, operand, output, result):
         ["start64", *digits, normal, "remainder64", sign[0]],
     )
 
+    # Scale an existing wide integer by a power of two using the
+    # logical shifter. Multiplication has the same low 64 bits.
+    powers = {U[1 << i]: U[i] for i in range(1, len(U).bit_length()) if 1 << i < len(U)}
+    for side in ("decimalLeftOp", "decimalOp"):
+        r(
+            [side, wide, numbers, numbers, list(powers), "mul"],
+            ["wordKind", 2, 3, 4, "shiftBits", (5, powers), "shl"],
+        )
+
     # The decimal reader may already have fetched the wide operand.
     for op in operations:
         r([op, PTR, PTR], ["expandBits", 2, "wideRhs", 3, op])

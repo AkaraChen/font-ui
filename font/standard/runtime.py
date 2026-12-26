@@ -25,6 +25,7 @@ from lex import (
     LOOP,
     METHODS,
     NAMES,
+    NEXT,
     NUM,
     PC,
     SIGNED,
@@ -34,6 +35,7 @@ from lex import (
     STYLES,
     TOKENS,
     TYPES,
+    UNTIL,
 )
 from machine import bank, rename
 from patterns import ERRORS, PATTERN_DATA, patterns
@@ -126,6 +128,7 @@ DATA = [
     "uniform",
     "delimited",
     "decimalValue",
+    "floatPower",
     "scientific",
     "wideNumber",
     "longBits",
@@ -439,6 +442,9 @@ def runtime(m):
         "modfValue",
         "modFloat",
         "mathDecimal",
+        "integerKind",
+        "otherPower",
+        "subLeftType",
         "decimalOp",
         "decimalLeftOp",
         "scientificOther",
@@ -646,12 +652,14 @@ def runtime(m):
     r(["pairComma", "comma"], ["expr", "secondValue"], [take])
     r(["pairComma", TOKENS], ["secondValue", "nil"])
     # Both right-hand sides see the old lexical environment.
-    for name in NAMES:
-        r(
-            ["secondValue", VAL, VAL, name, NAMES],
-            [(2, args), "binding", "?", 3, 5, "pairLast", name],
-            after=getenv,
-        )
+    # Move the second name through the reverse read port. A separate
+    # expansion for each possible name would cost one lookup per name.
+    target_name, get_name = register("target", NAMES)
+    r(
+        ["secondValue", VAL, VAL, NAMES, NAMES],
+        [(2, args), "binding", "?2", 3, (4, target_name), 5, "pairLast", "?"],
+        after=[*get_name, promote("?2"), *getenv],
+    )
     r(["pairLast", NAMES], ["let", "?", 2], after=getarg)
     look(["statement", BUILTINS], ["builtinCall", 2], [take])
     r(["builtinCall", STRING, BUILTINS], ["call", COUNT[1], 2, 3, "ignore"], [take])
@@ -708,9 +716,9 @@ def runtime(m):
     r(["find", "nil", "set", VAL, NAMES], ["globals", "?", "globalWrite", 4, 5], after=get_globals)
     for n in NAMES:
         r(["found", ENV, VAL, n, PTR, "load", n], ["got", 3])
-        r(["found", ENV, VAL, n, PTR, "set", VAL, n], ["update", 2, 5, 7, n])
-        r(["found", ENV, "globalRef", n, PTR, "load", n], ["find", "nil", "load", n])
-        r(["found", ENV, "globalRef", n, PTR, "set", VAL, n], ["find", "nil", "set", 7, n])
+        r(["found", ENV, VAL, n, PTR, "set", VAL, n], ["update", 2, 5, 7, 8])
+        r(["found", ENV, "globalRef", n, PTR, "load", n], ["find", "nil", "load", 7])
+        r(["found", ENV, "globalRef", n, PTR, "set", VAL, n], ["find", "nil", "set", 7, 8])
     r(["found", ENV, [*VAL, "globalRef"], NAMES, PTR], ["find", 2])
     target, get_target = register("target", PTR)
     r(
@@ -722,7 +730,10 @@ def runtime(m):
     # Expression parsing. Only completed operands enter the operator stack.
     look(["expr"], ["atom"])
     r(["atom", [*STRING, *INTEGERS, *BUILTINS, *CONSTANTS]], ["got", 2], [take])
-    r(["atom", [*END, *ELSE, *FI, "semi", "eof"], "ret"], ["exitList", COUNT[0]])
+    r(
+        ["atom", [*END, *ELSE, *FI, *UNTIL, *NEXT, "endDo", "semi", "eof"], "ret"],
+        ["exitList", COUNT[0]],
+    )
     r(["atom", NAMES], ["load", 2], [take])
     r(["atom", "lb"], ["fields", "nil", "table", NUM[0]], [take])
     r(["atom", "lp"], ["expr", "group"], [take])

@@ -38,6 +38,8 @@ QUANT = ["rxOnce", "rxMaybe", "rxMany", "rxFew", "rxFence"]
 SPECIAL = ["rxAny", "rxEnd", *TESTS]
 CAPTURES = ["rxOpen", "rxClose", "rxPosition"]
 ERRORS = {
+    "nilIndexError": "table index is nil",
+    "nanIndexError": "table index is NaN",
     "noErrorObject": "<no error object>",
     "zeroModError": "attempt to perform 'n%0'",
     "missingValueError": "value expected",

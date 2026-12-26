@@ -1,6 +1,6 @@
 """Preserve multiple results until the caller selects its arity."""
 
-from lex import ELSE, END, FI, NEXT, TOKENS
+from lex import ELSE, END, FI, NEXT, TOKENS, UNTIL
 from runtime import COUNT, ENV, NAMES, OP, PTR, RESULTS, VAL
 
 
@@ -29,10 +29,15 @@ def results(m, look, take, env, getenv, getcaller, register, remove, pop):
     look(["targets", "comma", NAMES, NAMES], ["target3", 3, 4], [take])
     look(["target3", NAMES, NAMES, NAMES], ["targets", 2, 3, 4], [take])
     r(["targets", "eq"], ["expr", "assignValues"], [take])
-    r(["post", "comma", VAL, "assignValues"], ["expr", "assignPair", 3], [take])
-    r(["post", "comma", VAL, "assignPair", VAL], ["expr", "assignTriple", 3, 5], [take])
-    for i, stage in enumerate(["assignValues", "assignPair", "assignTriple"], 1):
+    # Retain up to five destinations, but evaluate the complete RHS
+    # before writing any of them, including surplus calls for effects.
+    assignments = ["assignValues", "assignPair", "assignTriple", "assignFour", "assignFive"]
+    for i, stage in enumerate(assignments, 1):
+        next_stage = assignments[i] if i < len(assignments) else "assignExtra"
+        r(["post", "comma", VAL, stage], ["expr", next_stage, 3], [take])
         r(["post", TOKENS, VAL, stage], ["writeValues", COUNT[i], 3])
+    r(["post", "comma", VAL, "assignExtra"], ["expr", "assignExtra"], [take])
+    r(["post", TOKENS, VAL, "assignExtra"], ["writeValues", COUNT[5]])
     r(["post", "comma", VAL, "ret"], ["expr", "returnMore", COUNT[1], 3], [take])
     look(["pairEq", "comma", NAMES, NAMES], ["thirdName", 3, 4], [take])
     look(["thirdName", NAMES, NAMES, NAMES], ["tripleEq", 2, 3, 4], [take])
@@ -46,7 +51,7 @@ def results(m, look, take, env, getenv, getcaller, register, remove, pop):
         r(["post", terminal, VAL, stage], ["deliver", COUNT[i], 3])
     # Expand only the last expression of a list. A tail call can
     # transfer all results, including nils, across multiple callers.
-    closing = ["semi", *END, *ELSE, *FI, *NEXT, "endDo"]
+    closing = ["semi", *END, *ELSE, *FI, *NEXT, *UNTIL, "endDo", "eof"]
     for i, count in enumerate(RESULTS):
         tail = [VAL] * i
         values = list(range(3, i + 3))
@@ -66,6 +71,25 @@ def results(m, look, take, env, getenv, getcaller, register, remove, pop):
             ["lastArguments", [t for t in TOKENS if t != "rp"], count, *tail, COUNT],
             ["post", 2, "nil" if i == 0 else i + 3, "arg", i + 4],
         )
+        # A non-final call supplies just one value. For the last
+        # expression concatenate its results with the earlier operands.
+        look(["received", count, *tail, assignments], ["assignTail", count, *values, i + 3])
+        r(
+            ["assignTail", ["comma", *OP, "lp", "ls", "dot", "colon"], count, *tail, assignments],
+            ["post", 2, i + 3 if i else "nil", i + 4],
+        )
+        for before, assignment in enumerate(assignments):
+            kept = min(5 - before, i)
+            supplied = before + kept
+            r(
+                ["assignTail", TOKENS, count, *tail, assignment],
+                [
+                    "writeValues",
+                    COUNT[supplied or 1],
+                    *range(4 + i - kept, 4 + i),
+                    *([] if supplied else ["nil"]),
+                ],
+            )
         # In a final call, the values and the previously accumulated
         # prefix are already contiguous in reverse order. Remove the
         # intervening count without discarding nils or inventing one
@@ -99,14 +123,13 @@ def results(m, look, take, env, getenv, getcaller, register, remove, pop):
         )
         if i >= len(COUNT):
             # The first five values suffice for all supported assignments.
-            for destination in ("assignValues", "firstValue", "tripleInit"):
+            for destination in ("firstValue", "tripleInit"):
                 r(
                     ["received", count, *tail, destination],
                     ["received", COUNT[5], *range(i - 2, 3 + i), destination],
                 )
             r(["received", count, *tail], ["got", 2 + i])
     for cont, state in [
-        ("assignValues", "writeValues"),
         ("firstValue", "deliver"),
         ("tripleInit", "deliver"),
     ]:
@@ -129,7 +152,7 @@ def results(m, look, take, env, getenv, getcaller, register, remove, pop):
             r(
                 [
                     "post",
-                    ["semi", *END, *ELSE, *FI, *NEXT, "endDo"],
+                    closing,
                     VAL,
                     "returnMore",
                     COUNT[i],
@@ -137,10 +160,6 @@ def results(m, look, take, env, getenv, getcaller, register, remove, pop):
                 ],
                 ["exitList", COUNT[i + 1], 3, *values],
             )
-        r(
-            ["received", COUNT[i], *tail, "assignValues"],
-            ["writeValues", COUNT[i], *range(3, 3 + i)],
-        )
         r(["received", COUNT[i], *tail, "firstValue"], ["deliver", COUNT[i], *range(3, 3 + i)])
         r(["received", COUNT[i], *tail, "tripleInit"], ["deliver", COUNT[i], *range(3, 3 + i)])
         r(["received", COUNT[i], *tail], ["got", 2 + i])

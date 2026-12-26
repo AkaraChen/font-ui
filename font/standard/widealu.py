@@ -2,7 +2,7 @@
 
 from lex import INTEGERS as U
 from lex import SIGNED
-from runtime import COUNT, PTR
+from runtime import COUNT, DATA, PTR
 from words32 import D, Z
 
 
@@ -47,7 +47,9 @@ def wide_alu(m, ptr, get, rhs, operand, output, result):
         after=get,
     )
     r(["addRight", wide, numbers, numbers, PTR], ["wordKind", 2, 3, 4, "wideRhs", 5, "add"])
-    r(["sub", PTR, PTR], ["expandBits", 2, "wideRhs", 3, "sub"])
+    r(["sub", PTR, PTR], ["read", "?", "subLeftType", 2, 3, (3, ptr)], after=get)
+    r(["subLeftType", "decimalValue", Z, Z, PTR, PTR], ["expandBits", 5, "floatNegative"])
+    r(["subLeftType", DATA, DATA, DATA, PTR, PTR], ["expandBits", 5, "wideRhs", 6, "sub"])
     for op in operations:
         # x - y = x + ~y + 1. Discard overflow in the top four bits.
         save = rhs if op != "sub" else {d: rhs[D[63 - i]] for i, d in enumerate(D)}

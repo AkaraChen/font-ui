@@ -285,10 +285,10 @@ def loops(m, look, take, jump, remove, env, getenv, register, promote):
             after=[remove, resume[i], *getenv],
         )
     r(["resetLoop", ENV, ENV], [(3, env)])
-    r(["returnTo", [*NEXT, "endDo"], VAL, "block", ENV], ["unwind", 3])
     from lex import REPEAT, TOKENS, UNTIL
     from runtime import OP, RESULTS
 
+    r(["returnTo", [*NEXT, *UNTIL, "endDo"], VAL, "block", ENV], ["unwind", 3])
     for name, tail in [
         ("retry", [REPEAT]),
         ("again", [WHILE]),
@@ -321,6 +321,16 @@ def loops(m, look, take, jump, remove, env, getenv, register, promote):
                 ["leave", "?", 3],
                 after=[remove, leave, *getenv],
             )
+    # An until expression has no closing token. Reuse the grammar to
+    # consume exactly that expression without running any of its calls.
+    # Preserve the enclosing environment until the expression is over.
+    for start, skip in zip(REPEAT, jump(UNTIL)):
+        r(
+            ["escapeLoop", "block", ENV, "retry", start],
+            ["checkExpr", "skipUntil", 3],
+            after=[remove, skip],
+        )
+    r(["finishBreak", ENV], ["leave", "?", 2], after=getenv)
     r(["escapeLoop", "block", ENV], ["escapeLoop"])
 
     # The until expression sees locals from the current repeat body.

@@ -7,7 +7,8 @@ cases outside this grammar keep a distinct token for the validator.
 
 from machine import bank, rename
 
-LABELS = bank("labelAt", 96)
+NAME_COUNT = 112
+LABELS = bank("labelAt", NAME_COUNT)
 JUMPS = bank("jumpTo", len(LABELS))
 
 
