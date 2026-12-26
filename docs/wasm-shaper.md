@@ -21,7 +21,7 @@ python3 -m http.server 8195 --bind 127.0.0.1 --directory dist/browser
 
 ### 排版与显示
 
-[浏览器入口](../shaper/browser/site/app.mjs)从 [index.html](../shaper/browser/site/index.html) 或 [counter.html](../shaper/browser/site/counter.html) 取得唯一的 canvas，把输出面、Lua 源码、视口和输入传入 Worker。浏览器按输出面高度滚动，键盘移动焦点时把目标滚入视口。入口没有样式表、内联样式、文字节点或控件树。独立运行时可在 Worker 内直接创建 OffscreenCanvas，无需加载这三个文件。
+[浏览器入口](../shaper/browser/site/app.mjs)从 [index.html](../shaper/browser/site/index.html) 或 [counter.html](../shaper/browser/site/counter.html) 取得唯一的 canvas，把输出面、Lua 源码、视口和输入传入 Worker。浏览器按输出面高度滚动，键盘移动焦点时把目标滚入视口。可用高度扣除浏览器为行内基线保留的空隙。系统滚动条出现后，可用宽度会自动缩窄，并保留这条间隙到下次改变窗口大小，避免反复跨越布局断点。入口没有样式表、内联样式、文字节点或控件树。独立运行时可在 Worker 内直接创建 OffscreenCanvas，无需加载这三个文件。
 
 - [交互 Worker](../shaper/browser/site/worker.mjs)接收 start、resize、click、key 和 blur。它保存上次提交的源码和事件串、可命中的字形组、焦点和待处理的地址。[排版 Worker](../shaper/browser/site/shaper.mjs)下载一次 TTF，将字节复制给 HarfBuzz，再把原始 ArrayBuffer 交给交互 Worker 创建 FontFace。分开执行使输入在同步的 Wasm 调用期间仍能按当时的画面命中。
 - [排版入口](../shaper/browser/display.cc)从同一 face 的 cmap 反查字符，并返回每个 GID 的字形范围和每 em 单位数。[文字输出](../shaper/browser/site/text.mjs)按原顺序用 fillText 显示私用区字符，横坐标为累计推进量加 X 偏移，纵坐标为 Y 偏移的相反数。关闭重复的 kern 定位。颜色来自 TTF 的 COLR 层。除文字外仅清帧和设置设备缩放。没有 SVG、几何绘制、图片或轮廓回退。Web 输出面按逻辑像素设置宽高，在高密度屏幕上由浏览器放大。独立表面可另传 scale。

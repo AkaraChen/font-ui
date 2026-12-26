@@ -110,6 +110,16 @@ export function coordinator(page) {
   return page.workers().find(worker => worker.url().endsWith('/worker.mjs'))
 }
 
+// Account only for the browser's own baseline below the output surface.
+export async function availableHeight(page) {
+  const gap = await page.evaluate(() => {
+    const surface = document.querySelector('canvas').getBoundingClientRect()
+    return document.body.getBoundingClientRect().bottom - surface.bottom
+  })
+  assert.ok(gap >= 0 && gap <= 10)
+  return page.viewportSize().height - gap
+}
+
 export async function settle(page, input) {
   await page.waitForFunction(s => !window.state?.busy && window.calls.at(-1)?.input === s,
     input, { timeout: 15000 })

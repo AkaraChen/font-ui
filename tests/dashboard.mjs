@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { PNG } from 'pngjs'
-import { launch, suite, compare, action, settle, command, focus, idleCommand } from './shaper-driver.mjs'
+import { launch, suite, compare, availableHeight, action, settle, command, focus, idleCommand } from './shaper-driver.mjs'
 
 const out = 'test-results/shaper/dashboard/'
 mkdirSync(out, { recursive: true })
@@ -40,7 +40,8 @@ function replay(call, name) {
 
 async function check(name, events, columns, expected, code = source, disable = false) {
   const { width, height } = page.viewportSize()
-  const input = code + `--@${width}x${height}:${events}`
+  const surfaceHeight = await availableHeight(page)
+  const input = code + `--@${width}x${surfaceHeight}:${events}`
   const state = await settle(page, input)
   const calls = await page.evaluate(start => window.calls.slice(start), checked)
   checked += calls.length
@@ -75,7 +76,7 @@ async function check(name, events, columns, expected, code = source, disable = f
   }
   const hits = await page.evaluate(() => window.hits.splice(0))
   const inputs = calls.map(c => c.input.split('--@').at(-1))
-  cases.push({ name, width, height, hits, inputs, boxes, count: call.glyphs.length, ms: call.ms, ...decoded })
+  cases.push({ name, width, height, surfaceHeight, hits, inputs, boxes, count: call.glyphs.length, ms: call.ms, ...decoded })
   console.log(name, inputs, decoded.values, call.glyphs.length, call.ms)
   await page.screenshot({ path: out + name + '.png' })
   return cases.at(-1)
@@ -135,6 +136,8 @@ try {
   assert.ok(font.equals(readFileSync(suite + 'experiment.ttf')))
   const sha256 = createHash('sha256').update(font).digest('hex')
   const first = await check('desktop', '', 4, current)
+  const h = first.surfaceHeight
+  assert.equal(await page.evaluate(() => document.documentElement.scrollHeight), desktop.height)
   assert.deepEqual(Object.values(first.trends), ['+12.5%', '-20%', '+12.5%', '+4.5%'])
   const loaded = requests.length
   await page.context().setOffline(true)
@@ -183,7 +186,7 @@ try {
   await page.keyboard.press('Enter')
   await release()
   const burst = await check('burst', 'ABCDDCssCmppAB', 4, mixed)
-  assert.deepEqual(burst.inputs, ['960x820:ABCDDCssCmpp', '1440x820:ABCDDCssCmppA', '1440x820:ABCDDCssCmppAB'])
+  assert.deepEqual(burst.inputs, [`960x${h}:ABCDDCssCmpp`, `1440x${h}:ABCDDCssCmppA`, `1440x${h}:ABCDDCssCmppAB`])
   assert.deepEqual(burst.hits.map(h => h.row), ['A', 'B'])
 
   await idleCommand(page, 'wasm')
@@ -198,7 +201,7 @@ try {
   await click(points[0])
   await release()
   const queued = await check('queued', 'ABA', 4, [current[0], previous[1], ...current.slice(2)])
-  assert.deepEqual(queued.inputs, ['1440x820:A', '1440x820:AB', '1440x820:ABA'])
+  assert.deepEqual(queued.inputs, [`1440x${h}:A`, `1440x${h}:AB`, `1440x${h}:ABA`])
   assert.deepEqual(queued.hits.map(h => h.row), ['A', 'B', 'A'])
 
   const edited = source.replace('local function Metric', `
@@ -228,7 +231,7 @@ local function Metric`)
   assert.equal(await page.evaluate(() => window.state.boxes.length), 0)
   await idleCommand(page, 'restore')
   const recovered = await check('recovered', 'A', 4, [previous[0], ...current.slice(1)], failing)
-  assert.deepEqual(recovered.inputs, ['1440x820:A', '1440x820:AB', '1440x820:A'])
+  assert.deepEqual(recovered.inputs, [`1440x${h}:A`, `1440x${h}:AB`, `1440x${h}:A`])
   assert.deepEqual(recovered.hits.map(h => h.row), ['A', 'B', 'A'])
   assert.equal(requests.length, loaded)
   assert.deepEqual(errors, [])

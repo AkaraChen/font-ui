@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { PNG } from 'pngjs'
-import { launch, suite, compare, coordinator, action, settle, command } from './shaper-driver.mjs'
+import { launch, suite, compare, availableHeight, coordinator, action, settle, command } from './shaper-driver.mjs'
 
 const out = 'test-results/shaper/visitors/'
 mkdirSync(out, { recursive: true })
@@ -96,7 +96,8 @@ function inspect(stdout, code, days) {
 
 async function check(name, tape, expected, code = source) {
   const { width, height } = page.viewportSize()
-  const input = code + `--@${width}x${height}:${tape}`
+  const surfaceHeight = await availableHeight(page)
+  const input = code + `--@${width}x${surfaceHeight}:${tape}`
   const state = await settle(page, input)
   assert.equal(state.error, '')
   assert.equal(state.tape, tape)
@@ -141,7 +142,7 @@ async function check(name, tape, expected, code = source) {
   const active = bounds.buttons.slice(-3).filter(b => b.label.includes('selected'))
   assert.deepEqual(active.map(b => b.label), [`Last ${days} days, selected, ${plot.period}`])
   const png = await page.locator('canvas').screenshot({ path: out + name + '.png' })
-  const item = { name, width, height, hits, inputs, days, ...plot, ...bounds,
+  const item = { name, width, height, surfaceHeight, hits, inputs, days, ...plot, ...bounds,
     glyphs: calls.at(-1).glyphs.length, ms: calls.at(-1).ms }
   cases.push(item)
   console.log(name, inputs, plot.period, plot.sums, plot.labels.length)
@@ -190,7 +191,7 @@ try {
   await page.evaluate(() => window.release())
   let tape = 'twntwtntwnt'
   await check('burst', tape, [30, 7, 90, 30])
-  assert.deepEqual(cases.at(-1).inputs, [3, 2, 1, 0].map(n => '1440x820:' + tape.slice(0, tape.length - n)))
+  assert.deepEqual(cases.at(-1).inputs, [3, 2, 1, 0].map(n => `1440x${cases[0].surfaceHeight}:` + tape.slice(0, tape.length - n)))
   assert.equal(cases.at(-1).hits.map(h => h.row).join(''), 'twnt')
   await button('A').click()
   await check('card', tape += 'A', 30)
