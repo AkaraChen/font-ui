@@ -22,6 +22,13 @@ async function paste() {
 // Hold an actual shaping result until the coordinator has received all
 // input. A command must close the old targets before we release it.
 async function check(name, start, during, expected, targets) {
+  // A Worker message can arrive while the browser still shows the 300x150
+  // placeholder or the previous program. Click only on the committed surface.
+  await page.waitForFunction(() => {
+    const canvas = document.querySelector('canvas')
+    const [, , , w, h] = window.calls.at(-1).glyphs[0]
+    return canvas.offsetWidth === w / 16 && canvas.offsetHeight === -h / 16
+  })
   const offset = await page.evaluate(() => {
     window.reports = []
     window.drained = false
@@ -73,7 +80,7 @@ try {
   await page.goto(url)
   await page.waitForFunction(() => window.state && !window.state.busy)
   const dashboard = await page.evaluate(() => window.state.boxes.map(b => b.key).join(''))
-  assert.equal(dashboard.length, 9)
+  assert.equal(dashboard, 'spABCDntwucieadbghjk')
   await page.evaluate(() => {
     window.ui.addEventListener('message', ({ data }) => {
       if ('busy' in data) {

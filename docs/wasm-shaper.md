@@ -14,11 +14,12 @@ node tests/shaper-browser.mjs
 node tests/dashboard.mjs
 node tests/shaper-commands.mjs
 node tests/visitors.mjs
+node tests/documents.mjs
 node tests/shaper-text.mjs
 python3 -m http.server 8195 --bind 127.0.0.1 --directory dist/browser
 ```
 
-打开 [本机概览](http://127.0.0.1:8195/)。在 1280 像素宽的窗口点击第一张卡，再按 Tab 和空格切换第二张。用标题左边的按钮折叠侧栏，卡片从两列变成四列。右边的日历按钮统一切换卡片月份。窄屏默认隐藏侧栏，可展开图标栏。侧栏内其他栏目仅用于呈现导航层级，本轮没有子页面和明细表。
+打开 [本机概览](http://127.0.0.1:8195/)。在 1280 像素宽的窗口点击第一张卡，再按 Tab 和空格切换第二张。用标题左边的按钮折叠侧栏，卡片从两列变成四列。右边的日历按钮统一切换卡片月份。窄屏默认隐藏侧栏，可展开图标栏。侧栏内其他栏目仅用于呈现导航层级，本轮没有子页面。
 
 ### 排版与显示
 
@@ -42,6 +43,14 @@ python3 -m http.server 8195 --bind 127.0.0.1 --directory dist/browser
 - `StackedArea(height, series)` 接收等长的非负数列，按从底到顶的顺序传入。每列带填色 `fill`（graphite 或 silver）和线色 `stroke`（ink 或 muted）。高度为 8 至 192 像素的 4 的倍数。相邻数据点至少留 2 像素可单独显示每个点。当前示例最窄布局为 320 像素。
 - [字体布局库](../shaper/layout.lua)按区间峰值缩放，用单调三次 Hermite 插值逐列求和。通用斜边与圆头线段宽 2、4、8 像素，矩形补齐底部，半透明色块按宽度无重叠拼接。折点横向吸附到最近的偶数像素，高度误差至多半像素。每个轮廓都来自 TTF。浏览器继续只显示字形和转交事件。
 - [趋势图回归](../tests/visitors.mjs)将实页输入送入独立 HarfBuzz，按线段和填充字形还原每日高度，核对日期、合计、连续性和切换顺序。改数据后比较同一字体两张实页截图。原始请求、字形、截图与汇总在 `test-results/shaper/visitors/`。
+
+### Documents
+
+在 Total Visitors 下方点两行左侧的方框，右上角显示 `2 of 10 selected`。此时表头方框为短横，点它全选，再点一次清空。选中行使用浅灰底和黑底白色 X，沿用字体已有的反白字形。Tab 或 Shift+Tab 会把焦点移到下一个或上一个选择框。下划线指示键盘焦点，空格和回车切换选中状态。切换图表范围、调整侧栏和窗口时选择保留。
+
+- [DocumentTable(rows, allKey)](../shaper/browser/site/dashboard.lua) 在字体执行源码时绑定选择闭包，按行的 `id` 记录选择。每行的 `id` 和全选键都要用页面内唯一的单个字母或数字。示例用小写字母区分文档与卡片，表头用 `u`。修改 `documents` 可增删、重排、改名，重名项独立。换程序会按原协议清空事件。
+- 行数据的 `title`、`kind`、`status`、`target`、`limit`、`reviewer` 分别给出标题、类型、状态、目标、上限和审核人。表宽低于 800 像素时每条记录自动分行，表尾也显示选中数。空表隐藏选择框。行选择框的字形簇包含 44 × 44 像素的同色衬底，文字与行间分隔线不触发选择。窄屏表头的操作文字也可点击。
+- [实页回归](../tests/documents.mjs)从截图识别方框，检查鼠标、触摸、键盘、连点、重排、空表和同名数据。逐次与独立 HarfBuzz 对照，从可见字形读取数量和选择框状态。截图与记录见 `test-results/shaper/documents/`。[独立 Worker 回归](../tests/shaper-text.mjs)还在私有输出面上验证同一套交互与原生文字调用。
 
 ### 换页面和数据
 
