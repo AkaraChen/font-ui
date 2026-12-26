@@ -53,15 +53,16 @@ def transitions(a, out):
     from lex import KEYS
     from machine import bank
 
-    start, stop, push, pop, choose, toggle = ops = [
-        "state." + k for k in ("begin", "end", "push", "pop", "choose", "toggle")
+    start, stop, push, pop, choose, toggle, group = ops = [
+        "state." + k
+        for k in ("begin", "end", "push", "pop", "choose", "toggle", "group")
     ]
     new = bank("candidate", len(KEYS))
     old = bank("prior", len(KEYS))
     for base, glyphs in [(0xE800, ops), (0xE840, new), (0xE880, old)]:
         for i, g in enumerate(glyphs):
             a.cmap[base + i] = g
-    drop = a.change(dict.fromkeys(old + new, []))
+    drop = a.change(dict.fromkeys(old + new, ()))
     # Idempotent push, nonempty pop. Choosing replaces the set.
     a.context(
         [([push, x, y], [(1, drop)]) for x, y in zip(new, old)]
@@ -70,12 +71,27 @@ def transitions(a, out):
     )
     # A toggle either erases the unique prior member and its candidate
     # or inserts the candidate.
+    matched = bank("matched", len(KEYS))
+    remember = a.change(rename(new, matched))
     for x, y in zip(new, old):
         a.context(
-            [([toggle, x, y], [(2, drop), (1, drop)])],
-            visible=[toggle, x, y],
+            [
+                ([toggle, x, y], [(2, drop), (1, drop)]),
+                ([group, x, y], [(1, remember)]),
+            ],
+            visible=[toggle, group, x, y],
             repeat=1,
         )
+    # A group toggles off only if every candidate was already present.
+    # Otherwise, restore both matched and unmatched candidates.
+    replace = a.change({group: choose})
+    a.context([([group, new], [(0, replace)])], visible=[group, *new], repeat=1)
+    a.context(
+        [([matched], [(0, a.change(dict.fromkeys(matched, ())))], [group], [])],
+        visible=[group, *matched],
+        repeat=1,
+    )
+    a.change({**rename(matched, new), group: choose}, repeat=1)
     a.context(
         [([old], [(0, drop)], [[choose]], [])],
         visible=[choose, *old],
@@ -86,7 +102,7 @@ def transitions(a, out):
         {
             start: "complete",
             stop: "halt",
-            **dict.fromkeys(ops[2:], []),
+            **dict.fromkeys(ops[2:], ()),
             **rename(new, values),
             **rename(old, values),
         },

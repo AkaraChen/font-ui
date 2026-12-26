@@ -44,7 +44,7 @@ const codes = (value, base) => Array.from(value, k => {
 }).join('')
 
 export function transition(prior, op, candidate) {
-  const kind = ['push', 'pop', 'choose', 'toggle'].indexOf(op)
+  const kind = ['push', 'pop', 'choose', 'toggle', 'all'].indexOf(op)
   if (kind < 0) throw Error('Invalid transition')
   return String.fromCharCode(...measure('\ue800' + String.fromCharCode(0xe802 + kind) +
     codes(candidate, 0xe840) + codes(prior, 0xe880) + '\ue801\ue810'))

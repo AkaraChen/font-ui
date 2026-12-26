@@ -52,7 +52,7 @@ def ruler(a, out):
     )
     digits = out[48:58]
     emit = lookup(a.change, {g: [q[0], d] for g, d in zip(q, digits)})
-    finish = lookup(a.change, {**rename(q, digits), **dict.fromkeys(x + y, [])})
+    finish = lookup(a.change, {**rename(q, digits), **dict.fromkeys(x + y, ())})
     for i in range(4):
         for entry in [trial, commit, revert] * 9 + (
             [shift, emit] if i < 3 else [finish]

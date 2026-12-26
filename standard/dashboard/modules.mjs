@@ -66,19 +66,16 @@ export function load(bundle) {
     const op = ['push', 'pop', 'choose', 'toggle', 'all'].find(k => n[k] !== undefined)
     if (!op) throw Error('Missing transition')
     const value = op === 'pop' ? '' : n[op]
-    const after = op === 'all'
-      ? transition(prior, 'choose', prior.length === value.length ? '' : value)
-      : transition(prior, op, value)
-    next.set(n.channel, after)
+    next.set(n.channel, transition(prior, op, value))
     return next
   }
 
   function project(state) {
-    const signals = new Set(), values = new Map(), route = []
+    const signals = new Set(), values = new Map(), route = new Map()
     for (const id of new Set(handlers.values())) {
       const n = shape(id), name = n.channel, prior = state.get(name)
       const current = n.push !== undefined || n.pop !== undefined ? prior.slice(0, 1) : prior
-      if (n.push !== undefined) route.push(prior)
+      if (n.push !== undefined) route.set(name, prior)
       for (const k of current) signals.add(name + k)
       if ((n.push !== undefined || n.pop !== undefined) && prior.length > 1) signals.add(name + 'Back')
       signals.add(name + (!prior ? 'Empty' : prior.length === n.item?.length ? 'Full' : 'Mixed'))
@@ -95,7 +92,7 @@ export function load(bundle) {
       })
     }
     const root = shape(ids[0], state.get('') || '')
-    return { root, get, enabled, signals, values, handlers, route:route.join("|") }
+    return { root, get, enabled, signals, values, handlers, route:[...route.values()].join('|') }
   }
   return { initial, step, project }
 }

@@ -18,9 +18,13 @@ CHAR = bank("char", 95)
 KEY = ["chr" + str(ord(c)) for c in KEYS]
 NUM = bank("num", 128)
 BUILTINS = ["Row", "Column", "Space", "Text", "Action", "tostring"]
-FIELDS = ["padding", "gap", "radius", "fill", "onClick", "label", *PROPERTIES]
-STYLES = ["body", "medium", "large", "small", "muted", "title", "brand", "inverse", "badge"]
-COLORS = ["tint", "panel", "paper", "shade", "ink", "border", "accent", "graphite", "silver", "mutedPaint"]
+FIELDS = ["padding", "gap", "radius", "fill", "onClick", "label"]
+STYLES = ["body", "medium", "large", "small", "muted", "title"]
+COLORS = ["tint", "panel", "paper", "shade"]
+# Keep the original display banks and their ordinal wire IDs as prefixes.
+FIELDS += PROPERTIES
+STYLES += ["brand", "inverse", "badge"]
+COLORS += ["ink", "border", "accent", "graphite", "silver", "mutedPaint"]
 WORDS = (
     ["local", "function", "return", "end", "global", "const", "if", "then", "else"]
     + BUILTINS
