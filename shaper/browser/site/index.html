@@ -2,8 +2,9 @@
 <html lang="zh-CN">
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; connect-src 'self'; style-src 'self'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; font-src 'self'; connect-src 'self'; style-src 'self'; base-uri 'none'; form-action 'none'">
 <title>Dashboard · font-ui</title>
+<link rel="stylesheet" href="typeset.css">
 <link rel="stylesheet" href="viewer.css">
 <main data-file="dashboard.lua" data-layout>
   <div id="output" lang="en"></div>
@@ -17,6 +18,7 @@
       <a href="./counter.html">翻倍示例</a>
     </p>
     <label><input id="enabled" type="checkbox" checked disabled> 启用字体 Wasm 表</label>
+    <label><input id="display" type="checkbox" checked disabled> 启用显示字体</label>
     <output id="stats"></output>
     <p>点击或用 Tab 选中控件，按回车或空格切换。下方修改仅在本机运行，会清空事件。</p>
     <textarea id="source" aria-label="Lua 源码" rows="18" autocapitalize="off" autocomplete="off" spellcheck="false" wrap="off" disabled></textarea>

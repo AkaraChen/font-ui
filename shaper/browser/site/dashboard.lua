@@ -94,7 +94,7 @@ local function Visitors(rows, keys)
     end
     local function legend(series, name, total)
       local label, count = Text(name, "small"), Text(thousands(total), "badge")
-      local dot = Column { width = 9, height = 9, radius = 3, fill = series.fill }
+      local dot = Column { width = 8, height = 8, fill = series.fill }
       if inner < 240 then return Row { gap = 6, dot, Column { label, count } } end
       return Row { gap = 6, dot, label, count }
     end

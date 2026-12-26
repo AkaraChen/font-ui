@@ -3,11 +3,12 @@ const viewer = document.querySelector('main')
 const layout = viewer.hasAttribute('data-layout')
 const source = $('source')
 const enabled = $('enabled')
+const display = $('display')
 const notice = $('notice')
 const output = $('output')
-const actions = [$('reset'), $('apply'), $('example'), $('restore'), enabled]
+const actions = [$('reset'), $('apply'), $('example'), $('restore'), enabled, display]
 
-let worker
+let worker, face
 let program = ''
 let tape = ''
 let pending = null
@@ -38,12 +39,6 @@ function shape(input, disable) {
   })
 }
 
-function element(tag, attributes = {}) {
-  const node = document.createElementNS('http://www.w3.org/2000/svg', tag)
-  for (const [key, value] of Object.entries(attributes)) node.setAttribute(key, value)
-  return node
-}
-
 function target(group, key) {
   group.setAttribute('role', 'button')
   group.setAttribute('tabindex', '0')
@@ -61,47 +56,87 @@ function target(group, key) {
   }
 }
 
-// The old column uses a distinct baseline per button. In a layout frame
-// clusters explicitly identify targets (zero is passive). Only painted
-// glyph paths receive clicks, never an inferred row or bounding rectangle.
-function draw({ glyphs, ink, controls, frame }) {
-  const focus = document.activeElement?.dataset.row
-  const svg = element('svg')
-  const [marker, , , width, height] = glyphs[0]
-  let pen = 0, group, last, rows = 0, name = ''
+// Coordinates in font units, with the browser's positive y pointing down.
+// Layout frames use clusters as targets. Legacy rows use their baseline.
+function groups({ glyphs, metrics, frame }) {
+  const runs = []
+  let pen = 0, run, name = '', row = 0
   for (const [gid, cluster, advance, dx, dy] of glyphs) {
-    if (frame && gid === marker) {
+    if (frame && gid === glyphs[0][0]) {
       if (cluster) name += String.fromCharCode(dx)
       continue
     }
     const id = frame ? cluster : dy
-    if (id !== last) {
-      group = element('g', { transform: 'scale(1 -1)' })
-      if (frame && id) {
-        target(group, String.fromCharCode(id))
-        group.setAttribute('aria-label', name)
-        name = ''
-      } else if (controls) {
-        const key = String.fromCharCode(65 + rows++)
-        target(group, key)
-        group.setAttribute('aria-label', '按钮 ' + key)
-      }
-      svg.append(group)
-      last = id
+    if (id !== run?.id) {
+      const key = frame ? (id && String.fromCharCode(id)) : String.fromCharCode(65 + row++)
+      run = { id, key, label: frame ? name : '按钮 ' + key, items: [],
+        left: Infinity, top: Infinity, right: -Infinity, bottom: -Infinity }
+      runs.push(run)
+      name = ''
     }
-    for (const [fill, d] of ink[gid]) {
-      if (d) group.append(element('path', { fill, d, transform: `translate(${pen + dx} ${dy})` }))
+    const [cp, bx, by, w, h] = metrics[gid]
+    if (!cp) throw new Error('字形缺少可显示的字符映射。')
+    const x = pen + dx, y = -dy
+    run.items.push({ cp, x, y })
+    if (w && h) {
+      run.left = Math.min(run.left, x + bx)
+      run.top = Math.min(run.top, y - by)
+      run.right = Math.max(run.right, x + bx + w)
+      run.bottom = Math.max(run.bottom, y - by - h)
     }
     pen += advance
   }
-  output.replaceChildren(svg)
-  if (frame) svg.setAttribute('viewBox', [0, 0, width, -height].join(' '))
-  else {
-    const box = svg.getBBox()
-    svg.setAttribute('viewBox', [box.x, box.y, box.width, box.height].join(' '))
-  }
-  if (focus) svg.querySelector(`[data-row="${focus}"]`)?.focus({ preventScroll: true })
+  return runs
 }
+
+function typeset(result) {
+  const focus = document.activeElement?.dataset.row
+  const runs = groups(result)
+  const [,,, width, height] = result.glyphs[0]
+  const left = result.frame ? 0 : Math.min(...runs.map(r => r.left))
+  const top = result.frame ? 0 : Math.min(...runs.map(r => r.top))
+  const right = result.frame ? width : Math.max(...runs.map(r => r.right))
+  const bottom = result.frame ? -height : Math.max(...runs.map(r => r.bottom))
+  const scale = output.clientWidth / (right - left)
+  const px = n => n * scale + 'px'
+  const page = document.createElement('div')
+  page.className = 'typeset'
+  page.style.height = px(bottom - top)
+  page.style.fontSize = px(result.upem)
+  for (const run of runs) {
+    let parent = page, x = left, y = top
+    if (run.key && run.right > run.left) {
+      parent = document.createElement('div')
+      target(parent, run.key)
+      parent.setAttribute('aria-label', run.label)
+      x = run.left
+      y = run.top
+      parent.style.left = px(x - left)
+      parent.style.top = px(y - top)
+      parent.style.width = px(run.right - x)
+      parent.style.height = px(run.bottom - y)
+      page.append(parent)
+    }
+    for (const item of run.items) {
+      const span = document.createElement('span')
+      span.style.left = px(item.x - x)
+      span.style.top = px(item.y - y)
+      span.textContent = String.fromCodePoint(item.cp)
+      parent.append(span)
+    }
+  }
+  output.replaceChildren(page)
+  if (focus) page.querySelector(`[data-row="${focus}"]`)?.focus({ preventScroll: true })
+}
+
+// Only change the document's font set. No reshape or DOM substitution.
+function toggleDisplay() {
+  if (!face) return
+  if (display.checked) document.fonts.add(face)
+  else document.fonts.delete(face)
+  output.inert = !display.checked
+}
+display.onchange = toggleDisplay
 
 async function render(text, events) {
   shapedSize = viewport()
@@ -110,7 +145,15 @@ async function render(text, events) {
   $('raw').textContent = input
   $('glyphs').textContent = ''
   $('stats').textContent = ''
-  const { result, ms } = await shape(input, !enabled.checked)
+  const { result, ms, display: bytes } = await shape(input, !enabled.checked)
+  if (bytes) {
+    if (face) document.fonts.delete(face)
+    // Absolute text origins coincide with the baseline at line-height zero.
+    face = await new FontFace('ShapedUI', bytes, {
+      ascentOverride: '0%', descentOverride: '0%', lineGapOverride: '0%'
+    }).load()
+    toggleDisplay()
+  }
   $('stats').textContent = `${result?.glyphs.length ?? 0} 字形 · ${ms} ms`
   if (!result) {
     throw new Error(enabled.checked ? '排版失败，请检查输入字符和长度。' : 'Wasm 表已关闭，HarfBuzz 排版失败。')
@@ -119,7 +162,7 @@ async function render(text, events) {
   if (!result.controls && !result.frame) {
     throw new Error('字体未返回有效界面，请检查 Lua 源码。可恢复上次成功的排版。')
   }
-  draw(result)
+  typeset(result)
   program = text
   tape = events
   $('events').textContent = '--' + tape

@@ -1,9 +1,4 @@
 body { margin: 0; font: 14px/1.6 system-ui, sans-serif; color: #242424 }
-#output svg { width: 100%; display: block }
-g[role=button] { cursor: pointer; touch-action: manipulation }
-/* The SVG user coordinate system has 16 units per screen pixel. */
-g[role=button]:focus-visible { outline: 32px solid #52525b; outline-offset: 32px }
-g[role=button]:focus:not(:focus-visible) { outline: none }
 details { padding: 14px 18px; border-top: 1px solid #e5e5e5; overflow-wrap: anywhere }
 summary, button { cursor: pointer }
 a { color: inherit }

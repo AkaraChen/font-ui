@@ -22,6 +22,13 @@ export async function launch(viewport, options = {}) {
   await page.addInitScript(() => {
     window.calls = []
     window.hits = []
+    // Keep references, without altering the buffer or the FontFace.
+    window.FontFace = new Proxy(FontFace, {
+      construct(ctor, args) {
+        window.displayBytes = args[1]
+        return Reflect.construct(ctor, args)
+      }
+    })
     for (const type of ['click', 'keydown']) {
       document.addEventListener(type, event => {
         const row = event.target.closest('[data-row]')?.dataset.row
@@ -44,9 +51,14 @@ export async function launch(viewport, options = {}) {
 
       postMessage(data, ...args) {
         const call = { ...data }
+        call.started = performance.now()
         window.calls.push(call)
         this.addEventListener('message', ({ data }) => {
           call.glyphs = data.result?.glyphs ?? []
+          call.metrics = data.result?.metrics
+          call.upem = data.result?.upem
+          call.received = performance.now()
+          if (data.display) window.shaperBytes = data.display
           call.ms = data.ms
         }, { once: true })
         super.postMessage(data, ...args)

@@ -6,12 +6,15 @@ const ready = Promise.all([createEngine(), fetch('./experiment.ttf').then(async 
 })]).then(([engine, bytes]) => {
   const font = engine._malloc(bytes.length)
   engine.HEAPU8.set(bytes, font)
-  return { engine, font, length: bytes.length }
+  // The shaper already owns its copy. Transfer the original response once
+  // so FontFace sees the exact same bytes, even after going offline.
+  return { engine, font, length: bytes.length, display: bytes.buffer }
 })
 
 self.onmessage = async ({ data: { input, disable } }) => {
   try {
-    const { engine, font, length } = await ready
+    const state = await ready
+    const { engine, font, length, display } = state
     const bytes = new TextEncoder().encode(input)
     const source = engine._malloc(bytes.length)
     engine.HEAPU8.set(bytes, source)
@@ -20,7 +23,8 @@ self.onmessage = async ({ data: { input, disable } }) => {
       const ptr = engine._shape(font, length, source, bytes.length, disable)
       const ms = Math.round(performance.now() - start)
       const result = ptr ? JSON.parse(engine.UTF8ToString(ptr)) : null
-      self.postMessage({ result, ms })
+      self.postMessage({ result, ms, display }, display ? [display] : [])
+      state.display = null
     } finally {
       engine._free(source)
     }

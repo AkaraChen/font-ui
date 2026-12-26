@@ -1,8 +1,8 @@
-// Feed a single UTF-8 buffer to HarfBuzz and serialize the actual glyphs
-// and COLR v0 outlines. No FSys, CLI or extra imports in the browser.
+// Serialize positions, nominal characters and metrics. The browser renders
+// the same TTF as text, including its COLR layers.
 #include <cstdio>
 #include <emscripten.h>
-#include <hb-ot.h>
+#include <hb.h>
 #include <string>
 #include <vector>
 
@@ -19,39 +19,6 @@ template <typename... Args> static void add(const char *format, Args... args) {
   result += part;
 }
 
-// Path coordinates stay in font units. The SVG view flips the y axis once.
-static hb_draw_funcs_t *drawing() {
-  auto *d = hb_draw_funcs_create();
-  hb_draw_funcs_set_move_to_func(
-      d,
-      [](hb_draw_funcs_t *, void *, hb_draw_state_t *, float x, float y,
-         void *) { add("M%g %g", x, y); },
-      nullptr, nullptr);
-  hb_draw_funcs_set_line_to_func(
-      d,
-      [](hb_draw_funcs_t *, void *, hb_draw_state_t *, float x, float y,
-         void *) { add("L%g %g", x, y); },
-      nullptr, nullptr);
-  hb_draw_funcs_set_quadratic_to_func(
-      d,
-      [](hb_draw_funcs_t *, void *, hb_draw_state_t *, float a, float b,
-         float x, float y, void *) { add("Q%g %g %g %g", a, b, x, y); },
-      nullptr, nullptr);
-  hb_draw_funcs_set_cubic_to_func(
-      d,
-      [](hb_draw_funcs_t *, void *, hb_draw_state_t *, float a, float b,
-         float c, float e, float x, float y,
-         void *) { add("C%g %g %g %g %g %g", a, b, c, e, x, y); },
-      nullptr, nullptr);
-  hb_draw_funcs_set_close_path_func(
-      d,
-      [](hb_draw_funcs_t *, void *, hb_draw_state_t *, void *) {
-        result += 'Z';
-      },
-      nullptr, nullptr);
-  return d;
-}
-
 static void serialize(hb_font_t *font, hb_buffer_t *buffer) {
   auto *face = hb_font_get_face(font);
   unsigned n;
@@ -64,46 +31,39 @@ static void serialize(hb_font_t *font, hb_buffer_t *buffer) {
                first == info[0].codepoint;
   add("{\"controls\":%s,\"frame\":%s,\"glyphs\":[", controls ? "true" : "false",
       frame ? "true" : "false");
-  auto *draw = drawing();
   for (unsigned i = 0; i < n; ++i) {
     auto gid = info[i].codepoint;
     auto &p = pos[i];
     add("%s[%u,%u,%d,%d,%d]", i ? "," : "", gid, info[i].cluster, p.x_advance,
         p.x_offset, p.y_offset);
   }
-  result += "],\"ink\":{";
-  std::vector<bool> emitted(hb_face_get_glyph_count(face));
+  // Reverse the nominal cmap of this face, including the three older
+  // counter rows. Never synthesize a replacement for an unmapped glyph.
+  unsigned count = hb_face_get_glyph_count(face);
+  std::vector<hb_codepoint_t> characters(count);
+  auto *set = hb_set_create();
+  hb_face_collect_unicodes(face, set);
+  hb_codepoint_t cp = HB_SET_VALUE_INVALID, gid;
+  while (hb_set_next(set, &cp))
+    if (hb_font_get_nominal_glyph(font, cp, &gid) && gid < count)
+      characters[gid] = cp;
+  hb_set_destroy(set);
+
+  add("],\"upem\":%u,\"metrics\":{", hb_face_get_upem(face));
+  std::vector<bool> emitted(count);
+  bool comma = false;
   for (unsigned i = 0; i < n; ++i) {
-    auto gid = info[i].codepoint;
-    if (gid >= emitted.size() || emitted[gid])
+    gid = info[i].codepoint;
+    if (gid >= count || emitted[gid])
       continue;
     emitted[gid] = true;
-    add("%s\"%u\":[", i ? "," : "", gid);
-    unsigned count =
-        hb_ot_color_glyph_get_layers(face, gid, 0, nullptr, nullptr);
-    std::vector<hb_ot_color_layer_t> layers(count);
-    if (count)
-      hb_ot_color_glyph_get_layers(face, gid, 0, &count, layers.data());
-    else
-      layers.push_back({gid, 0xffff});
-    bool comma = false;
-    for (auto layer : layers) {
-      hb_color_t color = HB_COLOR(0, 0, 0, 255);
-      unsigned one = 1;
-      if (layer.color_index != 0xffff)
-        hb_ot_color_palette_get_colors(face, 0, layer.color_index, &one,
-                                       &color);
-      add("%s[\"#%02x%02x%02x%02x\",\"", comma ? "," : "",
-          hb_color_get_red(color), hb_color_get_green(color),
-          hb_color_get_blue(color), hb_color_get_alpha(color));
-      hb_font_draw_glyph(font, layer.glyph, draw, nullptr);
-      result += "\"]";
-      comma = true;
-    }
-    result += ']';
+    hb_glyph_extents_t box{};
+    hb_font_get_glyph_extents(font, gid, &box);
+    add("%s\"%u\":[%u,%d,%d,%d,%d]", comma ? "," : "", gid, characters[gid],
+        box.x_bearing, box.y_bearing, box.width, box.height);
+    comma = true;
   }
   result += "}}";
-  hb_draw_funcs_destroy(draw);
 }
 
 extern "C" EMSCRIPTEN_KEEPALIVE const char *shape(const char *bytes,

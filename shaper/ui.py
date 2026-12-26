@@ -68,9 +68,9 @@ def contour(pen, points):
     pen.closePath()
 
 
-def tile(w, h):
+def tile(w, h, bleed=0):
     pen = TTGlyphPen(None)
-    contour(pen, [(0, 0), (w, 0), (w, h), (0, h)])
+    contour(pen, [(-bleed, 0), (w + bleed, 0), (w + bleed, h), (-bleed, h)])
     return pen.glyph()
 
 
@@ -79,6 +79,9 @@ def corner(radius, index):
     start = index * pi / 2
     contour(pen, [(0, 0), *arc(0, 0, radius, start, start + pi / 2)])
     return pen.glyph()
+
+
+BLEED = 0.4375  # Keep adjacent opaque strips joined at fractional zoom.
 
 
 def edge(width, rise, stroke):
@@ -94,7 +97,13 @@ def edge(width, rise, stroke):
     else:
         # A pixel of overlap with the solid tiles below fractional endpoints.
         bottom = max(0, -rise) + 1
-        contour(pen, [(0, 0), (width, -rise), (width, bottom), (0, bottom)])
+        contour(
+            pen,
+            [
+                (-BLEED, 0), (0, 0), (width, -rise), (width + BLEED, -rise),
+                (width + BLEED, bottom), (-BLEED, bottom),
+            ],
+        )
     return pen.glyph()
 
 
@@ -268,9 +277,10 @@ def install(font):
         data.append(f"icons.{name} = {add('icon.' + name, glyph, color)}")
     for color in COLORS:
         data.append(f"paints.{color} = {frame + len(cmap)}")
+        bleed = BLEED if color in ("graphite", "silver") else 0
         for i in range(11):
             for j in range(11):
-                add(f"{color}.{i}.{j}", tile(2**i, 2**j), color)
+                add(f"{color}.{i}.{j}", tile(2**i, 2**j, bleed), color)
         for r in range(1, 17):
             for i in range(4):
                 add(f"{color}.r{r}.{i}", corner(r, i), color)

@@ -13,10 +13,20 @@ npx playwright install chromium
 node tests/shaper-browser.mjs
 node tests/dashboard.mjs
 node tests/visitors.mjs
+node tests/shaper-text.mjs
 python3 -m http.server 8195 --bind 127.0.0.1 --directory dist/browser
 ```
 
 打开 [本机概览](http://127.0.0.1:8195/)。在 1280 像素宽的窗口点击第一张卡，再按 Tab 和空格切换第二张。用标题左边的按钮折叠侧栏，卡片从两列变成四列。右边的日历按钮统一切换卡片月份。窄屏默认隐藏侧栏，可展开图标栏。侧栏内其他栏目仅用于呈现导航层级，本轮没有子页面和明细表。
+
+### 排版与显示
+
+Dashboard 和翻倍页共用[显示器](../shaper/browser/site/app.mjs)。[Worker](../shaper/browser/site/worker.mjs)下载一次 TTF，将字节复制给 HarfBuzz，再把原始 ArrayBuffer 交给页面创建 FontFace。浏览器原生排印私用区文字并应用 COLR 色层。两个页面都没有 SVG、Canvas 或图片回退。
+
+- [排版入口](../shaper/browser/display.cc)从同一 face 的 cmap 反查字符，并返回每个 GID 的字形范围和字体的每 em 单位数。显示器按原顺序放置文字，横坐标为累计推进量加 X 偏移，纵坐标为 Y 偏移的相反数。将字体基线上下的行高设为零，关闭重复的 kern 定位。若缺少对应码位，页面会报错。
+- 同一事件簇的字形范围并成一个矩形，供点击与键盘焦点使用。圆角内侧和外接矩形之间的透明小角也可点，控件之间的间隔无命中框。翻倍页沿用按基线分组的协议。
+- 取消勾选“显示字体”只从 document.fonts 移除字体，并暂停命中。排版输出和原文字节点保留，此时可能看到系统字体的缺字符号。重新勾选可直接恢复。单独关闭 Wasm 表时，字体仍注册在文档中，排版失败，输出区清空。
+- [实页文字验证](../tests/shaper-text.mjs)用 Chromium 的 CSS.getPlatformFontsForNode 核对实际使用的字体，比较 FontFace 字节和套件 TTF，以 FontTools 独立检查码位对应的 GID。还核对文字节点顺序、原点位置、缩放和两种单独禁用的结果。记录在 `test-results/shaper/text/`。toFrameMs 从发送排版请求计至页面完成更新后第二个动画帧，包括测试观察的等待时间。
 
 ### Total Visitors
 
@@ -48,7 +58,7 @@ end
 - [打包器](../shaper/ui.py)只读取基础字体、Geist 和[共享布局库](../shaper/layout.lua)，生成 COLR 色层、图标、不同字号与字重、矩形和圆角字形。字体的 `LUI ` 表保存度量索引和库源码，`Wasm` 表包含 Lua 5.5.1 与[排版入口](../shaper/shape.c)。应用源码单独加载。
 - 最后一行 `--@1280x820:ABs` 表示宽、高与三个原始事件。字体执行程序，Action 将单个英文字母或数字绑定到闭包。字体按序重放，再渲染一次。不同组件必须有唯一键，命中目标不能嵌套。示例用 36 个大写字母和数字作为卡片键。
 - Row 水平排布，grow 分配剩余宽度，stretch 撑满行高。Column 纵排，Space() 吸收剩余空间。Grid 按最小列宽、列间距和列数上限排版，balance 在保持行数的条件下减少末行空位。每行取最高子项高度。Text 读取字体推进量，按单词或单字换行。
-- 头字形 U+E300 没有轮廓，其偏移给出整帧宽度和负高度。每像素 16 个坐标单位，后续字形均为零推进、绝对偏移。簇零为被动内容，其余簇是事件键的字符码。同一目标的轮廓成组输出，组前用同一空字形的 X 偏移逐字节携带辅助名称。宿主仅从字形取色、显示轮廓、按簇聚焦和转交事件。间隙没有命中框。
+- 头字形 U+E300 没有轮廓，其偏移给出整帧宽度和负高度。每像素 16 个坐标单位，后续字形均为零推进、绝对偏移。簇零为被动内容，其余簇是事件键的字符码。同一目标的字形成组输出，组前用同一空字形的 X 偏移逐字节携带辅助名称。此标记不生成显示文字。
 - 当前输入为 ASCII，含末行最多 131071 字节。布局尺寸使用非负整数，视口上限 32768 像素，圆角上限 16 像素，输出上限 32768 个字形。UI 每次排版完成一帧，分段选项用于独立套件。替换字体时须同时更新其内的库与字形映射。
 - [概览回归](../tests/dashboard.mjs)从实页截图的边框定位同排点击，检查两方向的间隙、键盘与触摸、暂扣真实响应、回调失败和换程序。断网运行改为五张卡的页面，并从字形名独立读取可见数值。每个 Worker 请求均按原文用独立 HarfBuzz 重排，逐一核对 GID、簇、推进量与偏移。输出在 `test-results/shaper/dashboard/`。
 
@@ -63,7 +73,7 @@ end
 
 - [构建](../shaper/browser/build.sh)直接复制 wide/complete/experiment.ttf。两种浏览器回归都核对下载的字体与套件普通版逐字节相同。引擎单独编译为 engine.wasm，包含 HarfBuzz 和 WAMR。只有 TTF 内含 Lua。此页面需要专用的浏览器内排版器，普通 CSS 字体加载不会调用它。
 - [页面](../shaper/browser/site/app.mjs)把原文与行地址注释送入[独立 Worker](../shaper/browser/site/worker.mjs)。[排版入口](../shaper/browser/display.cc)以原 TTF 新建 face，将完整 UTF-8 输入交给 `hb_shape_full`，只允许 wasm。HarfBuzz 从表内加载并调用 shape。禁表对照仅将该 face 的 Wasm 表读取替换成空表，仍调用同一个 API。每次排版后释放 face，避免程序之间共用虚拟机状态。
-- 输出按字形位置和 COLR 色层提取轮廓。SVG 直接绘制这些曲线，同一纵向偏移上的轮廓共用命中和键盘焦点。页面按行发出 A、B、C。宽度改变时重送相同输入。在等待排版时，点击与键盘输入只按顺序记录行地址。每次成功返回后，将下一条地址追加到刚确认的历史。失败时丢弃该次失败操作和后续排队输入，恢复到上一次成功的状态。切换程序前移除旧按钮。翻倍示例沿用单列协议。ASCII 与长度限制见下文。
+- 页面按行发出 A、B、C。宽度改变时重送相同输入。在等待排版时，点击与键盘输入只按顺序记录行地址。每次成功返回后，将下一条地址追加到刚确认的历史。失败时丢弃该次失败操作和后续排队输入，恢复到上一次成功的状态。切换程序前移除旧按钮。ASCII 与长度限制见下文。
 - [构建副本](../shaper/browser/port.py)使用 WAMR 32 位 C 解释器和 Emscripten 的 WASI 类型声明。WebAssembly 对间接调用做签名校验，通用寄存器桥在浏览器触发签名不匹配。[调用桥](../shaper/browser/dispatch.h)按 HarfBuzz 导入区分空返回值和 i32 返回值。另关闭 Linux 的大页对齐，避免 Emscripten 拒绝分段 munmap 导致连续两次排版后内存耗尽。保留软件边界检查和指令计量。外层 Worker 初始 192 MiB，上限 384 MiB。单次请求含加载限时 15 秒，超时终止 Worker。此页不挂载官方测试文件或导入系统命令。
 - [浏览器回归](../tests/shaper-browser.mjs)按响应字节比对套件 TTF，加载后断网。从截图蓝色区域取偏心点，覆盖改源码、改宽度、点间隙、Tab、空格、回车、禁表和错误恢复。截取实际 Worker 输入、输出，再启动独立 Linux HarfBuzz 逐项核对 GID、簇、推进量与偏移。另由测试端暂扣一次真实 Worker 响应，检查快速连点、重排期间的键盘输入、回调失败恢复和换程序。每批的 `*-trace.json` 记录响应放行前的命中、放行后完整请求序列及返回字形，编号 `.glyphs` 文件为独立排版结果。输出在 `test-results/shaper/browser/`，可指定 `PREVIEW` 为带末尾斜杠的静态预览地址。
 

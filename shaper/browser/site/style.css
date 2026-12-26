@@ -35,11 +35,8 @@ h2 { font-size: 16px; font-weight: 600 }
   background: radial-gradient(#d5dfee 1px, transparent 1px) center / 16px 16px #f9fbff;
 }
 #output { width: min(288px, 90%) }
-#output svg { width: 100%; display: block; overflow: visible }
-g[role=button] { cursor: pointer }
-g[role=button]:hover { filter: brightness(.94) }
-g[role=button]:active { filter: brightness(.82) }
-g:focus-visible { outline-offset: 5px }
+#output [role=button]:focus-visible { outline-color: white; outline-offset: -5px }
+.controls { flex-wrap: wrap }
 #notice { text-align: center; padding: 6px 10px; font-size: 14px; color: #405678; overflow-wrap: anywhere; max-width: 100%; background: #f9fbff }
 #notice:empty { display: none }
 #notice.error { color: #a1371e }

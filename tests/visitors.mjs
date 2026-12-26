@@ -116,18 +116,25 @@ async function check(name, tape, expected, code = source) {
     writeFileSync(prefix + '.glyphs', native.stdout)
     plot = inspect(native.stdout, code, windows[i])
   }
-  const bounds = await page.locator('#output svg').evaluate(svg => {
-    const v = svg.viewBox.baseVal
-    const b = svg.getBBox()
-    return { clipped: b.x < 0 || b.y < 0 || b.x + b.width > v.width || b.y + b.height > v.height,
+  const bounds = await page.locator('#output .typeset').evaluate(frame => {
+    const { glyphs, metrics } = window.calls.at(-1)
+    const [marker, , , width, height] = glyphs[0]
+    const clipped = glyphs.some(([gid, , , dx, dy]) => {
+      if (gid === marker) return false
+      const [, bx, by, w, h] = metrics[gid]
+      return dx + bx < 0 || dy + by > 0 || dx + bx + w > width || dy + by + h < height
+    })
+    return { clipped, rendered: frame.querySelectorAll('span').length,
       scrollWidth: document.documentElement.scrollWidth,
-      buttons: [...svg.querySelectorAll('[data-row]')].map(g => {
+      buttons: [...frame.querySelectorAll('[data-row]')].map(g => {
         const { x, y, width, height } = g.getBoundingClientRect()
         return { key: g.dataset.row, label: g.getAttribute('aria-label'), x, y: y + scrollY, width, height }
       }) }
   })
   assert.equal(bounds.scrollWidth, width)
   assert.equal(bounds.clipped, false)
+  const glyphs = calls.at(-1).glyphs
+  assert.equal(bounds.rendered, glyphs.filter(g => g[0] !== glyphs[0][0]).length)
   const cards = bounds.buttons.slice(2, 6)
   assert.equal(plot.box[0], cards[0].x)
   assert.equal(plot.box[2], Math.max(...cards.map(b => b.x + b.width)))
