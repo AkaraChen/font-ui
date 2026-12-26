@@ -30,14 +30,53 @@ def substitute(m, bus, fetch, promote, text, read_text, flags):
         ["subLoop", 2, 4, 5, 8, one, one, neg[-1], zero],
     )
     # Seed with an empty result after the replacement value.
-    r(["subLoop", *state[:-1]], ["subSearch", *range(2, 12), EMPTY])
+    r(["subLoop", *state[:-1]], ["subSearch", *range(2, 12), EMPTY, "false"])
     r(["subSearch", *state[:8], zero], ["subEnd", *range(2, 10), zero])
     move(
         ["subSearch", *state],
         ["rxSkip", 2, 3, 7, zero, 4, "string.find", 5, "subMatch", *range(2, 13)],
     )
+    # For a capture-free match that consumed the first uncopied byte
+    # and no others, the matcher's cursor already has that byte. Avoid
+    # two complete string.sub traversals. Fall back for empty matches,
+    # nonadjacent runs and spans longer than one byte.
+    move(
+        [
+            "rxDone",
+            U,
+            "nil",
+            "nil",
+            "rxRoot",
+            PTR,
+            ENV,
+            U[:-1],
+            flags,
+            "string.find",
+            S,
+            "subMatch",
+            *state,
+        ],
+        ["compare", 2, (8, inc), "subSingle", 2, (8, inc), 6, *range(13, 24)],
+    )
+    move(
+        ["sameValue", "subSingle", U, U, PTR, *state],
+        ["compare", 3, 10, "subAdjacent", 3, 4, 5, *range(6, 17)],
+    )
+    for tag in ("subSingle", "subAdjacent"):
+        r(["different", tag, U, U, PTR], ["received", COUNT[2], 3, 4, "subMatch"])
+    r(["sameValue", "subAdjacent", U, U, PTR], ["read", "?", "subChar", 3, (5, bus)], after=fetch)
+    move(
+        ["subChar", SINGLE, SINGLE, ENV, U, *state],
+        ["subReplace", 15, COUNT[0], 2, 16, "subNext", 5, *range(6, 16)],
+    )
     r(["got", "nil", "subMatch"], ["subEnd"])
-    move(["subEnd", *state], ["call", COUNT[2], 6, 5, "string.sub", "subSuffix", 9, 12])
+    # Count matches separately from actual replacements. A table miss
+    # or a nil/false function result keeps the old string object, even
+    # after traversing the entire subject. A successful replacement
+    # counts as a change even when its bytes are identical.
+    changed = ["true", "false"]
+    move(["subEnd", *state, "false"], ["received", COUNT[2], 9, 5])
+    move(["subEnd", *state, "true"], ["call", COUNT[2], 6, 5, "string.sub", "subSuffix", 9, 12])
     move(["got", S, "subSuffix", U, S], ["new", "pair", 2, 5, "subReturn", 4])
     move(["subReturn", PTR, U], ["received", COUNT[2], 3, 2])
 
@@ -141,7 +180,10 @@ def substitute(m, bus, fetch, promote, text, read_text, flags):
             ["call", COUNT[len(args)], *args, 2, "subResult", 4 + n],
         )
         move(["subTable", PTR, c, *caps, S], ["metaRead", args[-1], 2, "subResult", 4 + n])
-        r(["subError", list(failures), S, c, *caps, S, S, "subNext", U, *state[:-1]], ["raise", 2])
+        r(
+            ["subError", list(failures), S, c, *caps, S, S, "subNext", U, *state[:-1], changed],
+            ["raise", 2],
+        )
     for n in range(10):
         r(["subEscape", BYTES[48 + n]], ["drainHaystack", "subError", f"rxIndex{n}"])
     r(["subEscape", "close"], ["subError", "subInvalid"])
@@ -159,14 +201,15 @@ def substitute(m, bus, fetch, promote, text, read_text, flags):
             S,
             "subMatch",
             *state,
+            changed,
         ],
         ["raise", 2],
     )
     r(["subAdvance", *state[:5], U[:-1]], ["subSearch", 2, 3, 4, 5, 6, (7, inc)])
-    r(["got", FALSY, "subResult", S, S], ["new", "pair", 4, 5, "subJoined"])
+    r(["got", FALSY, "subResult", S, S], ["new", "pair", 4, 5, "subKept"])
     r(["got", PTR, "subResult", S, S], ["read", 2, "subCheckValue", 2, 5])
     r(
-        ["subCheckValue", "table", DATA, DATA, PTR, S, "subNext", U, *state[:-1]],
+        ["subCheckValue", "table", DATA, DATA, PTR, S, "subNext", U, *state[:-1], changed],
         ["raise", "subTableError"],
     )
     r(["subCheckValue", DATA, DATA, DATA, PTR, S], ["new", "pair", 5, 6, "subJoined"])
@@ -174,25 +217,41 @@ def substitute(m, bus, fetch, promote, text, read_text, flags):
     # The anchor restricts the search to one attempt. Reaching the
     # replacement limit copies the tail without another pattern search.
     for flag, target in zip(flags, ["subEnd", "subSearch"]):
-        move(
-            [
-                "subJoined",
-                PTR,
-                "subNext",
-                U[:-1],
-                PTR,
-                ENV,
-                flag,
-                S,
-                U,
-                U,
-                SIGNED,
-                U[:-1],
-                U[1:],
-                replacement,
-            ],
-            [target, 5, 6, flag, 8, (4, inc), (4, inc), 4, (12, inc), (13, dec), 14, 2],
-        )
+        for commit in ("subJoined", "subKept"):
+            move(
+                [
+                    commit,
+                    PTR,
+                    "subNext",
+                    U[:-1],
+                    PTR,
+                    ENV,
+                    flag,
+                    S,
+                    U,
+                    U,
+                    SIGNED,
+                    U[:-1],
+                    U[1:],
+                    replacement,
+                    changed,
+                ],
+                [
+                    target,
+                    5,
+                    6,
+                    flag,
+                    8,
+                    (4, inc),
+                    (4, inc),
+                    4,
+                    (12, inc),
+                    (13, dec),
+                    14,
+                    2,
+                    "true" if commit == "subJoined" else 15,
+                ],
+            )
 
 
 def iterator(m, bus, fetch, promote, flags):

@@ -52,6 +52,8 @@ ERRORS = {
     "quotedMinInteger": "0x8000000000000000",
     "nameField": "__name",
     "invalidText": "'__tostring' must return a string",
+    "emptyInterval": "interval is empty",
+    "randomArity": "wrong number of arguments",
     "nullAddress": "(null)",
     "formatZero": "string contains zeros",
     "smallHex": "0x",

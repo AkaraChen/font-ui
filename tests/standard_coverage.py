@@ -23,6 +23,49 @@ from standard import FONT, ROOT, dump, sha, shape, wire
 OPEN_RANGES = [
     (
         "library",
+        "math",
+        863,
+        876,
+        3,
+        "random word and upper bits scaled to float precision",
+        [(14, 16), (23, 30), (72, 80), (844, 844), (853, 877)],
+    ),
+    (
+        "library",
+        "constructs",
+        305,
+        311,
+        4,
+        "function name observed by the debug library in comparisons",
+    ),
+    (
+        "language",
+        "constructs",
+        263,
+        293,
+        8,
+        "load a multiline function and compare short circuit results",
+    ),
+    (
+        "language",
+        "vararg",
+        59,
+        70,
+        2,
+        "twenty unpacked values sent to variadic and fixed-arity callees",
+        [(25, 25), (55, 70)],
+    ),
+    (
+        "library",
+        "vararg",
+        75,
+        75,
+        1,
+        "forward all twenty unpacked arguments to math.max",
+        [(25, 25), (55, 56), (72, 75)],
+    ),
+    (
+        "library",
         "strings",
         207,
         207,
@@ -31,7 +74,6 @@ OPEN_RANGES = [
         [(204, 204), (207, 207)],
     ),
     ("library", "strings", 208, 209, 1, "reload adjacent decimal escapes and digits"),
-    ("library", "strings", 217, 217, 1, "decimal fixed precision round trip"),
     (
         "library",
         "strings",
@@ -41,7 +83,6 @@ OPEN_RANGES = [
         "reload quoted values including floats and infinities",
         [(14, 17), (225, 243)],
     ),
-    ("library", "strings", 357, 357, 1, "alternate fixed precision form with explicit sign"),
     ("library", "strings", 359, 359, 1, "general uppercase float conversion"),
     ("library", "strings", 366, 367, 2, "exponent alignment and leading zeroes"),
     ("library", "gc", 12, 18, 4, "mode switching and returned previous mode"),
@@ -151,6 +192,38 @@ SYNTAX_RANGES = [
 ]
 
 RANGES = [
+    # These are the first two checks of the longer identity block.
+    # Keep its two callback loops in OPEN_RANGES until they both complete.
+    (
+        "library",
+        "pm",
+        428,
+        428,
+        2,
+        "reuse on no match and on absent replacement keys",
+        [(422, 428), (449, 449)],
+    ),
+    (
+        "library",
+        "math",
+        853,
+        861,
+        1,
+        "first low bits after seed 1007",
+        [(14, 16), (844, 844), (853, 861), (877, 877)],
+    ),
+    ("library", "math", 879, 889, 2, "replay both returned seed words"),
+    (
+        "library",
+        "math",
+        1051,
+        1056,
+        4,
+        "wrong arity and empty intervals",
+        [(14, 14), (844, 844), (1051, 1056)],
+    ),
+    ("library", "strings", 217, 217, 1, "decimal fixed precision round trip"),
+    ("library", "strings", 357, 357, 1, "alternate fixed precision form with explicit sign"),
     (
         "library",
         "strings",

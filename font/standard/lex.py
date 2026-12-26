@@ -114,6 +114,8 @@ BUILTINS = [
     "math.fmod",
     "math.modf",
     "math.ult",
+    "math.random",
+    "math.randomseed",
     "math.floor",
     "math.ceil",
     "utf8.char",
@@ -530,24 +532,27 @@ def lex(a):
     # digit in an identifier is never the start of a number.
     point = raw["."]
 
-    def scan(name, chars):
-        markers = bank("scan." + name, len(chars))
+    # All numeric scan tags are restored before interning and labels.
+    scan_cells = iter(bank("cell", 256))
+
+    def scan(chars):
+        markers = [next(scan_cells) for _ in chars]
         restore.update(rename(markers, chars))
         return markers, [(0, a.change(rename(chars, markers)))]
 
     restore = {}
     hex_digits = [*nums, *(raw[c] for c in "abcdefABCDEF")]
     x, e, p, sign = [[raw[c] for c in group] for group in ("xX", "eE", "pP", "+-")]
-    zero, start_zero = scan("zero", [nums[0]])
-    integer, decimal_digit = scan("integer", nums)
-    fraction, fractional_digit = scan("fraction", [point, *nums])
-    prefix, hex_prefix = scan("hex", x)
-    whole, hex_digit = scan("whole", hex_digits)
-    leading, hex_point = scan("point", [point])
-    suffix, hex_fraction = scan("suffix", [point, *hex_digits])
-    exponent, start_exp = scan("exponent", [*e, *p])
-    exp_sign, polarity = scan("sign", sign)
-    power, exp_digit = scan("power", nums)
+    zero, start_zero = scan([nums[0]])
+    integer, decimal_digit = scan(nums)
+    fraction, fractional_digit = scan([point, *nums])
+    prefix, hex_prefix = scan(x)
+    whole, hex_digit = scan(hex_digits)
+    leading, hex_point = scan([point])
+    suffix, hex_fraction = scan([point, *hex_digits])
+    exponent, start_exp = scan([*e, *p])
+    exp_sign, polarity = scan(sign)
+    power, exp_digit = scan(nums)
     decimal = [*zero, *integer]
     mantissa = [*whole, *suffix]
     pending = [*exponent, *exp_sign]
@@ -664,7 +669,8 @@ def lex(a):
     tailhex = [spelling[c] for c in digits + "abcdefABCDEF"]
     starthex = [raw["x"], raw["X"]]
     once([([starthex], [(0, sub(starthex, "hexStart"))], [raw["0"]], [tailhex])])
-    nibble = bank("hexDigit", 16)
+    # Lowered to bits before any pointer is live.
+    nibble = bank("p", 16)
     once(
         [
             (
@@ -762,7 +768,8 @@ def lex(a):
             ([fractions], [(0, a.change({v: [INTEGERS[0], v] for v in fractions}))]),
         ]
     )
-    tail_digits = bank("decimalDigit", 10)
+    # Numeric suffixes disappear before any heap addresses are used.
+    tail_digits = bank("cell", 10)
     once([([nums], [(0, a.change(rename(nums, tail_digits)))], [[*fractions, *tail_digits]], [])])
     # A trailing group of zeroes does not change the prefix.
     for _ in range(3):

@@ -118,7 +118,7 @@ class Machine:
                 local.extend((inp[1:], [(i - 1, k) for i, k in ops]) for inp, ops in rules)
                 pure.extend(states)
             else:
-                if batch and len(batch) + len(rules) > 96:
+                if batch and len(batch) + len(rules) > 192:
                     flush()
                 batch.extend(rules)
         if batch:
@@ -128,8 +128,8 @@ class Machine:
         # grouping related states, irrespective of how many rules follow.
         branches = dispatch
         dispatch = []
-        for start in range(0, len(branches), 12):
-            choices = branches[start : start + 12]
+        for start in range(0, len(branches), 24):
+            choices = branches[start : start + 24]
             keys = [k for (h, group), actions in choices for k in group]
             dispatch.append((["H", keys], [(0, a.context(choices, visible=visible))]))
         dispatch.insert(0, (["H", pure], [(1, a.context(local, visible=visible))]))

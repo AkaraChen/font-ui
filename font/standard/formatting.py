@@ -18,7 +18,7 @@ def formatting(m, register, promote):
 
     pct = ch("%")
     radices = [ch(c) for c in "oxXu"]
-    convert = [ch(c) for c in "sdicoxXupq"]
+    convert = [ch(c) for c in "sdicoxXupqf"]
     state = [U, text, text]
     for n, c in enumerate(COUNT[:-1]):
         call = ["call", COUNT[n + 1], *([VAL] * n), text, "string.format"]
@@ -28,14 +28,23 @@ def formatting(m, register, promote):
     from lex import BYTES
 
     port, read = register("text", [*BYTES, "close"])
+    # Keep one byte cursor per format fragment. Resume from its
+    # position after each conversion so a nested formatter never
+    # consumes the remainder of an outer format string.
+    move(["fmtScan", U, text], ["print", 3, port["close"], "fmtSeek", 2, 2, 3])
+    r(["fmtSeek", U[1]], ["fmtLiteral"])
+    r(["fmtLiteral"], ["literalByte", "?"], after=read)
+    r(["literalByte", "close"], ["got", empty, "fmtByte"])
+    r(["literalByte", BYTES[37], U[:-1]], ["fmtStart", (3, inc)])
     move(
-        ["fmtScan", U[:-1], text], ["call", COUNT[3], 2, 2, 3, "string.sub", "fmtByte", (2, inc), 3]
+        ["literalByte", BYTES, U[:-1], text, empty],
+        ["fmtLiteral", (3, inc), 4, (2, rename(BYTES, SINGLE))],
     )
-    # Scan one specifier in a single traversal. A run of flags can
-    # be much longer than its maximum legal length. Close the private
-    # byte stream before invoking a converter or raising an error.
-    move(["got", pct, "fmtByte", *state], ["print", 5, port["close"], "fmtSeek", 4, 4, 5, 6])
-    r(["fmtSeek", U[1]], ["fmtStart"])
+    move(
+        ["literalByte", BYTES, U[:-1], text, text],
+        ["new", "pair", (2, rename(BYTES, SINGLE)), 5, "fmtAdd", (3, inc), 4],
+    )
+    move(["fmtAdd", PTR, U, text], ["fmtLiteral", 3, 4, 2])
     r(["fmtSeek", U[2:]], ["fmtSkip", "?", (2, rename(U[2:], U[1:-1]))], after=read)
     r(["fmtSkip", BYTES], ["fmtSeek"])
     r(["fmtSpec", U[:-1]], ["fmtRead", "?", (2, inc)], after=read)
@@ -429,3 +438,100 @@ def formatting(m, register, promote):
     emit(ds, 2, alternate, "true")
     emit(SINGLE, 2, alternate, "false")
     move(["fmtQJoined", PTR, U, text, alternate], ["got", 3, "fmtQuote", 4, 2, 5])
+
+    # Fixed-point decimal output from the signed thousandths record.
+    # Work on the magnitude and apply the sign after rounding so
+    # a negative value rounded to zero still displays its sign.
+    from arithmetic import VALUES
+
+    number = [*SIGNED, *PTR]
+    neg = SIGNED[: -len(U)]
+    magnitude = {v: VALUES[abs(k)] for k, v in VALUES.items()}
+    dp = U[:100]
+    move(
+        ["fmtApply", ch("f"), VAL, "fmtRender", ch("f"), *opts],
+        ["call", COUNT[1], 3, "tonumber", "fmtFixed", 10, 8, 7, 6, 9],
+    )
+    r(
+        ["got", "nil", "fmtFixed", precision, alternate, sign, align, U],
+        ["fmtError", "integerFormat"],
+    )
+    r(["got", number, "fmtFixed", "nil"], ["got", 2, "fmtFixed", U[6]])
+    r(["got", PTR, "fmtFixed", dp], ["read", 2, "fmtFixedKind", 4])
+    r(["got", SIGNED, "fmtFixed", dp], ["fmtSigned", U[0], 2, 4])
+    r(["fmtFixedKind", "decimalValue", SIGNED, SIGNED], ["fmtSigned", 3, 4])
+    # Wide integers held in one word are exactly representable.
+    r(["fmtFixedKind", "wideNumber", PTR, PTR], ["unpackWord", 3, 4, "fmtExact"])
+    r(["digits", *[D] * 6, "fmtExact"], ["packWord", *range(2, 8), "fmtRepack"])
+    r(["got", PTR, "fmtRepack"], ["fmtSigned", U[0], 2])
+    for a, b in [(neg, neg + [U[0]]), ([U[0]], neg)]:
+        r(
+            ["fmtSigned", a, b, dp, alternate, sign],
+            ["fmtRound", (2, magnitude), (3, magnitude), 4, 5, ch("-")],
+        )
+    r(["fmtSigned", U, [*U, *PTR]], ["fmtRound", 2, 3])
+    fixedSign = [*sign, ch("-")]
+    tail = [alternate, fixedSign, align, U]
+    for p, step in enumerate([1000, 100, 10]):
+        digits3 = U[:1000]
+        if p == 0:
+            odd = U[1::2]
+            r(["fmtRound", U[500], odd, U[0]], ["fmtCarry", 3, U[0]])
+        # At a decimal midpoint the binary64 value can lie to
+        # either side. An integer part contributes a whole number of
+        # ulps, so the residue only depends on the fractional digits
+        # and the exponent of the leading bit, not the whole mantissa.
+        if p:
+            for e in range(-1, 11):
+                whole = [U[0]] if e < 0 else U[1 << e : 2 << e]
+                up = []
+                mid = {}
+                for i in range(step // 2, 1000, step):
+                    q = i // step
+                    exp = e if e >= 0 else (i * (1 << 12) // 1000).bit_length() - 13
+                    rem = (i << (52 - exp)) % 1000
+                    if rem > 500 or (rem == 0 and q % 2):
+                        q += 1
+                    if q * step == 1000:
+                        up.append(U[i])
+                    else:
+                        mid[U[i]] = U[q * step]
+                if up:
+                    r(["fmtRound", up, whole, U[p]], ["fmtCarry", 3, 4])
+                r(["fmtRound", list(mid), whole, U[p]], ["fmtRounded", (2, mid), 3, 4])
+        above = []
+        rounded = {}
+        for i, k in enumerate(digits3):
+            q, rem = divmod(i, step)
+            if rem > step // 2 or (rem == step // 2 and q % 2):
+                q += 1
+            if q * step == 1000:
+                above.append(k)
+            else:
+                rounded[k] = U[q * step]
+        r(["fmtRound", above, [*U, *PTR], U[p]], ["fmtCarry", 3, 4])
+        r(["fmtRound", list(rounded), [*U, *PTR], U[p]], ["fmtRounded", (2, rounded), 3, 4])
+    r(["fmtRound", U[:1000], [*U, *PTR], dp[3:]], ["fmtRounded", 2, 3, 4])
+    r(["fmtCarry", [*U, *PTR]], ["add", U[1], 2, "fmtCarried"])
+    r(["got", number, "fmtCarried"], ["fmtRounded", U[0], 2])
+    move(["fmtRounded", U[:1000], number], ["call", COUNT[1], 3, "tostring", "fmtPoint", 2])
+    r(["got", text, "fmtPoint", U, U[0], "false"], ["fmtWhole", 2])
+    for digits_count in range(4):
+        prec = [U[digits_count]] if digits_count < 3 else dp[3:]
+        zeros = {v: U[max(0, j - 3)] for j, v in enumerate(dp)}
+        rendered = {
+            v: [ch("."), *[ch(c) for c in f"{i:03d}"[:digits_count]]]
+            for i, v in enumerate(U[:1000])
+        }
+        r(
+            ["got", text, "fmtPoint", U[:1000], prec, alternate],
+            ["fmtDigits", 2, (4, rendered), "fmtStop", "fmtTrailing", (5, zeros)],
+        )
+    r(["fmtPart", text, "fmtTrailing", U[0]], ["fmtWhole", 2])
+    move(
+        ["fmtPart", text, "fmtTrailing", dp[1:]],
+        ["call", COUNT[2], 4, ch("0"), "string.rep", "fmtZeros", 2],
+    )
+    r(["got", text, "fmtZeros", text], ["concat", 2, 4, "fixedComplete"])
+    r(["got", text, "fixedComplete"], ["fmtWhole", 2])
+    r(["fmtWhole", text, fixedSign, align, U], ["fmtMagnitude", 2, 3, 4, 5, "nil"])

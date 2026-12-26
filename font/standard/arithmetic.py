@@ -133,6 +133,24 @@ def numbers(m, take, register, look, promote):
     )
     r(["sameValue", "matchScale", scales, scales], ["compare", 3, 4])
     r(["different", "matchScale", scales, scales], ["different"])
+    # k * 2^e with odd k and e < 0 is never an integer. When
+    # comparing n to that value both < and <= test n <= floor(k*2^e).
+    # For negative k use ~(~k >> -e) to extend the sign through the shift.
+    from machine import reorder
+
+    reorder_number = reorder(m, *register("target", integers), promote)
+    rounded = rename(ORDERS, ["le", "gt", "le", "gt"])
+    for kind, other in (("decimalHead", PTR), ("decimalTail", ZERO)):
+        r(
+            [kind, dyadic, integers, scales, other, SIGNED, ORDERS],
+            ["lt", 3, ZERO, "dyadicSign", 3, (4, inverse), 6, (7, rounded)],
+        )
+    reorder_number(["got", "true", "dyadicSign", integers, UINT], ["shr", 5, 4, "dyadicFloor"])
+    r(["got", "false", "dyadicSign", integers], ["expandBits", 4, "invertBits", "dyadicInv"])
+    reorder_number(["got", integers, "dyadicInv", UINT], ["shr", 4, 2, "dyadicFlip"])
+    r(["got", integers, "dyadicFlip"], ["expandBits", 2, "invertBits", "dyadicFloor"])
+    for order in ("le", "gt"):
+        r(["got", integers, "dyadicFloor", SIGNED, order], [order, 2, 4])
     # Align a small integer with the fractional bits. The largest
     # supported sum fits in exactly 53 significant bits.
     align = scales[:41]

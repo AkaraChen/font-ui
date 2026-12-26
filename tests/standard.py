@@ -463,20 +463,24 @@ return function() return Text(tostring(n)) end""",
         names = [g for _, g, _ in result["glyphs"]]
         before = names[: names.index("cursor")]
         if name == "all":
-            # The module itself resolved. The nil callee is still pending.
-            # The cursor has consumed ')' and now points to the next statement.
-            assert result["next"] == ["src.name.print", 1396, 62]
-            assert data[1376:1401] == b"math.randomseed()\n  print"
-            assert before[-2:] == ["src.lp", "src.rp"]
-            at = names.index("stopped")
-            assert names[at + 1 : at + 5] == ["call", "argc0", "nil", "firstValue"]
+            # randomseed, both formats and the path print have completed.
+            # The os lookup returned nil. Its field has not been read.
+            assert result["next"] == ["src.dot", 1545, 68]
+            assert data[1543:1553] == b"os.clock()"
+            assert before[-1].startswith("src.id")
+            at = names.index("unsupported.index")
+            assert names[at : at + 3] == ["unsupported.index", "nil", "let"]
         else:
             assert result["next"] == ["src.dot", 187, 12]
             assert data[185:188] == b"io."
             assert before[-1].startswith("src.id")
             at = names.index("unsupported.index")
             assert names[at : at + 3] == ["unsupported.index", "nil", "lvalue"]
-        expected_log = b"\n\tStarting Tests\n" if name == "all" else b""
+        expected_log = (
+            b"\n\tStarting Tests\nrandom seeds: 0, 0\ncurrent path:\n********\n\n"
+            if name == "all"
+            else b""
+        )
         assert bytes.fromhex(result["stdout_hex"]) == expected_log
         assert names.count("constGlobals") == 1
         assert result["assertions_passed"] == result["assertions_failed"] == 0

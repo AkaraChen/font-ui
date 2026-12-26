@@ -171,7 +171,7 @@ def modules(m, register, promote):
     r(["got", "nil", "bitMethod", VAL, VAL], ["raise", "nil"])
     r(["got", PTR, "initStringMeta"], ["new", 2, "__index", "nil", "moduleList", meta])
 
-    slots = [*names, *basic, preload, loaded, "stringAddresses"]
+    slots = [*names, *basic, preload, loaded, "randomSlot", "stringAddresses"]
     stored = {p: "library." + p for p in ENV}
     m.hide(list(stored.values()))
     send = m.a.change({v: [v, ref[p]] for p, v in stored.items()})
@@ -195,7 +195,7 @@ def modules(m, register, promote):
             )
         if slot == meta:
             r(["cached", "?", slot], ["library", SPELL["string"], "initStringMeta"])
-        elif slot == "stringAddresses":
+        elif slot in ["randomSlot", "stringAddresses"]:
             r(["cached", "?", slot], ["moduleList", "nil", slot])
         elif slot in basic:
             r(["cached", "?", slot], ["got", "nil"])

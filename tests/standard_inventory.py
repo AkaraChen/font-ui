@@ -179,6 +179,14 @@ def inventory(workers):
         "total_official_cases": None,
     }
     dump("inventory.json", {**summary, "records": results})
+    # Before the streaming format reader, this whole file exhausted the
+    # shaper at byte 2105, even though smaller isolated cases passed.
+    # Require progress past string.format without treating a subsequent
+    # stop (currently load) as a successful return.
+    control = next(r["whole"] for r in results if r["file"] == "constructs.lua")
+    assert control.get("syntax") == "syntax.valid", control.get("status")
+    assert control["assertions_passed"] >= 25 and control["assertions_failed"] == 0
+    assert control["next"][1] >= 2106, control["next"]
     print(json.dumps(summary))
 
 

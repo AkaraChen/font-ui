@@ -121,6 +121,9 @@ DATA = [
     "rightPad",
     "leftPad",
     "zeroPad",
+    "rndState",
+    "rndSeed",
+    "rndPair",
     "packWide",
     "spread",
     "wideExit",
@@ -412,10 +415,10 @@ def runtime(m):
     choose = ch(tag, selected)
     # The most recent write is the only live tag for an address.
     # A filter exposes one page. Tag order is arbitrary after replacement,
-    # so test up to three other live tags before the requested column.
+    # so test up to four other live tags before the requested column.
     # Only the filter varies between pages. The column selector is
     # temporary and must restore H even for a missing reference.
-    width = 4
+    width = 5
     heads = bank("addressColumn", width)
     select_column = [a.change({"H": h}) for h in heads]
     reset_column = const(heads, "H")
@@ -426,7 +429,7 @@ def runtime(m):
         for k in range(width):
             find.append(([h, *[other] * k, match], [(k + 1, choose), (0, reset_column)]))
         find.append(([h], [(0, reset_column)]))
-    shared = a.classified(find)
+    shared = a.classified(find, expansion=64)
     assert shared
     pages = [
         a.lookup(6, [shared], visible=[*heads, *tag[i : i + width]])
@@ -487,7 +490,11 @@ def runtime(m):
         "rangeBound",
         "wideShift",
         "wideChar",
+        "readRandom",
+        "rndFirst",
+        "rndSecond",
         "wideRep",
+        "fmtFixedKind",
         "boundHigh",
         "entry",
         "pairHead",
@@ -549,6 +556,7 @@ def runtime(m):
         "partType",
         "iterState",
         "subKind",
+        "subChar",
         "rxCompareLeft",
         "rxCompareRight",
         "subCheckValue",
@@ -699,6 +707,9 @@ def runtime(m):
         "fmtClose",
         "fmtStringValue",
         "fmtClipped",
+        "rndLeft",
+        "rndRight",
+        "fmtAdd",
         "fmtJoin",
         "fmtQJoined",
         "addressString",
@@ -747,6 +758,7 @@ def runtime(m):
         "modfPart",
         "subJoin",
         "subJoined",
+        "subKept",
         "subReturn",
         "subWhole",
         "rxBuild",
@@ -1188,6 +1200,9 @@ def runtime(m):
     patterns(m, register, promote, *register("text", [*BYTES, "close"]))
     r(["got", "nil", "basicDot", VAL], ["unsupported.index", 4])
     look(["got", PTR, "basicDot", VAL], ["basicName", 2, 4], [take])
+    from random_words import random_words
+
+    random_words(m, register, promote)
     from strings import wide_repetition
 
     wide_repetition(m, register, promote)
