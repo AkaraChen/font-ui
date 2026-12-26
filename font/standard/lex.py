@@ -15,20 +15,67 @@ END = bank("end", len(FUN))
 IF = bank("if", 16)
 ELSE = bank("else", len(IF))
 FI = bank("fi", len(IF))
+WHILE = bank("while", 8)
+FOR = bank("for", 8)
+LOOP = WHILE + FOR
+BODY = bank("do", len(LOOP))
+NEXT = bank("nextLoop", len(LOOP))
 LIT = bank("str", 192)
 CHAR = bank("char", 95)
+BYTES = [*bank("control", 32), *CHAR, *bank("upperByte", 129)]
+SINGLE = bank("chr", 256)
+TYPES = ["kind." + s for s in ("string", "table", "number", "boolean", "nil", "function")]
 KEY = ["chr" + str(ord(c)) for c in KEYS]
 NUM = bank("num", 128)
 INTEGERS = bank("num", 1280)
 SIGNED = [*reversed(bank("negative", len(INTEGERS) - 1)), *INTEGERS]
-BUILTINS = ["Row", "Column", "Space", "Text", "Action", "tostring", "assert", "table.insert"]
+BUILTINS = [
+    "Row",
+    "Column",
+    "Space",
+    "Text",
+    "Action",
+    "tostring",
+    "assert",
+    "table.insert",
+    "type",
+    "string.len",
+    "string.char",
+    "string.byte",
+    "string.reverse",
+    "string.upper",
+    "string.lower",
+    "string.sub",
+    "string.rep",
+    "math.min",
+    "math.max",
+    "math.abs",
+    "math.floor",
+    "math.ceil",
+    "utf8.char",
+    "ipairs",
+]
 CONSTANTS = ["true", "false", "nil"]
 FIELDS = ["padding", "gap", "radius", "fill", "onClick", "label"]
 STYLES = ["body", "medium", "large", "small", "muted", "title"]
 COLORS = ["tint", "panel", "paper", "shade"]
 WORDS = (
     ["local", "function", "return", "end", "global", "const", "if", "then", "else"]
-    + ["_VERSION", "and", "or", "not", "elseif", "do", "while", "for", "repeat", "until"]
+    + [
+        "_VERSION",
+        "and",
+        "or",
+        "not",
+        "elseif",
+        "do",
+        "while",
+        "for",
+        "repeat",
+        "until",
+        "in",
+        "break",
+        "goto",
+    ]
     + CONSTANTS
     + BUILTINS
     + FIELDS
@@ -44,10 +91,16 @@ TOKENS = [
     *FUN,
     *END,
     *IF,
+    *LOOP,
+    *NEXT,
+    *BODY,
+    "endDo",
+    "blockDo",
     *ELSE,
     *FI,
     *LIT,
-    *KEY,
+    *SINGLE,
+    "emptyString",
     *INTEGERS,
     *WORDS,
     *SYMS.values(),
@@ -123,9 +176,13 @@ def lex(a):
     for i, c in enumerate("\"'"):
         q = raw[c]
         letters = bank(f"quoted{i}.", 95)
+        escaped = f"escape{i}"
         inside = [f"open{i}", *letters]
+        quoted[escaped] = "escape"
         rules.extend(
             [
+                ([chars[:95]], [(0, a.change(rename(chars[:95], letters)))], [escaped], []),
+                ([raw["\\"]], [(0, sub(raw["\\"], escaped))], [inside], []),
                 ([q], [(0, sub(q, "close"))], [inside], []),
                 ([chars[:95]], [(0, a.change(rename(chars[:95], letters)))], [inside], []),
             ]
@@ -141,7 +198,21 @@ def lex(a):
     def literal(s):
         return ("open", *[CHAR[ord(c) - 32] for c in s], "close")
 
-    a.join({literal(s): s for s in STYLES + COLORS} | {literal(k): v for k, v in zip(KEYS, KEY)})
+    # Resolve escapes after finding the closing quote. Only the leading
+    # backslash is escaped, so a quoted backslash cannot escape twice.
+    escapes = dict(zip("abfnrtv\\'\"", [7, 8, 12, 10, 13, 9, 11, 92, 39, 34]))
+    for n in range(256):
+        for width in (1, 2, 3):
+            escapes[str(n).zfill(width)] = n
+        for hi in {format(n // 16, "x"), format(n // 16, "X")}:
+            for lo in {format(n % 16, "x"), format(n % 16, "X")}:
+                escapes["x" + hi + lo] = n
+    a.join({("escape", *[BYTES[ord(c)] for c in s]): BYTES[n] for s, n in sorted(escapes.items())})
+    a.join(
+        {literal(s): s for s in STYLES + COLORS}
+        | {("open", g, "close"): c for g, c in zip(BYTES, SINGLE)}
+        | {("open", "close"): "emptyString"}
+    )
     number(a, "open", LIT)
     # Isolate whole identifiers before forming keyword ligatures.
     first = [raw[c] for c in ascii_letters + "_"]
@@ -201,7 +272,7 @@ def lex(a):
     # Longer numbers leave an adjacent operand, which cannot reduce.
     a.join({tuple(raw[c] for c in str(i)): INTEGERS[i] for i in range(10, len(INTEGERS))})
     change(
-        {g: "bad" for g in [*chars, *tail, "name", "period", "open"]}
+        {g: "bad" for g in [*chars, *tail, "name", "period", "open", "escape"]}
         | {raw[c]: [] for c in " \n\t\r\v\f"}
         | {"comment": []}
         | {
@@ -222,6 +293,8 @@ def lex(a):
     change({"define" + n: ["local", n, "eq", "function"] for n in names})
     number(a, "function", FUN)
     number(a, "if", IF)
+    number(a, "while", WHILE)
+    number(a, "for", FOR)
     # Resolve functions and both kinds of conditional in the same pass.
     # Resolved delimiters disappear from the next pass's projection.
     paired = bank("paired", len(FUN) + len(IF))
@@ -239,12 +312,36 @@ def lex(a):
                 [begin, (1, sub("then", "thenElse")), (2, sub("else", e)), (3, sub("end", f))],
             )
         )
+    resolved = bank("loop", len(LOOP))
+    for head, tag, body, end in zip(LOOP, resolved, BODY, NEXT):
+        pairs.append(
+            ([head, "do", "end"], [(0, sub(head, tag)), (1, sub("do", body)), (2, sub("end", end))])
+        )
+    pairs.append((["do", "end"], [(0, sub("do", "blockDo")), (1, sub("end", "endDo"))]))
     a.context(
         pairs,
-        visible=[*FUN, *IF, "if", "function", "then", "else", "elseif", "end"],
+        visible=[
+            *FUN,
+            *IF,
+            *LOOP,
+            "do",
+            "for",
+            "while",
+            "if",
+            "function",
+            "then",
+            "else",
+            "elseif",
+            "end",
+        ],
         repeat=len(paired),
     )
-    change(rename(paired, FUN + IF) | {"pairedThen": "then"} | dict.fromkeys(IF, "if"))
+    change(
+        rename(resolved, LOOP)
+        | rename(paired, FUN + IF)
+        | {"pairedThen": "then"}
+        | dict.fromkeys(IF, "if")
+    )
     change(rename(TOKENS, SOURCE) | {"boot": ["init", PC]})
 
 

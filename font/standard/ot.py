@@ -120,6 +120,12 @@ class Assembler:
         for rule in rules:
             inputs, actions, *context = rule
             back, ahead = context or ([], [])
+            # A nested dispatch only reads the suffix. Matching it as
+            # lookahead avoids moving the shaper across hidden records
+            # and rewinding to H again for every parent invocation.
+            if inputs[0] == "H" and len(inputs) > 1 and actions and all(i == 0 for i, _ in actions):
+                ahead = [*inputs[1:], *ahead]
+                inputs = inputs[:1]
             if all(isinstance(t, str) for t in [*inputs, *back, *ahead]):
                 exact.append(rule)
                 if len(exact) >= 512:

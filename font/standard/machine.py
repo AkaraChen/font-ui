@@ -47,6 +47,16 @@ class Machine:
                 assert i <= j - 1 < len(lhs), (lhs, rhs)
                 i = j - 1
             cells[i].append(item)
+        # Prefer length-preserving changes when successive constants
+        # can fill otherwise deleted input slots in order.
+        for j in range(len(lhs) - 1, 0, -1):
+            if cells[j]:
+                continue
+            k = j - 1
+            while k and not cells[k]:
+                k -= 1
+            if len(cells[k]) > 1 and isinstance(cells[k][-1], str):
+                cells[j].append(cells[k].pop())
         actions = [(0, k) for k in before]
         for i in reversed(range(len(lhs))):
             values = seq(lhs[i])
@@ -114,6 +124,14 @@ class Machine:
         if batch:
             flush()
         local.append(([pure], [(0, stop)]))
+        # A failed H/state test scans hidden records. Bound that cost by
+        # grouping related states, irrespective of how many rules follow.
+        branches = dispatch
+        dispatch = []
+        for start in range(0, len(branches), 7):
+            choices = branches[start : start + 7]
+            keys = [k for (h, group), actions in choices for k in group]
+            dispatch.append((["H", keys], [(0, a.context(choices, visible=visible))]))
         dispatch.insert(0, (["H", pure], [(1, a.context(local, visible=visible))]))
         tick = a.context(dispatch, visible=visible)
         a.context(

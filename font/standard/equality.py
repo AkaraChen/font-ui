@@ -1,6 +1,6 @@
 """Equality for primitive values, immutable string trees and identities."""
 
-from lex import BUILTINS, CHAR, CONSTANTS, SIGNED
+from lex import BUILTINS, BYTES, CONSTANTS, SIGNED
 from runtime import DATA, FIELDS, NAMES, PTR, STRING, VAL
 
 
@@ -16,6 +16,13 @@ def equality(m, register, text, read_text):
             m.hide(trace)
             r([outcome, op], [trace, "got", value])
 
+    for op in ("lt", "le", "ge", "gt"):
+        r([op, [*PTR, *STRING], [*PTR, *STRING]], ["strings", 2, 3, op])
+        for outcome, order in [("sameValue", 0), ("beforeText", -1), ("afterText", 1)]:
+            holds = {"lt": order < 0, "le": order <= 0, "gt": order > 0, "ge": order >= 0}
+            r([outcome, op], ["got", "true" if holds[op] else "false"])
+    r(["beforeText"], ["different"])
+    r(["afterText"], ["different"])
     for v in [*SIGNED, *CONSTANTS, *BUILTINS, *PTR]:
         r(["compare", v, v], ["sameValue"])
     # Distinct table/closure addresses differ. A string may be a literal,
@@ -35,24 +42,32 @@ def equality(m, register, text, read_text):
     r(["otherType", ropes, DATA, DATA, VAL, PTR], ["strings", 5, 6])
     r(["otherType", DATA, DATA, DATA, VAL, PTR], ["different"])
 
-    left, read_left = register("left", [*CHAR, "close"])
+    left, read_left = register("left", [*BYTES, "close"])
     r(
         ["strings", VAL, VAL],
         ["print", 2, text["close"], "moveText", "print", 3, text["close"], "matchText"],
     )
     r(["moveText"], ["moveByte", "?"], after=read_text)
-    r(["moveByte", CHAR], [(2, left), "moveText"])
+    r(["moveByte", BYTES], [(2, left), "moveText"])
     r(["moveByte", "close"], [left["close"]])
     r(["matchText"], ["nextByte", "?"], after=read_left)
-    r(["nextByte", [*CHAR, "close"]], ["matchByte", "?", 2], after=read_text)
-    for c in CHAR:
+    r(["nextByte", [*BYTES, "close"]], ["matchByte", "?", 2], after=read_text)
+    for c in BYTES:
         r(["matchByte", c, c], ["matchText"])
     r(["matchByte", "close", "close"], ["sameValue"])
     # Always consume both terminators on mismatch, even for empty strings.
-    r(["matchByte", CHAR, CHAR], ["drainLeft", "drainRight", "different"])
-    r(["matchByte", CHAR, "close"], ["drainRight", "different"])
-    r(["matchByte", "close", CHAR], ["drainLeft", "different"])
+    for i, c in enumerate(BYTES):
+        r(
+            ["matchByte", c, BYTES],
+            [
+                "drainLeft",
+                "drainRight",
+                (3, {g: "beforeText" if i < j else "afterText" for j, g in enumerate(BYTES)}),
+            ],
+        )
+    r(["matchByte", BYTES, "close"], ["drainRight", "afterText"])
+    r(["matchByte", "close", BYTES], ["drainLeft", "beforeText"])
     for side, read in [("Left", read_left), ("Right", read_text)]:
         r(["drain" + side], ["discard" + side, "?"], after=read)
-        r(["discard" + side, CHAR], ["drain" + side])
+        r(["discard" + side, BYTES], ["drain" + side])
         r(["discard" + side, "close"], [])

@@ -7,7 +7,7 @@ import itertools
 
 from lex import (
     BUILTINS,
-    CHAR,
+    BYTES,
     COLORS,
     CONSTANTS,
     ELSE,
@@ -24,9 +24,11 @@ from lex import (
     NUM,
     PC,
     SIGNED,
+    SINGLE,
     SOURCE,
     STYLES,
     TOKENS,
+    TYPES,
 )
 from machine import bank, rename
 
@@ -48,7 +50,7 @@ PREC = {
 }
 OP = list(PREC)
 NAMES = [*NAMES, "_VERSION"]
-STRING = [*KEY, *LIT, *STYLES, *COLORS, "luaVersion"]
+STRING = [*SINGLE, "emptyString", *TYPES, *LIT, *STYLES, *COLORS, "luaVersion"]
 VAL = [*PTR, *CONSTANTS, *STRING, *SIGNED, *BUILTINS]
 FALSY = ["false", "nil"]
 TRUTHY = [v for v in VAL if v not in FALSY]
@@ -109,7 +111,22 @@ def runtime(m):
     # A single bus moves selected marks to the stack. Partition by glyph
     # range before comparing exact values so we don't scan the entire
     # source for every alternative.
-    values = list(dict.fromkeys([*DATA, *TOKENS, *CHAR, "close"]))
+    # Keep common payloads in the first few rows. A cursor read scans
+    # the distance back to the head for every candidate row.
+    rare = {*SIGNED, *SINGLE, *LIT}
+    common = [
+        *NAMES,
+        *FIELDS,
+        *CONSTANTS,
+        *BUILTINS,
+        *OP,
+        *LIT[:16],
+        *[t for t in TOKENS if t not in rare],
+        *PTR[:96],
+        *NUM,
+        *KEY,
+    ]
+    values = list(dict.fromkeys([*common, *BYTES, "close", *DATA, *TOKENS]))
     bus = ["bus." + x for x in values]
     m.hide(bus)
     # Factor transfers through a row and column. Only O(sqrt(n))
@@ -131,14 +148,51 @@ def runtime(m):
         copy.append((["H", "?", group], [(0, read)]))
     copy = proj(copy)
     drop = proj([(["H", bus], [(1, const(bus, []))])])
-    peek = at_cursor([(1, a.change({s: ["bus." + v, s] for s, v in zip(SOURCE, TOKENS)}))])
+    # Borrow the source mark in place for one cursor read. Avoid shifting
+    # the complete suffix twice for every lookahead in both parser passes.
+    borrowed = ["bus." + v for v in TOKENS]
+    peek = at_cursor([(1, ch(SOURCE, borrowed))])
+    # The cursor always follows the live stack. Copy its borrowed token
+    # and put it back in the same visit, without another trip to H.
+    borrowed_set = set(borrowed)
+    forward = a.context(
+        [
+            (["?", b], [(0, k) for _, k in ops])
+            for b, ops in zip(bus, transfers)
+            if b in borrowed_set
+        ],
+        visible=["?", *borrowed],
+    )
+    fetch = proj([(["H", "?", borrowed], [(1, forward), (2, ch(borrowed, SOURCE))])])
+
+    advance_op = a.context(
+        [
+            (
+                [PC, SOURCE, SOURCE],
+                [
+                    (2, ch(SOURCE, borrowed)),
+                    (1, a.change({t: [t, PC] for t in SOURCE})),
+                    (0, const([PC], [])),
+                ],
+            )
+        ],
+        visible=[PC, *SOURCE],
+    )
+    advance = proj([(["H", PC], [(1, advance_op)])])
 
     def look(lhs, rhs, before=()):
-        r(lhs, [rhs[0], "?", *rhs[1:]], before, [peek, copy, drop])
+        if before == [take]:
+            r(lhs, [rhs[0], "?", *rhs[1:]], [advance], [fetch])
+        else:
+            r(lhs, [rhs[0], "?", *rhs[1:]], before, [peek, fetch])
 
     # The environment register points to a linked list of lexical bindings.
     # Hidden argument and caller stacks use the same read port.
     def register(prefix, items):
+        # A value produced and consumed in the very same rule can go
+        # directly on the bus. No extra glyph bank or register scan.
+        if prefix in {"target", "result", "parent", "limit", "subject", "otherPtr"}:
+            return {v: "bus." + v for v in items}, [copy, drop]
         marks = [prefix + "." + v for v in items]
         m.hide(marks)
         send = a.change(rename(marks, ["bus." + v for v in items]))
@@ -173,11 +227,8 @@ def runtime(m):
     m.hide(tag, stored)
     mark = a.change(rename(stored, ["bus." + x for x in DATA]))
     back = a.change(rename(["bus." + x for x in DATA], stored))
-    waiting = ["later." + x for x in DATA]
-    delay = ch(stored, waiting)
-    promote_value = proj([(["H", waiting], [(1, ch(waiting, ["bus." + x for x in DATA]))])])
     triple = a.context(
-        [([tag, stored, stored, stored], [(1, mark), (2, delay), (3, delay)])], visible=tag + stored
+        [([tag, stored, stored, stored], [(1, mark), (2, mark), (3, mark)])], visible=tag + stored
     )
 
     retire = const(tag, "retired")
@@ -216,23 +267,16 @@ def runtime(m):
         "entry",
         "writeHead",
         "sizeOf",
+        "classOf",
     ]
+    # Transfer the last marked field and restore it in a single visit.
+    # Work backwards so the next field always faces the open stack slot.
+    drain = [proj([(["H", *[bus] * i], [(i, reverse), (i, back)])]) for i in (3, 2, 1)]
     r(
         ["read", PTR, reads],
-        [3, "?", "?2", "?3"],
+        [3, "?3", "?2", "?"],
         [indirect(False)],
-        [
-            copy,
-            restore,
-            promote_value,
-            promote("?2"),
-            copy,
-            restore,
-            promote_value,
-            promote("?3"),
-            copy,
-            restore,
-        ],
+        [drain[0], promote("?2"), drain[1], promote("?3"), drain[2]],
     )
     # Commit a new record before resuming the continuation. Hidden data is
     # always appended before the live stack, so traversal order is stable.
@@ -256,6 +300,10 @@ def runtime(m):
         "secondValue",
         "ignore",
         "record",
+        "converted",
+        "foldText",
+        "moreChars",
+        "repeatText",
     ]
     r(
         ["allocated", PTR, DATA, DATA, DATA, cont],
@@ -342,7 +390,11 @@ def runtime(m):
     for f, j in zip(FUN, skip):
         r(["atom", f], ["capture", "?", f], after=[remove, j, *getenv])
     r(["capture", ENV, FUN], [(2, env), "new", "closure", 2, 3, "got"])
+    from loops import loops
+
+    loops(m, look, take, jump, remove, env, getenv, register, promote)
     look(["got", VAL], ["post", 2])
+    r(["post", STRING, [*BUILTINS, *PTR]], ["call", COUNT[1], 2, 3], [take])
     r(["post", "lp", VAL], ["arguments", COUNT[0], 3], [take])
     r(["post", "lb", ["Column", "Row"]], ["fields", "nil", 3, NUM[0]], [take])
     from arithmetic import numbers
@@ -351,6 +403,7 @@ def runtime(m):
 
     tables(m, look, take, register, get_target, target, promote, COUNT)
     numbers(m, take, register)
+    r(["post", TOKENS, STRING, "lengthOf"], ["countBytes", 3])
     r(["atom", "not"], ["expr", "negate"], [take])
     r(["post", TOKENS, FALSY, "negate"], ["got", "true"])
     r(["post", TOKENS, TRUTHY, "negate"], ["got", "false"])

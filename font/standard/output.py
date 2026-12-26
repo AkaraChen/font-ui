@@ -2,7 +2,21 @@
 No arithmetic, bindings or instructions leave the font."""
 
 from display import OUT, text_metrics
-from lex import CHAR, COLORS, CONSTANTS, INTEGERS, KEY, KEYS, LIT, NUM, SIGNED, STYLES
+from lex import (
+    BYTES,
+    CHAR,
+    COLORS,
+    CONSTANTS,
+    INTEGERS,
+    KEY,
+    KEYS,
+    LIT,
+    NUM,
+    SIGNED,
+    SINGLE,
+    STYLES,
+    TYPES,
+)
 from machine import rename
 from runtime import ENV, FIELDS, PTR, VAL
 
@@ -64,7 +78,7 @@ def output(m, proj, copy, drop, register):
     r(["attr", VAL, "label"], [bit["label"], "print", 2, "break"])
     # The renderer and equality use one formatter. Buffer printable
     # characters privately so comparison cannot emit layout records.
-    alphabet = [*CHAR, "close"]
+    alphabet = [*BYTES, "close"]
     text, read_text = register("text", alphabet)
     r(["break"], [bit["break"]])
     # Once evaluation has finished, only layout text remains. Project
@@ -74,6 +88,9 @@ def output(m, proj, copy, drop, register):
     from equality import equality
 
     equality(m, register, text, read_text)
+    from strings import library
+
+    library(m, register, text, read_text)
 
     def char(c):
         return text[CHAR[ord(c) - 32]]
@@ -84,10 +101,12 @@ def output(m, proj, copy, drop, register):
     r(["printed", "pair", VAL, VAL, PTR], ["print", 4, "read", 5, "joined"])
     r(["joined", "pair", VAL, VAL], ["print", 3])
     r(["printed", "string", VAL, "nil", PTR], ["print", 3])
-    r(["print", KEY], [(2, rename(KEY, list(map(char, KEYS))))])
-    r(["print", [*SIGNED, *STYLES, *COLORS, *CONSTANTS, "luaVersion"]], ["format", 2])
+    r(["print", SINGLE], [(2, rename(SINGLE, [text[c] for c in BYTES]))])
+    r(["print", "emptyString"], [])
+    r(["print", [*TYPES, *SIGNED, *STYLES, *COLORS, *CONSTANTS, "luaVersion"]], ["format", 2])
     for items, spellings in [
         (SIGNED, map(str, range(1 - len(INTEGERS), len(INTEGERS)))),
+        (TYPES, [s[5:] for s in TYPES]),
         (STYLES, STYLES),
         (COLORS, COLORS),
         (CONSTANTS, CONSTANTS),
@@ -105,19 +124,19 @@ def output(m, proj, copy, drop, register):
     read = a.context(
         [
             (
-                ["letter", CHAR],
+                ["letter", BYTES],
                 [
-                    (1, a.change({g: [g, "letter", "bus." + g] for g in CHAR})),
+                    (1, a.change({g: [g, "letter", "bus." + g] for g in BYTES})),
                     (0, a.change({"letter": []})),
                 ],
             ),
             (["letter", "close"], [(0, a.change({"letter": "bus.close"}))]),
         ],
-        visible=["letter", *CHAR, "close"],
+        visible=["letter", *BYTES, "close"],
     )
     scan = proj([(["H", "letter"], [(1, read)])])
     # Advance across original letters. Drop the bus before reading again.
     r(["letters"], ["byte", "?"], after=[scan, copy, drop])
-    r(["byte", CHAR], [(2, text), "letters"])
+    r(["byte", BYTES], [(2, text), "letters"])
     r(["byte", "close"], [])
     return text_output

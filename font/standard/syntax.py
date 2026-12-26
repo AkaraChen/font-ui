@@ -1,36 +1,64 @@
-"""Small, conservative statement grammar run before evaluation.
+"""Conservative pushdown grammar. Check every arm before executing any.
 
-The validation cursor never reads a value or performs a call. It visits
-both arms, even after a constant condition. Outside this grammar, restart
-the evaluator with an explicit unchecked mark, never a syntax verdict.
+The syntax cursor never reads a value or performs a call. Unsupported
+productions leave an unchecked mark instead of a syntax verdict.
 """
 
 from lex import (
+    BODY,
     BUILTINS,
     COLORS,
     CONSTANTS,
     ELSE,
+    END,
     FI,
+    FIELDS,
+    FOR,
+    FUN,
     IF,
     INTEGERS,
-    KEY,
     LIT,
     NAMES,
+    NEXT,
     PC,
+    SINGLE,
     STYLES,
     TOKENS,
+    WHILE,
 )
 
 
 def syntax(m, look, take, remove, ops):
     r = m.rule
-    names = [*NAMES, "_VERSION", *BUILTINS]
-    literal = [*CONSTANTS, *LIT, *KEY, *INTEGERS, *COLORS, *STYLES]
+    names = [*NAMES, "_VERSION", *BUILTINS, *FIELDS]
+    strings = [*LIT, *SINGLE, "emptyString", *COLORS, *STYLES]
+    literal = [*CONSTANTS, *strings, *INTEGERS]
     then = ["then", "thenElse"]
     alt = ["else", *ELSE]
     end = ["end", *FI]
+    closing = [*alt, *end, *END, *NEXT, "eof", "endDo"]
     blocks = ["inThen", "inElse"]
-    pending = [*blocks, "condition", "initializer", "paren", "argument", "callStatement"]
+    pending = [
+        *blocks,
+        "condition",
+        "initializer",
+        "paren",
+        "argument",
+        "inLoop",
+        "inDo",
+        "inFunc",
+        "loopCondition",
+        "fromExpr",
+        "toExpr",
+        "stepExpr",
+        "iterExpr",
+        "subscript",
+        "stmtIndex",
+        "tableField",
+        "tableKey",
+        "returns",
+        "callStatement",
+    ]
     # Rewind by replacing a hidden origin mark only after removing the
     # validation cursor. No second buffer or shaper call.
     m.start[1] = "validate"
@@ -43,41 +71,151 @@ def syntax(m, look, take, remove, ops):
     r(["checkStmt", ["if", *IF]], ["checkExpr", "condition"], [take])
     r(["checkStmt", alt, "inThen"], ["validate", "inElse"], [take])
     r(["checkStmt", end, blocks], ["validate"], [take])
-    r(["checkStmt", [*alt, *end, "eof"]], ["syntax.error.block"])
+    r(["checkStmt", "blockDo"], ["validate", "inDo"], [take])
+    r(["checkStmt", "endDo", "inDo"], ["validate"], [take])
+    r(["checkStmt", NEXT, "inLoop"], ["validate"], [take])
+    look(["checkStmt", END, "inFunc"], ["tailLiteral"], [take])
+    r(["checkStmt", closing], ["syntax.error.block"])
+    r(["checkStmt", literal], ["syntax.error.statement"])
+    r(["checkStmt", "ls"], ["syntax.error.statement"])
+    r(["checkStmt", WHILE], ["checkExpr", "loopCondition"], [take])
+    look(["checkStmt", FOR], ["forName"], [take])
+    look(["forName", names], ["forSep"], [take])
+    r(["forName", ["gt", "lt", "eq", "eof"]], ["syntax.error.for"])
+    look(["forSep", "comma"], ["iterName"], [take])
+    look(["iterName", names], ["iterSep"], [take])
+    look(["iterSep", "comma"], ["iterName"], [take])
+    for state in ("forSep", "iterSep"):
+        r([state, "in"], ["checkExpr", "iterExpr"], [take])
+        r([state, ["eof", "do", "blockDo", *BODY]], ["syntax.error.for"])
+    r(["forSep", "eq"], ["checkExpr", "fromExpr"], [take])
+    r(["checkStmt", "break", "inLoop"], ["validate", "inLoop"], [take])
+    r(["checkStmt", "break", "main"], ["syntax.error.break"])
     look(["checkStmt", "local"], ["checkLocal"], [take])
     look(["checkLocal", names], ["optionalInit"], [take])
+    r(["checkLocal", ["eq", *closing]], ["syntax.error.local"])
+    look(["optionalInit", "comma"], ["checkLocal"], [take])
     r(["optionalInit", "eq"], ["checkExpr", "initializer"], [take])
     r(["optionalInit", TOKENS], ["checkStmt", 2])
+    look(["checkStmt", "return"], ["returnList"], [take])
+    r(["returnList", closing], ["checkStmt", 2])
+    look(["returnList", "semi"], ["returnEnd"], [take])
+    r(["returnList", TOKENS], ["operand", 2, "returns"])
+    r(["returnEnd", closing], ["checkStmt", 2])
+    r(["returnEnd", names], ["syntax.error.return"])
     look(["checkStmt", names], ["checkName"], [take])
     r(["checkName", "eq"], ["checkExpr", "initializer"], [take])
+    look(["checkName", "dot"], ["memberName"], [take])
+    look(["memberName", names], ["checkName"], [take])
+    r(["checkName", "ls"], ["checkExpr", "stmtIndex"], [take])
+    look(["checkName", "colon"], ["methodName", "callStatement"], [take])
     look(["checkName", "lp"], ["checkArgs", "callStatement"], [take])
+    r(["checkName", strings], ["validate"], [take])
+    r(["checkName", [*closing, *NAMES, "semi"]], ["syntax.error.statement"])
+    look(["methodName", names], ["methodArgs"], [take])
+    look(["methodArgs", "lp"], ["checkArgs"], [take])
+    r(["methodArgs", closing], ["syntax.error.arguments"])
     look(["checkExpr"], ["operand"])
     r(["operand", ["not", "length", "sub"]], ["checkExpr"], [take])
     look(["operand", literal], ["tailLiteral"], [take])
     look(["operand", names], ["tailExpr"], [take])
-    look(["operand", "lb"], ["emptyTable"], [take])
-    look(["emptyTable", "rb"], ["tailLiteral"], [take])
+    look(["operand", FUN], ["paramsOpen"], [take])
+    look(["paramsOpen", "lp"], ["params"], [take])
+    look(["params", names], ["paramSep"], [take])
+    look(["nextParam", names], ["paramSep"], [take])
+    r(["nextParam", "rp"], ["syntax.error.params"])
+    look(["paramSep", "comma"], ["nextParam"], [take])
+    for state in ("params", "paramSep"):
+        r([state, "rp"], ["validate", "inFunc"], [take])
+    for state in ("operand", "tailExpr"):
+        look([state, "lb"], ["fieldList"], [take])
+    look(["fieldList", "rb"], ["tailLiteral"], [take])
+    r(["fieldList", "ls"], ["checkExpr", "tableKey"], [take])
+    look(["fieldList", names], ["fieldPrefix"], [take])
+    r(["fieldPrefix", "eq"], ["checkExpr", "tableField"], [take])
+    r(["fieldPrefix", TOKENS], ["tailExpr", 2, "tableField"])
+    r(["fieldList", TOKENS], ["operand", 2, "tableField"])
+    look(["tailLiteral", "rs", "tableKey"], ["fieldAssign"], [take])
+    r(["fieldAssign", "eq"], ["checkExpr", "tableField"], [take])
+    look(["tailLiteral", ["comma", "semi"], "tableField"], ["fieldList"], [take])
+    look(["tailLiteral", "rb", "tableField"], ["tailLiteral"], [take])
     r(["operand", "lp"], ["checkExpr", "paren"], [take])
     r(
-        ["operand", [*then, *alt, *end, "eof", "rp", "semi", "eq", "equal", "unequal"]],
+        [
+            "operand",
+            [
+                *then,
+                *closing,
+                "rp",
+                "rb",
+                "rs",
+                "comma",
+                "semi",
+                "eq",
+                "equal",
+                "unequal",
+                "lt",
+                "gt",
+                "add",
+                "mul",
+            ],
+        ],
         ["syntax.error.operand"],
     )
     look(["tailExpr", "lp"], ["checkArgs"], [take])
+    look(["tailExpr", strings], ["tailExpr"], [take])
+    look(["tailExpr", "colon"], ["methodName"], [take])
+    look(["tailExpr", "dot"], ["memberExpr"], [take])
+    look(["memberExpr", names], ["tailExpr"], [take])
+    r(["tailExpr", "ls"], ["checkExpr", "subscript"], [take])
+    look(["tailLiteral", "rs", "subscript"], ["tailExpr"], [take])
+    look(["tailLiteral", "rs", "stmtIndex"], ["checkName"], [take])
     r(["checkArgs", "rp"], ["checkedCall"], [take])
     r(["checkArgs", TOKENS], ["operand", 2, "argument"])
     r(["checkedCall", "callStatement"], ["validate"])
     look(["checkedCall"], ["tailExpr"])
     r(["tailExpr", TOKENS], ["tailLiteral", 2])
-    # Validate the shape of // and % even in a skipped arm. The
-    # evaluator has no rules for executing those two operators.
-    r(["tailLiteral", [*ops, "floorDiv", "mod"]], ["checkExpr"], [take])
+    r(["tailLiteral", list(dict.fromkeys([*ops, "floorDiv", "mod"]))], ["checkExpr"], [take])
     r(["tailLiteral", "comma", "argument"], ["checkExpr", "argument"], [take])
     r(["tailLiteral", "rp", "argument"], ["checkedCall"], [take])
     look(["tailLiteral", "rp", "paren"], ["tailExpr"], [take])
+    r(["tailLiteral", "comma", "paren"], ["syntax.error.paren"])
+    r(["tailLiteral", "eof", ["paren", "argument"]], ["syntax.error.paren"])
     r(["tailLiteral", then, "condition"], ["validate", "inThen"], [take])
-    r(["tailLiteral", [*end, *alt, "semi", "eq", "eof"], "condition"], ["syntax.error.then"])
+    r(["tailLiteral", [*closing, "semi", "eq"], "condition"], ["syntax.error.then"])
+    r(["tailLiteral", "comma", "fromExpr"], ["checkExpr", "toExpr"], [take])
+    r(["tailLiteral", "comma", "toExpr"], ["checkExpr", "stepExpr"], [take])
+    r(["tailLiteral", "comma", "iterExpr"], ["checkExpr", "iterExpr"], [take])
+    r(
+        ["tailLiteral", BODY, ["stepExpr", "toExpr", "iterExpr", "loopCondition"]],
+        ["validate", "inLoop"],
+        [take],
+    )
+    for state in ("returns", "initializer"):
+        r(["tailLiteral", "comma", state], ["checkExpr", state], [take])
+    r(["tailLiteral", TOKENS, "returns"], ["returnEnd", 2])
     r(["tailLiteral", TOKENS, "initializer"], ["checkStmt", 2])
-    for state in ["checkStmt", "checkLocal", "checkName", "operand", "tailLiteral", "emptyTable"]:
+    for state in [
+        "checkStmt",
+        "checkLocal",
+        "checkName",
+        "operand",
+        "tailLiteral",
+        "forName",
+        "forSep",
+        "iterName",
+        "iterSep",
+        "methodName",
+        "methodArgs",
+        "paramsOpen",
+        "params",
+        "nextParam",
+        "paramSep",
+        "returnEnd",
+        "fieldAssign",
+        "memberExpr",
+        "memberName",
+    ]:
         r([state, TOKENS], ["abandon"])
     r(["abandon", pending], ["abandon"])
     r(["abandon", "main"], ["syntax.unchecked", "stmt", "main"], after=[remove, reset])
