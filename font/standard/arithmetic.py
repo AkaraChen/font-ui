@@ -13,7 +13,7 @@ ZERO = UINT[0]
 ORDERS = ["lt", "gt", "le", "ge"]
 
 
-def numbers(m, take, register):
+def numbers(m, take, register, look):
     r = m.rule
     low = bank("digit", BASE)
     high = {i: f"high{i + LIMIT // BASE}" for i in range(-LIMIT // BASE, LIMIT // BASE)}
@@ -21,8 +21,20 @@ def numbers(m, take, register):
     units = {g: low[i % BASE] for i, g in VALUES.items()}
     blocks = {g: high[i // BASE] for i, g in VALUES.items()}
     inverse = {g: VALUES[-i] for i, g in VALUES.items()}
+    from runtime import PTR
+
+    look(["post", "decimalPart", UINT], ["decimalLiteral", 3], [take])
+    r(["decimalLiteral", UINT[:1000], UINT], ["new", "decimalValue", 2, 3, "got"], [take])
+    r(
+        ["post", [t for t in TOKENS if t not in ("power", "lp", "ls", "dot")], PTR, "neg"],
+        ["read", 3, "negNumber"],
+    )
+    r(
+        ["negNumber", "decimalValue", SIGNED, SIGNED],
+        ["new", "decimalValue", (3, inverse), (4, inverse), "got"],
+    )
     r(["atom", "sub"], ["expr", "neg"], [take])
-    r(["post", TOKENS, SIGNED, "neg"], ["got", (3, inverse)])
+    r(["post", [t for t in TOKENS if t != "power"], SIGNED, "neg"], ["got", (3, inverse)])
     for op, sign in [("add", 1), ("sub", -1)]:
         a = op + "Low"
         r([op, SIGNED, SIGNED], [a, (2, units), (2, blocks), (3, units), (3, blocks)])
@@ -89,3 +101,84 @@ def numbers(m, take, register):
             ["ordered", ["less", "same", "more"], op],
             ["got", (2, {x: "true" if x in states else "false" for x in ["less", "same", "more"]})],
         )
+
+    from runtime import COUNT, VAL
+
+    negative = SIGNED[: LIMIT - 1]
+    inc = rename(UINT[:-1], UINT[1:])
+    dec = rename(UINT[1:], UINT[:-1])
+    absolute = {g: UINT[abs(n)] for n, g in VALUES.items()}
+    r(["call", COUNT[1], SIGNED, "math.abs"], ["got", (3, absolute)])
+    r(["call", COUNT[1], SIGNED, ["math.ceil", "math.floor", "math.tointeger"]], ["got", 3])
+    r(["call", COUNT[1], SIGNED, "math.type"], ["got", "kind.integer"])
+    r(["call", COUNT[1], PTR, "math.type"], ["read", 3, "numberType"])
+    r(["numberType", "decimalValue", SIGNED, SIGNED], ["got", "kind.float"])
+    r(["call", COUNT[1], VAL, "math.type"], ["got", "nil"])
+    save, fetch = register("limit", SIGNED)
+    for name, cmp in [("math.min", "le"), ("math.max", "ge")]:
+        r(["call", COUNT[1], SIGNED, name], ["got", 3])
+        for i in range(2, len(COUNT)):
+            r(
+                ["call", COUNT[i], *([SIGNED] * i), name],
+                [cmp, 3, (3, save), 4, "choose", COUNT[i - 1], "?", 4, *range(5, 5 + i - 2), name],
+                after=fetch,
+            )
+    for truth, j in [("true", 6), ("false", 5)]:
+        r(["got", truth, "choose", COUNT, SIGNED, SIGNED], ["call", 4, j])
+
+    # Work with magnitudes. For opposite signs a non-zero remainder
+    # requires the next lower quotient. Lua's remainder follows the divisor.
+    for op in ("floorDiv", "mod", "divide"):
+        for i, d in enumerate([UINT[1:], negative]):
+            for j, n in enumerate([UINT, negative]):
+                r(
+                    [op, d, n],
+                    [
+                        "quotient",
+                        (2, absolute),
+                        (3, absolute),
+                        ZERO,
+                        op,
+                        "down" if i != j else "up",
+                        "minus" if i else "positive",
+                    ],
+                )
+        r([op, ZERO, SIGNED], ["runtime.error.zero"])
+    r(["quotient", UINT[1], UINT, ZERO], ["divided", ZERO, UINT[1], 3])
+    r(
+        ["quotient", UINT, UINT, UINT],
+        ["sub", 2, (2, save), 3, "quotientStep", "?", 3, 4],
+        after=fetch,
+    )
+    r(["got", negative, "quotientStep", UINT, UINT, UINT], ["remainder", 4, 5, 6])
+    r(["remainder", UINT, UINT, UINT], ["divided", "?", 2, (3, save), 4], after=fetch)
+    r(
+        ["got", UINT, "quotientStep", UINT, UINT, UINT[:-1]],
+        ["quotient", "?", 2, (4, save), (6, inc)],
+        after=fetch,
+    )
+    signs = ["minus", "positive"]
+    r(["divided", UINT, UINT, UINT, "floorDiv", "up", signs], ["got", 4])
+    r(["divided", ZERO, UINT, UINT, "floorDiv", "down", signs], ["got", (4, inverse)])
+    r(
+        ["divided", UINT[1:], UINT, UINT[:-1], "floorDiv", "down", signs],
+        ["got", (4, {n: inverse[v] for n, v in inc.items()})],
+    )
+    r(["divided", ZERO, UINT, UINT, "divide", "up", signs], ["got", 4])
+    r(["divided", ZERO, UINT, UINT, "divide", "down", signs], ["got", (4, inverse)])
+    r(["divided", ZERO, UINT, UINT, "mod", ["up", "down"], signs], ["got", ZERO])
+    r(["divided", UINT, UINT, UINT, "mod", "up"], ["remainderSign", 2])
+    r(["divided", UINT, UINT, UINT, "mod", "down"], ["sub", 2, 3, "adjustMod"])
+    r(["got", UINT, "adjustMod"], ["remainderSign", 2])
+    r(["remainderSign", UINT, "minus"], ["got", (2, inverse)])
+    r(["remainderSign", UINT, "positive"], ["got", 2])
+
+    r(["power", ZERO, SIGNED], ["got", UINT[1]])
+    r(["power", UINT[1:], SIGNED], ["powerStep", UINT[1], 2, 3])
+    r(["powerStep", SIGNED, ZERO, SIGNED], ["got", 2])
+    r(
+        ["powerStep", SIGNED, UINT[1:], SIGNED],
+        ["mul", "?", 2, "againPower", (3, dec), 4, (4, save)],
+        after=fetch,
+    )
+    r(["got", SIGNED, "againPower"], ["powerStep", 2])

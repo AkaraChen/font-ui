@@ -48,8 +48,14 @@ def shape(data, features=None, font=FONT):
     result["trace"] = [g for g in names if g.startswith(("compare.", "assert.", "if")) and "." in g]
     result["assertions_passed"] = names.count("assert.pass")
     result["assertions_failed"] = names.count("assert.fail")
+    result["stdout_hex"] = bytes(int(g[4:]) for g in names if g.startswith("log.")).hex()
+    result["error"] = next(
+        (g for g in names if g.startswith(("runtime.error.", "unsupported."))), None
+    )
     if result["syntax"].startswith("syntax.error."):
         result["status"] = "syntax-rejected"
+    elif (result["error"] or "").startswith("runtime.error."):
+        result["status"] = "runtime-error"
     elif result["assertions_failed"]:
         result["status"] = "assertion-failed"
     elif "chunk.done" in names:
@@ -391,19 +397,30 @@ return function() return Text(tostring(n)) end""",
     assert sum(a != b for a, b in zip(suite, mismatch, strict=True)) == 1
     other = shape(mismatch)
     for name, data, result, decision, pos, line, prefix in [
-        ("all", suite, entry, ["compare.unequal.false", "if0.false.skip"], 315, 18, b"_G"),
+        (
+            "all",
+            suite,
+            entry,
+            ["compare.unequal.false", "if0.false.skip", "if1.false.skip", "if2.false.else"],
+            1380,
+            61,
+            b"math",
+        ),
         ("mismatch", mismatch, other, ["compare.unequal.true", "if0.true.then"], 187, 12, b"io"),
     ]:
         assert result["trace"] == decision and result["status"] == "incomplete"
         assert result["next"] == ["src.dot", pos, line]
-        assert data[pos - 2 : pos + 1] == prefix + b"."
-        # Verify the runtime consumed the base identifier and reached
-        # assignment dispatch. Lexing a later token is insufficient.
+        assert data[pos - len(prefix) : pos + 1] == prefix + b"."
         names = [g for _, g, _ in result["glyphs"]]
-        base = names[names.index("cursor") - 1]
-        assert base.startswith("src.id")
-        at = names.index("stopped")
-        assert names[at : at + 5] == ["stopped", "find", "nil", "load", base[4:]]
+        assert names[names.index("cursor") - 1].startswith("src.id")
+        at = names.index("unsupported.index")
+        assert names[at : at + 3] == [
+            "unsupported.index",
+            "nil",
+            "firstValue" if name == "all" else "lvalue",
+        ]
+        expected_log = b"\n\tStarting Tests\n" if name == "all" else b""
+        assert bytes.fromhex(result["stdout_hex"]) == expected_log
         assert names.count("constGlobals") == 1
         assert result["assertions_passed"] == result["assertions_failed"] == 0
         dump(name + ".json", result)

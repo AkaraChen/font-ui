@@ -54,7 +54,17 @@ def tables(m, look, take, register, get_target, target, promote, argc):
     r(["indexed", keys, PTR], ["read", "?", "array", 2, (3, target)], after=get_target)
     r(["atom", "length"], ["expr", "lengthOf"], [take])
     r(["post", TOKENS, PTR, "lengthOf"], ["read", 3, "sizeOf", 3])
-    r(["sizeOf", "table", ENV, INT, PTR], ["got", 4])
+    r(["call", argc[2], VAL, PTR, "rawget"], ["indexed", 3, 4])
+    r(["call", argc[3], VAL, VAL, PTR, "rawset"], ["writeIndex", 3, 4, 5, "got", 5])
+    r(["call", argc[2], VAL, VAL, "rawequal"], ["equal", 3, 4])
+    r(["call", argc[1], PTR, "rawlen"], ["read", 3, "sizeOf", 3])
+    r(["sizeOf", "table", ENV, INT, PTR], ["tableLength", 4, 5])
+    r(["tableLength", INT[0], PTR], ["got", INT[0]])
+    r(
+        ["tableLength", INT[1:], PTR],
+        ["indexed", 2, "?", "lastIndex", 2, 3, (3, target)],
+        after=get_target,
+    )
     r(["sizeOf", ["string", "pair"], VAL, VAL, PTR], ["countBytes", 5])
     r(["array", "table", ENV, INT], ["seekEntry", 3])
     r(["seekEntry", "nil", keys], ["got", "nil"])

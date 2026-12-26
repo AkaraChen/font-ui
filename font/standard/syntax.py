@@ -18,25 +18,28 @@ from lex import (
     IF,
     INTEGERS,
     LIT,
+    METHODS,
     NAMES,
     NEXT,
     PC,
+    REPEAT,
     SINGLE,
     STYLES,
     TOKENS,
+    UNTIL,
     WHILE,
 )
 
 
 def syntax(m, look, take, remove, ops):
     r = m.rule
-    names = [*NAMES, "_VERSION", *BUILTINS, *FIELDS]
+    names = [*NAMES, "_VERSION", "_G", *BUILTINS, *FIELDS]
     strings = [*LIT, *SINGLE, "emptyString", *COLORS, *STYLES]
     literal = [*CONSTANTS, *strings, *INTEGERS]
     then = ["then", "thenElse"]
     alt = ["else", *ELSE]
     end = ["end", *FI]
-    closing = [*alt, *end, *END, *NEXT, "eof", "endDo"]
+    closing = [*UNTIL, *alt, *end, *END, *NEXT, "eof", "endDo"]
     blocks = ["inThen", "inElse"]
     pending = [
         *blocks,
@@ -45,6 +48,8 @@ def syntax(m, look, take, remove, ops):
         "paren",
         "argument",
         "inLoop",
+        "inRepeat",
+        "untilCond",
         "inDo",
         "inFunc",
         "loopCondition",
@@ -75,6 +80,8 @@ def syntax(m, look, take, remove, ops):
     r(["checkStmt", "endDo", "inDo"], ["validate"], [take])
     r(["checkStmt", NEXT, "inLoop"], ["validate"], [take])
     look(["checkStmt", END, "inFunc"], ["tailLiteral"], [take])
+    r(["checkStmt", REPEAT], ["validate", "inRepeat"], [take])
+    r(["checkStmt", UNTIL, "inRepeat"], ["checkExpr", "untilCond"], [take])
     r(["checkStmt", closing], ["syntax.error.block"])
     r(["checkStmt", literal], ["syntax.error.statement"])
     r(["checkStmt", "ls"], ["syntax.error.statement"])
@@ -101,6 +108,9 @@ def syntax(m, look, take, remove, ops):
     r(["returnList", closing], ["checkStmt", 2])
     look(["returnList", "semi"], ["returnEnd"], [take])
     r(["returnList", TOKENS], ["operand", 2, "returns"])
+    look(["returnEnd", "semi"], ["returnFinal"], [take])
+    r(["returnFinal", closing], ["checkStmt", 2])
+    r(["returnFinal", TOKENS], ["syntax.error.return"])
     r(["returnEnd", closing], ["checkStmt", 2])
     r(["returnEnd", names], ["syntax.error.return"])
     look(["checkStmt", names], ["checkName"], [take])
@@ -164,6 +174,7 @@ def syntax(m, look, take, remove, ops):
     )
     look(["tailExpr", "lp"], ["checkArgs"], [take])
     look(["tailExpr", strings], ["tailExpr"], [take])
+    look(["tailExpr", list(METHODS)], ["methodArgs"], [take])
     look(["tailExpr", "colon"], ["methodName"], [take])
     look(["tailExpr", "dot"], ["memberExpr"], [take])
     look(["memberExpr", names], ["tailExpr"], [take])
@@ -175,6 +186,8 @@ def syntax(m, look, take, remove, ops):
     r(["checkedCall", "callStatement"], ["validate"])
     look(["checkedCall"], ["tailExpr"])
     r(["tailExpr", TOKENS], ["tailLiteral", 2])
+    look(["tailLiteral", ["decimalPart", "widePart"]], ["fractionDigits"], [take])
+    look(["fractionDigits", INTEGERS], ["tailLiteral"], [take])
     r(["tailLiteral", list(dict.fromkeys([*ops, "floorDiv", "mod"]))], ["checkExpr"], [take])
     r(["tailLiteral", "comma", "argument"], ["checkExpr", "argument"], [take])
     r(["tailLiteral", "rp", "argument"], ["checkedCall"], [take])
@@ -194,6 +207,7 @@ def syntax(m, look, take, remove, ops):
     for state in ("returns", "initializer"):
         r(["tailLiteral", "comma", state], ["checkExpr", state], [take])
     r(["tailLiteral", TOKENS, "returns"], ["returnEnd", 2])
+    r(["tailLiteral", TOKENS, "untilCond"], ["checkStmt", 2])
     r(["tailLiteral", TOKENS, "initializer"], ["checkStmt", 2])
     for state in [
         "checkStmt",

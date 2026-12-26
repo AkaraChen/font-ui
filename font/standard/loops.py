@@ -169,3 +169,19 @@ def loops(m, look, take, jump, remove, env, getenv, register, promote):
                 after=[remove, leave, *getenv],
             )
     r(["escapeLoop", "block", ENV], ["escapeLoop"])
+
+    # The until expression sees locals from the current repeat body.
+    from lex import REPEAT, TOKENS, UNTIL
+    from runtime import OP
+
+    terminal = [t for t in TOKENS if t not in [*OP, "lp", "dot", "ls"]]
+    r(["statement", REPEAT], ["scope", "?", "retry", 2], [take], getenv)
+    r(["statement", UNTIL, "block", ENV, "retry"], ["expr", "untilTest", 4], [take])
+    r(["post", terminal, TRUTHY, "untilTest", ENV, REPEAT], ["leave", "?", 5], after=getenv)
+    for start, back in zip(REPEAT, jump(REPEAT)):
+        r(
+            ["post", terminal, FALSY, "untilTest", ENV, start],
+            ["repeatBack", "?", 5, start],
+            after=[remove, back, *getenv],
+        )
+    r(["repeatBack", ENV, ENV, REPEAT], ["scope", 3, "retry", 4])

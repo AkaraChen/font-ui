@@ -10,7 +10,7 @@ ZERO, ONE = UINT[:2]
 STRINGLIKE = [*STRING, *PTR]
 
 
-def library(m, register, text, read_text):
+def library(m, register, text, read_text, promote):
     r = m.rule
     argc = COUNT
     neg = SIGNED[: -len(UINT)]
@@ -31,10 +31,19 @@ def library(m, register, text, read_text):
         ("closure", "function"),
         ("table", "table"),
         ("pair", "string"),
+        ("repetition", "string"),
+        ("decimalValue", "number"),
         ("string", "string"),
     ]:
         r(["classOf", kind, DATA, DATA], ["got", "kind." + tag])
 
+    subject, read_subject = register("subject", STRINGLIKE)
+    r(["call", argc[1], PTR, "string.len"], ["read", 3, "sizeOf", 3])
+    r(
+        ["sizeOf", "repetition", UINT, STRINGLIKE, PTR],
+        ["countBytes", "?", "multiplyLength", 3, (4, subject)],
+        after=read_subject,
+    )
     r(["call", argc[1], STRINGLIKE, "string.len"], ["countBytes", 3])
     r(["countBytes", STRINGLIKE], ["print", 2, text["close"], "countNext", ZERO])
     r(["countNext"], ["countByte", "?"], after=read_text)
@@ -51,7 +60,6 @@ def library(m, register, text, read_text):
     r(["call", argc[2], SIGNED, STRINGLIKE, "string.sub"], ["range", UINT[-1], 3, 4, "string.sub"])
     r(["call", argc[2], SIGNED, STRINGLIKE, "string.byte"], ["range", 3, 3, 4, "string.byte"])
     r(["call", argc[1], STRINGLIKE, "string.byte"], ["range", ONE, ONE, 3, "string.byte"])
-    subject, read_subject = register("subject", STRINGLIKE)
     for i, ends in enumerate([UINT, neg]):
         for j, starts in enumerate([UINT, neg]):
             counter = f"range{i}{j}"
@@ -122,10 +130,36 @@ def library(m, register, text, read_text):
     )
     r(["converted", PTR], ["convert", 2])
 
-    r(["call", argc[2], SIGNED, STRINGLIKE, "string.rep"], ["repeatText", EMPTY, 3, 4])
+    # A repetition retains the original byte sequence once. Length
+    # only needs a single walk, even when the subject is itself a rope.
+    r(["call", argc[2], [ZERO, *neg], STRINGLIKE, "string.rep"], ["got", EMPTY])
+    r(["call", argc[2], UINT[1:], STRINGLIKE, "string.rep"], ["new", "repetition", 3, 4, "got"])
+    r(["printed", "repetition", UINT, STRINGLIKE, PTR], ["emitCopies", 3, 4])
+    r(["emitCopies", ZERO, STRINGLIKE], [])
+    r(
+        ["emitCopies", UINT[1:], STRINGLIKE],
+        ["print", "?", "emitCopies", (2, dec), 3, (3, subject)],
+        after=read_subject,
+    )
     r(["repeatText", STRINGLIKE, [*neg, ZERO], STRINGLIKE], ["got", 2])
     r(
         ["repeatText", STRINGLIKE, UINT[1:], STRINGLIKE],
         ["new", "pair", "?", 2, "repeatText", (3, dec), 4, (4, subject)],
         after=read_subject,
+    )
+
+    # Keep one copy of the word at the head. Append separator + word
+    # for each further occurrence. An empty word still emits separators.
+    r(["call", argc[3], STRINGLIKE, [ZERO, *neg], STRINGLIKE, "string.rep"], ["got", EMPTY])
+    r(["call", argc[3], STRINGLIKE, ONE, STRINGLIKE, "string.rep"], ["got", 5])
+    r(
+        ["call", argc[3], STRINGLIKE, UINT[2:], STRINGLIKE, "string.rep"],
+        ["new", "pair", "?", 3, "separated", (4, dec), 5, (5, subject)],
+        after=read_subject,
+    )
+    unit, read_unit = register("sliceUnit", PTR)
+    r(
+        ["separated", PTR, UINT, STRINGLIKE],
+        ["repeatText", "?", (2, unit), 3, "?2", (4, subject)],
+        after=[*read_subject, promote("?2"), *read_unit],
     )

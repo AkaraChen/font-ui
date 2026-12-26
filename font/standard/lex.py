@@ -12,7 +12,9 @@ KEYS = ascii_letters + digits
 NAMES = bank("id", 32)
 FUN = bank("fn", 16)
 END = bank("end", len(FUN))
-IF = bank("if", 16)
+IF = bank("if", 24)
+REPEAT = bank("repeat", 8)
+UNTIL = bank("until", len(REPEAT))
 ELSE = bank("else", len(IF))
 FI = bank("fi", len(IF))
 WHILE = bank("while", 8)
@@ -24,7 +26,10 @@ LIT = bank("str", 192)
 CHAR = bank("char", 95)
 BYTES = [*bank("control", 32), *CHAR, *bank("upperByte", 129)]
 SINGLE = bank("chr", 256)
-TYPES = ["kind." + s for s in ("string", "table", "number", "boolean", "nil", "function")]
+TYPES = [
+    "kind." + s
+    for s in ("string", "table", "number", "boolean", "nil", "function", "integer", "float")
+]
 KEY = ["chr" + str(ord(c)) for c in KEYS]
 NUM = bank("num", 128)
 INTEGERS = bank("num", 1280)
@@ -38,6 +43,12 @@ BUILTINS = [
     "tostring",
     "assert",
     "table.insert",
+    "table.unpack",
+    "rawget",
+    "rawset",
+    "rawequal",
+    "rawlen",
+    "print",
     "type",
     "string.len",
     "string.char",
@@ -54,7 +65,10 @@ BUILTINS = [
     "math.ceil",
     "utf8.char",
     "ipairs",
+    "math.type",
+    "math.tointeger",
 ]
+METHODS = {"method." + s: s for s in BUILTINS if s.startswith("string.")}
 CONSTANTS = ["true", "false", "nil"]
 FIELDS = ["padding", "gap", "radius", "fill", "onClick", "label"]
 STYLES = ["body", "medium", "large", "small", "muted", "title"]
@@ -76,6 +90,7 @@ WORDS = (
         "break",
         "goto",
     ]
+    + ["_G"]
     + CONSTANTS
     + BUILTINS
     + FIELDS
@@ -91,6 +106,9 @@ TOKENS = [
     *FUN,
     *END,
     *IF,
+    *REPEAT,
+    *UNTIL,
+    *METHODS,
     *LOOP,
     *NEXT,
     *BODY,
@@ -118,7 +136,11 @@ TOKENS = [
     "length",
     "colon",
     "floorDiv",
+    "decimalPart",
+    "widePart",
     "mod",
+    "power",
+    "divide",
     "eof",
     "bad",
 ]
@@ -188,12 +210,45 @@ def lex(a):
             ]
         )
         quoted.update(rename(letters, CHAR))
+    # Bounded long brackets. While inside, quotes and comment starts
+    # are ordinary bytes. Delimiters with different levels cannot close it.
+    for depth in range(3):
+        stop = [raw["]"], *[raw["="]] * depth, raw["]"]]
+        for comment in (True, False):
+            tag = f"long{depth}.{int(comment)}"
+            letters = bank(tag + ".", len(chars)) if not comment else [tag + "Body"] * len(chars)
+            group = [tag, *letters]
+
+            def delimiter(seq, last):
+                return [
+                    (i, sub(g, last if i == len(seq) - 1 else "longTrim"))
+                    for i, g in enumerate(seq)
+                ]
+
+            rules.append((stop, delimiter(stop, "longTrim" if comment else "close"), [group], []))
+            rules.append(([chars], [(0, a.change(rename(chars, letters)))], [group], []))
+            quoted[tag] = "longTrim" if comment else "open"
+            quoted.update(
+                rename(
+                    letters,
+                    ["longTrim"] * len(chars) if comment else [BYTES[ord(c)] for c in CHARS],
+                )
+            )
+    for depth in range(3):
+        for comment in (True, False):
+            head = ([raw["-"], raw["-"]] if comment else []) + [
+                raw["["],
+                *[raw["="]] * depth,
+                raw["["],
+            ]
+            rules.append((head, delimiter(head, f"long{depth}.{int(comment)}")))
     rules.append(([raw["-"]], [(0, sub(raw["-"], "comment"))], [], [raw["-"]]))
     for i, c in enumerate("\"'"):
         rules.append(([raw[c]], [(0, sub(raw[c], f"open{i}"))]))
         quoted[f"open{i}"] = "open"
     once(rules)
     change(quoted)
+    change({"longTrim": []})
 
     def literal(s):
         return ("open", *[CHAR[ord(c) - 32] for c in s], "close")
@@ -232,6 +287,7 @@ def lex(a):
         lib, name = s.split(".")
         return (*symbol(lib), raw["."], *symbol(name))
 
+    a.join({(raw[":"], *symbol(name.split(".")[1])): method for method, name in METHODS.items()})
     a.join({word(s): s for s in WORDS})
     change({g: ["name", t] for g, t in zip(first, tail)})
     a.join(
@@ -269,8 +325,24 @@ def lex(a):
         | {"field." + k: k for k in FIELDS}
     )
     intern(a, tail + ["period"])
-    # Longer numbers leave an adjacent operand, which cannot reduce.
+    # Convert up to three decimal places to thousandths. Keep longer
+    # fractions out of this representation instead of silently rounding.
+    fractions = bank("fraction", 1000)
+    a.join(
+        {
+            (raw["."], *[raw[c] for c in str(n).zfill(w)]): fractions[n * 10 ** (3 - w)]
+            for w in (1, 2, 3)
+            for n in range(10**w)
+        }
+    )
+    change({g: ["decimalPart", INTEGERS[i]] for i, g in enumerate(fractions)})
+    once([([nums[0]], [], [nums], []), ([nums[0]], [(0, sub(nums[0], "trimZero"))], [], [nums])])
+    change({"trimZero": []})
     a.join({tuple(raw[c] for c in str(i)): INTEGERS[i] for i in range(10, len(INTEGERS))})
+    change(rename(nums, NUM[:10]))
+    # Preserve the boundary between a numeric overflow and a second
+    # statement. This happens before whitespace disappears.
+    once([([INTEGERS], [(0, a.change({g: ["widePart", g] for g in INTEGERS}))], [INTEGERS], [])])
     change(
         {g: "bad" for g in [*chars, *tail, "name", "period", "open", "escape"]}
         | {raw[c]: [] for c in " \n\t\r\v\f"}
@@ -278,6 +350,8 @@ def lex(a):
         | {
             raw["."]: "dot",
             raw["%"]: "mod",
+            raw["^"]: "power",
+            raw["/"]: "divide",
             raw["["]: "ls",
             raw["]"]: "rs",
             raw["#"]: "length",
@@ -288,11 +362,26 @@ def lex(a):
     )
     # Normalize the declaration sugar, then number definitions by source
     # order. A filtered innermost-pair pass identifies matching ends.
-    names = [*NAMES, "_VERSION"]
+    names = [*NAMES, "_VERSION", "_G"]
     a.join({("local", "function", n): "define" + n for n in names})
     change({"define" + n: ["local", n, "eq", "function"] for n in names})
     number(a, "function", FUN)
-    number(a, "if", IF)
+    # An elseif is a nested if in the previous else scope. Delay its
+    # extra closing end until the original inner arm has been paired.
+    number(a, "if", IF[:16])
+    number(a, "elseif", IF[16:])
+    change({i: ["else", i] for i in IF[16:]})
+    number(a, "repeat", REPEAT)
+    fixed = bank("repeatHead", len(REPEAT))
+    a.context(
+        [
+            ([h, "until"], [(0, sub(h, f)), (1, sub("until", u))])
+            for h, f, u in zip(REPEAT, fixed, UNTIL)
+        ],
+        visible=[*REPEAT, "until"],
+        repeat=len(REPEAT),
+    )
+    change(rename(fixed, REPEAT))
     number(a, "while", WHILE)
     number(a, "for", FOR)
     # Resolve functions and both kinds of conditional in the same pass.
@@ -303,13 +392,12 @@ def lex(a):
     ]
     for i, p, e, f in zip(IF, paired[len(FUN) :], ELSE, FI):
         begin = (0, sub(i, p))
-        pairs.append(
-            ([i, "then", "end"], [begin, (1, sub("then", "pairedThen")), (2, sub("end", f))])
-        )
+        finish = sub("end", [f, "end"] if i in IF[16:] else f)
+        pairs.append(([i, "then", "end"], [begin, (1, sub("then", "pairedThen")), (2, finish)]))
         pairs.append(
             (
                 [i, "then", "else", "end"],
-                [begin, (1, sub("then", "thenElse")), (2, sub("else", e)), (3, sub("end", f))],
+                [begin, (1, sub("then", "thenElse")), (2, sub("else", e)), (3, finish)],
             )
         )
     resolved = bank("loop", len(LOOP))

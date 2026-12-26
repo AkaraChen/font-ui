@@ -14,6 +14,7 @@ def logic(m, look, take, skip, remove):
     look(["skipAtom", [*STRING, *CONSTANTS, *SIGNED, *NAMES, *BUILTINS]], ["skipMore"], [take])
     for f, jump in zip(FUN, skip):
         look(["skipAtom", f], ["skipMore"], [remove, jump])
+    look(["skipMore", "decimalPart"], ["skipAtom"], [take])
     look(["skipMore", "dot"], ["skipName"], [take])
     look(["skipName", NAMES], ["skipMore"], [take])
     for left, right in [("lp", "rp"), ("lb", "rb"), ("ls", "rs")]:

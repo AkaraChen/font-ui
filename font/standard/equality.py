@@ -4,7 +4,8 @@ from lex import BUILTINS, BYTES, CONSTANTS, SIGNED
 from runtime import DATA, FIELDS, NAMES, PTR, STRING, VAL
 
 
-def equality(m, register, text, read_text):
+def equality(m, register, text, read_text, promote):
+    limb, read_limb = register("orderLimb", SIGNED)
     r = m.rule
     # Operands are in reverse order after reduction. Keep the operator
     # until both values have been compared, including the final byte.
@@ -16,6 +17,49 @@ def equality(m, register, text, read_text):
             m.hide(trace)
             r([outcome, op], [trace, "got", value])
 
+    other, get_other = register("otherPtr", PTR)
+    value, read_value = register("limit", SIGNED)
+    from lex import NUM
+
+    zero = NUM[0]
+    # Compare decimal limbs numerically, aligning an integer with a
+    # zero fractional part. String pointers keep the byte comparison path.
+    for v in [*SIGNED, *CONSTANTS, *BUILTINS, *PTR]:
+        r(["compare", v, v], ["sameValue"])
+    for op in ["lt", "le", "ge", "gt", "compare"]:
+        if op != "compare":
+            inverse = {"lt": "gt", "gt": "lt", "le": "ge", "ge": "le"}[op]
+            r([op, PTR, [*PTR, *SIGNED]], ["read", 2, "decimalHead", 2, 3, op])
+            r(
+                ["decimalHead", ["pair", "string", "repetition"], DATA, DATA, PTR, PTR, op],
+                ["strings", 5, 6, op],
+            )
+            r(
+                ["decimalHead", "decimalValue", SIGNED, SIGNED, PTR, PTR, op],
+                ["read", "?", "decimalTail", 3, 4, (6, other), inverse],
+                after=get_other,
+            )
+            r(
+                ["decimalHead", "decimalValue", SIGNED, SIGNED, PTR, SIGNED, op],
+                ["decimalOrder", zero, "?", 3, 4, (6, value), inverse],
+                after=read_value,
+            )
+        r(
+            [op, SIGNED, PTR],
+            ["read", "?", "decimalTail", zero, 2, (3, other), op if op == "compare" else inverse],
+            after=get_other,
+        )
+        r(
+            ["decimalTail", "decimalValue", SIGNED, SIGNED, SIGNED, SIGNED, op],
+            ["decimalOrder", 3, 4, 5, 6, op],
+        )
+        r(["sameValue", "checkLimbs", SIGNED, SIGNED, SIGNED, SIGNED, op], [op, 3, 5])
+        r(["different", "checkLimbs", SIGNED, SIGNED, SIGNED, SIGNED, op], [op, 4, 6])
+    r(
+        ["decimalOrder", SIGNED, SIGNED, SIGNED, SIGNED],
+        ["compare", "?", "?2", "checkLimbs", 2, 3, (3, limb), 4, 5, (5, limb)],
+        after=[*read_limb, promote("?2"), *read_limb],
+    )
     for op in ("lt", "le", "ge", "gt"):
         r([op, [*PTR, *STRING], [*PTR, *STRING]], ["strings", 2, 3, op])
         for outcome, order in [("sameValue", 0), ("beforeText", -1), ("afterText", 1)]:
@@ -23,13 +67,22 @@ def equality(m, register, text, read_text):
             r([outcome, op], ["got", "true" if holds[op] else "false"])
     r(["beforeText"], ["different"])
     r(["afterText"], ["different"])
-    for v in [*SIGNED, *CONSTANTS, *BUILTINS, *PTR]:
-        r(["compare", v, v], ["sameValue"])
     # Distinct table/closure addresses differ. A string may be a literal,
     # a shared concatenation tree or the result of tostring. Only these
     # heap tags may enter comparison with another string.
-    ropes = ["pair", "string"]
-    r(["compare", PTR, [*PTR, *STRING]], ["read", 2, "classify", 2, 3])
+    ropes = ["pair", "string", "repetition"]
+    r(["compare", PTR, [*PTR, *STRING, *SIGNED]], ["read", 2, "classify", 2, 3])
+    r(
+        ["classify", "decimalValue", SIGNED, SIGNED, PTR, PTR],
+        ["read", "?", "decimalTail", 3, 4, (6, other), "compare"],
+        after=get_other,
+    )
+    r(
+        ["classify", "decimalValue", SIGNED, SIGNED, PTR, SIGNED],
+        ["decimalOrder", zero, "?", 3, 4, (6, value), "compare"],
+        after=read_value,
+    )
+    r(["decimalTail", DATA, DATA, DATA, SIGNED, SIGNED, "compare"], ["different"])
     r(["classify", ropes, DATA, DATA, PTR], ["stringLeft", 5])
     r(["classify", DATA, DATA, DATA, PTR, VAL], ["different"])
     r(["compare", STRING], ["stringLeft", 2])
@@ -37,7 +90,6 @@ def equality(m, register, text, read_text):
     r(["stringLeft", VAL, PTR], ["other", 2, 3])
     r(["stringLeft", VAL, STRING], ["strings", 2, 3])
     r(["stringLeft", VAL, [*VAL, *NAMES, *FIELDS]], ["different"])
-    other, get_other = register("otherPtr", PTR)
     r(["other", VAL, PTR], ["read", "?", "otherType", 2, 3, (3, other)], after=get_other)
     r(["otherType", ropes, DATA, DATA, VAL, PTR], ["strings", 5, 6])
     r(["otherType", DATA, DATA, DATA, VAL, PTR], ["different"])

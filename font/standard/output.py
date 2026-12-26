@@ -37,7 +37,7 @@ TAGS = [
 ]
 
 
-def output(m, proj, copy, drop, register):
+def output(m, proj, copy, drop, register, promote):
     a = m.a
     r = m.rule
     m.hide(OUT)
@@ -87,13 +87,23 @@ def output(m, proj, copy, drop, register):
     text_output = rename([text[c] for c in CHAR], OUT[32:127])
     from equality import equality
 
-    equality(m, register, text, read_text)
+    equality(m, register, text, read_text, promote)
     from strings import library
 
-    library(m, register, text, read_text)
+    library(m, register, text, read_text, promote)
 
     def char(c):
         return text[CHAR[ord(c) - 32]]
+
+    # Lua print goes to an inert byte log, separate from the UI stream.
+    from runtime import COUNT
+
+    log = {g: f"log.{i}" for i, g in enumerate(BYTES)}
+    m.hide(list(log.values()))
+    r(["call", COUNT[1], VAL, "print"], ["print", 3, text["close"], "emitLog"])
+    r(["emitLog"], ["logByte", "?"], after=read_text)
+    r(["logByte", BYTES], [(2, log), "emitLog"])
+    r(["logByte", "close"], [log[BYTES[10]], "got", "nil"])
 
     # Delayed concatenation preserves left/right order without copying
     # strings at every operator. Numeric conversion is a font substitution.
@@ -101,6 +111,19 @@ def output(m, proj, copy, drop, register):
     r(["printed", "pair", VAL, VAL, PTR], ["print", 4, "read", 5, "joined"])
     r(["joined", "pair", VAL, VAL], ["print", 3])
     r(["printed", "string", VAL, "nil", PTR], ["print", 3])
+    # Whole and fractional limbs have the same sign, including -0.x.
+    from arithmetic import VALUES
+
+    neg = [VALUES[-n] for n in range(1, 1000)]
+    r(["printed", "decimalValue", neg, INTEGERS[0], PTR], [char("-"), char("0"), "fractionText", 3])
+    r(["printed", "decimalValue", SIGNED, SIGNED, PTR], ["print", 4, "read", 5, "fractionPart"])
+    r(["fractionPart", "decimalValue", SIGNED, SIGNED], ["fractionText", 3])
+    endings = {
+        g: [char(c) for c in "." + (str(abs(i)).zfill(3).rstrip("0") or "0")]
+        for i, g in VALUES.items()
+        if abs(i) < 1000
+    }
+    r(["fractionText", list(endings)], [(2, endings)])
     r(["print", SINGLE], [(2, rename(SINGLE, [text[c] for c in BYTES]))])
     r(["print", "emptyString"], [])
     r(["print", [*TYPES, *SIGNED, *STYLES, *COLORS, *CONSTANTS, "luaVersion"]], ["format", 2])

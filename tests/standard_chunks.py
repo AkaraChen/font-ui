@@ -6,9 +6,21 @@ assertion and completion observations come from the shaped glyphs.
 
 import uharfbuzz as hb
 
-from standard import ALL, FONT, ROOT, dump, sha, shape
+from standard import ALL, FONT, ROOT, dump, sha, shape, wire
 
 FILES = {
+    "sort": "283f72b600acda62016689c92a694f2b91c1fc49dbcba377a9a5ed78b2784dc3",
+    "pm": "f1413157b8dc0979f9cda8b2551cc9a953a719e5b14d2b84f375462e56355dc5",
+    "closure": "d03b641a7a7c4cb395762321200532f786e1554395e8499838e702b56d21880a",
+    "goto": "2e5168bba512878d4874398ba43d411741db0a68400a49818ec7b52ba62dc7cf",
+    "vararg": "46405b18946c40a9c092cc63216df9a3944562ce222acfd5e63ae78f19f356be",
+    "bitwise": "ea36f2c261483e85a65dffe41b0674fb92869a6372ac744ed7fea8304e6a8a19",
+    "coroutine": "d38f7fa8570abb09154d9bf0d8cea34fee08953f0880f3e9c5a641a826c6dfc9",
+    "events": "90449c1607a12a7c1841123a68237e0d23b7d6e109b8c445937fcd99306897c9",
+    "calls": "e0331ba5557c09ba844c11a54810ca7cc01998638316d5192e252a2ab0a2d407",
+    "nextvar": "a49a917beb9e5c000d60baed697cefcdcb4ca985bba27b71d587cff8776b5029",
+    "math": "24b1e2a94ab2e5f70d1fca0820e0c2746deca27d7e1a6152499b033de1b463b1",
+    "locals": "56b5126c40f48bb1a701f041af28cd72a3a7d50b3db9b05da5659f2485f740c1",
     "constructs": "fd4eeece596bf53ee3a8ed015960dd34f34abcc9991a332e3c4b83a374cb5514",
     "errors": "57bb9cc9e622b16646f5aec072e4f9295a2401b886e98ad4af21f4bd5b19f53d",
     "literals": "ab77f2eb07f794cbb1d704000752fee994a10b6d865c5281f0050fdc149b5af3",
@@ -35,9 +47,11 @@ def matrix():
     (ROOT / "chunks").mkdir(parents=True, exist_ok=True)
     records = []
 
-    def check(name, data, passed, syntax=VALID, status=RETURNED, *, origin=None, branches=None):
+    def check(
+        name, data, passed, syntax=VALID, status=RETURNED, *, origin=None, branches=None, fuel=0
+    ):
         data = data.encode() if isinstance(data, str) else data
-        value = shape(data)
+        value = shape(wire(data, "", fuel) if fuel else data)
         path = "chunks/" + name
         (ROOT / (path + ".lua")).write_bytes(data)
         dump(path + ".json", value)
@@ -58,6 +72,9 @@ def matrix():
                 "official": origin,
                 "input": data.decode("ascii"),
                 "bytes": len(data),
+                "source_sha256": sha(data),
+                "fuel": fuel,
+                "expected": {"syntax": syntax, "status": status, "assertions": passed},
                 **{k: v for k, v in value.items() if k not in ["glyphs", "output", "complete"]},
             }
         )
@@ -70,6 +87,11 @@ def matrix():
             for n in [
                 *range(40, 51),
                 54,
+                55,
+                119,
+                120,
+                121,
+                122,
                 72,
                 73,
                 74,
@@ -90,6 +112,23 @@ def matrix():
             ]
         ),
         ("library", "utf8", 195, 195, 1, []),
+        *(("language", "constructs", n, n, 1, []) for n in (26, 27, 31, 32, 33, 34, 40)),
+        *(("language", "literals", n, n, 1, []) for n in (25, 26, 27, 28, 29, 31, 34)),
+        *(("language", "math", n, n, 2, []) for n in range(220, 226)),
+        *(("language", "math", n, n, 1, []) for n in range(548, 557)),
+        *(("language", "nextvar", n, n, 1, []) for n in [*range(325, 331), 446, 447]),
+        ("language", "locals", 24, 35, 4, ["if0.false.else"]),
+        ("language", "calls", 505, 507, 3, []),
+        ("library", "calls", 12, 20, 4, []),
+        ("language", "constructs", 101, 102, 0, []),
+        ("language", "constructs", 104, 106, 0, []),
+        ("language", "constructs", 149, 156, 1, None),
+        ("language", "constructs", 158, 158, 0, []),
+        ("language", "constructs", 185, 193, 1, None),
+        ("language", "constructs", 205, 219, 0, None),
+        ("library", "strings", 130, 130, 31, []),
+        ("language", "attrib", 416, 416, 1, []),
+        ("language", "attrib", 415, 415, 1, []),
         ("language", "constructs", 29, 29, 1, []),
         ("language", "constructs", 30, 30, 1, []),
         ("language", "constructs", 300, 303, 1, ["if0.false.else"]),
@@ -104,7 +143,8 @@ def matrix():
         ("library", "strings", 137, 138, 2, []),
         ("language", "constructs", 295, 295, 1, []),
         ("library", "strings", 139, 139, 1, []),
-        ("library", "strings", 140, 140, None, []),
+        ("library", "strings", 140, 140, 1, []),
+        ("library", "strings", 141, 141, 1, []),
     ]:
         origin = {
             "category": category,
@@ -120,6 +160,7 @@ def matrix():
             RETURNED if passed is not None else INCOMPLETE,
             origin=origin,
             branches=branches,
+            fuel=8192 if (file, first) in {("strings", 130), ("constructs", 205)} else 0,
         )
 
     # Exact quoted payloads. Validate rejection only, not the driver's
@@ -186,9 +227,9 @@ def matrix():
     check("missing-end", "if false then assert(true)", 0, "syntax.error.block", REJECTED)
     check("missing-then", "if true end", 0, "syntax.error.then", REJECTED)
     check("extra-else", "if true then else else end", 0, "syntax.error.block", REJECTED)
-    check("missing-binding", "assert(unassigned == 2)", 0, status=INCOMPLETE)
+    check("missing-binding", "assert(unassigned == 2)", 0, status=FAILED)
     check("unsupported-dead", "if false then x = other.field end assert(true)", 1)
-    check("unsupported-selected", "if true then x = 3 // 0 end", 0, status=INCOMPLETE)
+    check("zero-divisor", "if true then x = 3 // 0 end", 0, status="runtime-error")
     check("unavailable-value", "assert(1279 + 1 == 0)", 0, status=INCOMPLETE)
     check(
         "signed",
@@ -236,6 +277,43 @@ assert(not a[6])""",
     )
     check("dead-table", "if true then else local t={x=,} end", 0, "syntax.error.operand", REJECTED)
 
+    check("mathcases-0", "assert(-3%5==2) assert(3%-5==-2) assert(-3%-5==-3)", 3)
+    check("mathcases-1", "assert(3//2==1) assert(-3//2==-2) assert(3//-2==-2) assert(-3//-2==1)", 4)
+    check("mathcases-2", "assert(2^3^2==512) assert(-2^2==-4) assert((-2)^2==4)", 3)
+    check(
+        "mathcases-3",
+        "assert(math.abs(-35)==35 and math.floor(10)==10) assert(math.max(5,1,7,3)==7) assert(math.min(5,9,-2)==-2)",
+        3,
+    )
+    check("mathcases-4", 'assert(math.type(2)=="integer")', 1)
+    check("mathcases-5", 'assert(string.rep("ab",3,"_")=="ab_ab_ab")', 1)
+    check(
+        "fncases-0", "local f=function(a) return a,a+1 end local x,y=f(4) assert(x==4 and y==5)", 1
+    )
+    check(
+        "fncases-1",
+        "local f=function(a) if a then return 3,5,8 end end local x,y,z=f(true) assert(x==3 and y==5 and z==8)",
+        1,
+    )
+    check("fncases-2", "local x,y,z=4,5,6 assert(x==4 and y==5 and z==6)", 1)
+    check("fncases-3", "local f=function() return 1,2 end assert(f()==1)", 1)
+    check("fncases-4", "local n=0 repeat local k=n n=n+1 until k==2 assert(n==3)", 1)
+    check("fncases-5", 'assert(("abcdef"):sub(3,4)=="cd")', 1)
+    check("fncases-6", 'local s="xyz" assert(s:upper()=="XYZ")', 1)
+    check(
+        "fncases-7",
+        "local n=1 if n==0 then assert(false) elseif n==1 then assert(true) else assert(false) end",
+        1,
+    )
+    check("fncases-8", 'local _,d,m=table.unpack({"1/2",700,520}) assert(d==700 and m==520)', 1)
+    check("fncases-9", "local a,b=table.unpack({3}) assert(a==3 and b==nil)", 1)
+    check("fncases-10", 'assert(string.rep("ab",3)=="ababab") assert(#string.rep("abc",4)==12)', 2)
+    check("global-table", "assert(rawset(_G,'a',5)==_G and rawget(_G,'a')==5)", 1)
+    check("wrong-sub", "assert(string.sub('abc',2)=='a')", 0, status=FAILED)
+    check("wrong-order", "assert(-1.1 > -1)", 0, status=FAILED)
+    check("wrong-unpack", "local a,b=table.unpack({3,6}) assert(b==5)", 0, status=FAILED)
+    check("wrong-math", "assert(math.min(-7,1)==1)", 0, status=FAILED)
+    check("long-brackets", 'local s=[[hello]] --[=[ if false ]=] assert(s=="hello")', 1)
     # Alternative source shapes, value kinds and effects.
     check(
         "truth",

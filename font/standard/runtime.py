@@ -20,6 +20,7 @@ from lex import (
     INTEGERS,
     KEY,
     LIT,
+    METHODS,
     NAMES,
     NUM,
     PC,
@@ -47,15 +48,30 @@ PREC = {
     "add": 2,
     "sub": 2,
     "mul": 3,
+    "floorDiv": 3,
+    "mod": 3,
+    "divide": 3,
+    "power": 4,
 }
 OP = list(PREC)
-NAMES = [*NAMES, "_VERSION"]
+NAMES = [*NAMES, "_VERSION", "_G"]
 STRING = [*SINGLE, "emptyString", *TYPES, *LIT, *STYLES, *COLORS, "luaVersion"]
 VAL = [*PTR, *CONSTANTS, *STRING, *SIGNED, *BUILTINS]
 FALSY = ["false", "nil"]
 TRUTHY = [v for v in VAL if v not in FALSY]
 FIELDS = [*FIELDS, "child"]
-DATA = [*VAL, *NAMES, *FUN, *FIELDS, "closure", "pair", "table", "string"]
+DATA = [
+    *VAL,
+    *NAMES,
+    *FUN,
+    *FIELDS,
+    "closure",
+    "pair",
+    "table",
+    "string",
+    "repetition",
+    "decimalValue",
+]
 DEPTH = bank("depth", 12)
 RET = bank("resume", len(DEPTH))
 COUNT = bank("argc", 5)
@@ -267,7 +283,13 @@ def runtime(m):
         "entry",
         "writeHead",
         "sizeOf",
+        "decimalHead",
+        "decimalTail",
+        "fractionPart",
+        "negNumber",
+        "numberType",
         "classOf",
+        "unpack",
     ]
     # Transfer the last marked field and restore it in a single visit.
     # Work backwards so the next field always faces the open stack slot.
@@ -303,7 +325,9 @@ def runtime(m):
         "converted",
         "foldText",
         "moreChars",
+        "globals",
         "repeatText",
+        "separated",
     ]
     r(
         ["allocated", PTR, DATA, DATA, DATA, cont],
@@ -342,6 +366,7 @@ def runtime(m):
     r(["pairEq", "eq", NAMES, NAMES], ["expr", "firstValue", 3, 4], [take])
     look(["firstValue", VAL], ["pairComma", 2])
     r(["pairComma", "comma"], ["expr", "secondValue"], [take])
+    r(["pairComma", TOKENS], ["secondValue", "nil"])
     # Both right-hand sides see the old lexical environment.
     for name in NAMES:
         r(
@@ -351,6 +376,7 @@ def runtime(m):
         )
     r(["pairLast", NAMES], ["let", "?", 2], after=getarg)
     look(["statement", BUILTINS], ["builtinCall", 2], [take])
+    r(["builtinCall", STRING, BUILTINS], ["call", COUNT[1], 2, 3, "ignore"], [take])
     r(["builtinCall", "lp", BUILTINS], ["got", 3, "ignore"])
     r(["ignore", VAL], ["stmt"])
     look(["statement", NAMES], ["assign", 2], [take])
@@ -369,6 +395,11 @@ def runtime(m):
     r(["find", PTR], ["read", 2, "found", 2])
     # Resolve the built-in only after trying all lexical bindings.
     r(["find", "nil", "load", "_VERSION"], ["got", "luaVersion"])
+    global_pointer, get_globals = register("globalPointer", PTR)
+    r(["find", "nil", "load", "_G"], ["globals", "?"], after=get_globals)
+    r(["globals", "?"], ["new", "table", "nil", NUM[0], "globals"])
+    r(["globals", PTR], [(2, global_pointer), "got", 2])
+    r(["find", "nil", "load", NAMES], ["got", "nil"])
     for n in NAMES:
         r(["found", ENV, VAL, n, PTR, "load", n], ["got", 3])
         r(["found", ENV, VAL, n, PTR, "set", VAL, n], ["update", 2, 5, 7, n])
@@ -390,25 +421,53 @@ def runtime(m):
     for f, j in zip(FUN, skip):
         r(["atom", f], ["capture", "?", f], after=[remove, j, *getenv])
     r(["capture", ENV, FUN], [(2, env), "new", "closure", 2, 3, "got"])
+    from arithmetic import numbers
     from loops import loops
 
+    numbers(m, take, register, look)
     loops(m, look, take, jump, remove, env, getenv, register, promote)
+    from results import unpack
+
+    unpack(m, target, get_target)
+    r(["got", INTEGERS, "multiplyLength", INTEGERS], ["mul", 2, 4])
+    r(["got", PTR, "bareArg"], ["call", COUNT[1], 2])
+    r(
+        ["got", "nil", "lastIndex", INTEGERS[1:], PTR],
+        ["tableLength", (4, rename(INTEGERS[1:], INTEGERS[:-1])), 5],
+    )
+    r(["got", VAL, "lastIndex", INTEGERS, PTR], ["got", 4])
     look(["got", VAL], ["post", 2])
     r(["post", STRING, [*BUILTINS, *PTR]], ["call", COUNT[1], 2, 3], [take])
+    receiver, read_receiver = register("subject", [*STRING, *PTR])
+    look(["post", list(METHODS), [*STRING, *PTR]], ["methodCall", 2, 3], [take])
+    r(
+        ["methodCall", "lp", list(METHODS), [*STRING, *PTR]],
+        ["arguments", COUNT[1], "?", (3, METHODS), (4, receiver)],
+        [take],
+        read_receiver,
+    )
     r(["post", "lp", VAL], ["arguments", COUNT[0], 3], [take])
+    r(
+        ["post", "lb", [*PTR, *[b for b in BUILTINS if b not in ("Column", "Row")]]],
+        ["fields", "nil", "table", NUM[0], "bareArg", 3],
+        [take],
+    )
     r(["post", "lb", ["Column", "Row"]], ["fields", "nil", 3, NUM[0]], [take])
-    from arithmetic import numbers
     from logic import logic
     from tables import tables
 
     tables(m, look, take, register, get_target, target, promote, COUNT)
-    numbers(m, take, register)
+    r(["post", ["dot", "ls", "colon"], VAL], ["unsupported.index", 3])
     r(["post", TOKENS, STRING, "lengthOf"], ["countBytes", 3])
     r(["atom", "not"], ["expr", "negate"], [take])
     r(["post", TOKENS, FALSY, "negate"], ["got", "true"])
     r(["post", TOKENS, TRUTHY, "negate"], ["got", "false"])
     for op in OP:
-        lower = [t for t in OP if PREC[t] < PREC[op] or (PREC[t] == PREC[op] and op != "concat")]
+        lower = [
+            t
+            for t in OP
+            if PREC[t] < PREC[op] or (PREC[t] == PREC[op] and op not in ("concat", "power"))
+        ]
         if lower:
             r(["post", lower, VAL, op, VAL], [op, 3, 5])
     logic(m, look, take, skip, remove)
@@ -416,6 +475,12 @@ def runtime(m):
     r(["post", TOKENS, VAL, OP, VAL], ["reduce", 3, 4, 5])
     for op in OP:
         r(["reduce", VAL, op, VAL], [op, 2, 4])
+    callers, getcaller = register("caller", ENV)
+    from results import results
+
+    results(
+        m, look, take, env, getenv, getcaller=getcaller, register=register, remove=remove, pop=pop
+    )
     # The terminator is already on the stack. Hand it straight to the
     # caller instead of fetching the very same source token a second time.
     for continuation, mode in [
@@ -436,6 +501,7 @@ def runtime(m):
     # Arguments are evaluated left-to-right, then popped in reverse to a
     # temporary stack. This supports calls nested in argument expressions.
     look(["arguments"], ["nextArg"])
+    r(["nextArg", "rp", COUNT[1], VAL, BUILTINS], ["call", 3, 4, 5], [take])
     r(["nextArg", "rp", COUNT[0]], ["call", COUNT[0]], [take])
     r(["nextArg", TOKENS], ["atom", 2, "arg"])
     for c, n in itertools.pairwise(COUNT):
@@ -469,12 +535,12 @@ def runtime(m):
     argmarks = list(args.values())
     discard_arg = proj([(["H", argmarks], [(1, const(argmarks, []))])])
     # Save the caller and activate the captured chain.
-    callers, getcaller = register("caller", ENV)
     r(["switch", ENV, ENV], [(2, callers), (3, env), "argsOpen"])
     look(["argsOpen"], ["argsLP"])
     look(["argsLP", "lp"], ["formal"], [take])
     r(["formal", "rp"], ["stmt"], [take], [discard_arg] * (len(COUNT) - 1))
     r(["formal", NAMES], ["param", "?", 2], [take], getarg)
+    r(["param", "?", NAMES], ["param", "nil", 3])
     r(["param", VAL, NAMES], ["binding", "?", 2, 3, "moreParams"], after=getenv)
     look(["moreParams"], ["formalSep"])
     look(["formalSep", "comma"], ["formal"], [take])
@@ -525,4 +591,4 @@ def runtime(m):
     from syntax import syntax
 
     syntax(m, look, take, remove, OP)
-    return output(m, proj, copy, drop, register)
+    return output(m, proj, copy, drop, register, promote)
