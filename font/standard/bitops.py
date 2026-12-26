@@ -1,0 +1,138 @@
+"""64-bit bitwise operators over eleven sextets. The top limb has four bits.
+
+Store a value as two independently compacted words. For operations, expand
+to little-endian digits including sign extension and truncate at 64 bits.
+"""
+
+from arithmetic import VALUES
+from lex import INTEGERS as U
+from lex import SIGNED, TOKENS
+from machine import rename
+from runtime import DATA, PTR
+from words32 import D, Z
+
+
+def bitops(m, register):
+    r = m.rule
+    numbers = [*PTR, *SIGNED]
+    ptr, get = register("target", numbers)
+    # The sign-extended small values have already been compacted.
+    r(["packLong", *[D] * 6, *[Z] * 5], ["packWord", *range(2, 8)])
+    r(["packLong", *[D] * 11], ["packWord", *range(2, 8), "lowPending", *range(8, 13)])
+    r(
+        ["got", numbers, "lowPending", *[D] * 5],
+        [(2, ptr), "packWord", *range(4, 9), Z, "highPending", "?"],
+        after=get,
+    )
+    r(["got", numbers, "highPending", numbers], ["new", "longBits", 2, 4, "got"])
+    r(["numberType", "longBits", numbers, numbers], ["got", "kind.integer"])
+    r(["classOf", "longBits", numbers, numbers], ["got", "kind.number"])
+    r(
+        ["classify", "longBits", numbers, numbers, PTR, PTR],
+        ["read", "?", "compareBits", 3, 4, (6, ptr)],
+        after=get,
+    )
+    r(
+        ["compareBits", "longBits", numbers, numbers, numbers, numbers],
+        ["compare", 3, "?", "compareLow", 4, (5, ptr), 6],
+        after=get,
+    )
+    r(["sameValue", "compareLow", numbers, numbers], ["compare", 3, 4])
+    r(["different", "compareLow", numbers, numbers], ["different"])
+    r(["compareBits", DATA, DATA, DATA, numbers, numbers], ["different"])
+    r(["expandBits", PTR], ["read", 2, "wordKind"])
+    r(["wordKind", "longBits", numbers, numbers], ["expandHalf", 3, "upperRead", 4])
+    r(["wordKind", "wideNumber", PTR, PTR], ["unpackWord", 3, 4, "lowerRead", *[Z] * 5])
+    r(["expandHalf", PTR], ["read", 2, "halfKind"])
+    r(["halfKind", "wideNumber", PTR, PTR], ["unpackWord", 3, 4])
+    r(
+        ["expandHalf", U],
+        ["digits", (2, {v: [D[i % 64], D[i // 64], Z, Z, Z, Z] for i, v in enumerate(U)})],
+    )
+    r(
+        ["digits", *[D] * 5, Z, "upperRead", numbers],
+        ["expandHalf", "?", "lowerRead", *range(2, 7), (9, ptr)],
+        after=get,
+    )
+    r(["digits", *[D] * 6, "lowerRead", *[D] * 5], ["bits", *range(2, 8), *range(9, 14)])
+    r(
+        ["expandBits", SIGNED],
+        [
+            "bits",
+            (
+                2,
+                {
+                    v: [D[(n >> (6 * i)) & (15 if i == 10 else 63)] for i in range(11)]
+                    for n, v in VALUES.items()
+                },
+            ),
+        ],
+    )
+    r(
+        [
+            "post",
+            [t for t in TOKENS if t not in ("power", "lp", "ls", "dot", "colon")],
+            PTR,
+            "complement",
+        ],
+        ["expandBits", 3, "invertBits"],
+    )
+    inv = rename(D, D[::-1])
+    r(
+        ["bits", *[D] * 10, D[:16], "invertBits"],
+        ["packLong", *((i, inv) for i in range(2, 12)), (12, rename(D[:16], D[:16][::-1]))],
+    )
+    # Stream each pair through the same low-bit ALU as ordinary integers.
+    ops = ["bitAnd", "bitOr", "bitXor"]
+    rhs, operand = register("bitOperand", D)
+    output, result = register("bitResult", D)
+    for op in ops:
+        for a, b in [(PTR, numbers), (SIGNED, PTR)]:
+            r([op, a, b], ["expandBits", 2, "rhsBits", 3, op])
+        r(
+            ["bits", *[D] * 11, "rhsBits", numbers, op],
+            ["expandBits", "?", *((i, rhs) for i in range(2, 13)), (14, ptr), "lhsBits", op],
+            after=get,
+        )
+        r(["bits", *[D] * 11, "lhsBits", op], ["combineBits", op, *range(2, 13), "bitsEnd"])
+        r(["combineBits", op, D], [op, "?", 3, "combinedBit", op], after=operand)
+        r(["got", D, "combinedBit", op], [(2, output), "combineBits", op])
+    r(["combineBits", ops, "bitsEnd"], ["collectBits", *["?"] * 11], after=result * 11)
+    r(["collectBits", *[D] * 11], ["packLong", *range(2, 13)])
+    # Move one bit at a time, carrying from the adjacent unmodified digit.
+    # Right shifts are logical and fill with zero, even for negative values.
+    negative = SIGNED[: -len(U)]
+    dec = rename(U[1:], U[:-1])
+    for op, inverse in [("shr", "shl"), ("shl", "shr")]:
+        r([op, negative, PTR], [inverse, (2, {VALUES[-i]: U[i] for i in range(1, len(U))}), 3])
+        r([op, U[64:], PTR], ["got", Z])
+        r([op, Z, PTR], ["got", 3])
+        r([op, U[1:64], numbers], ["expandBits", "?", "shiftBits", 2, (3, ptr), op], after=get)
+        r(["bits", *[D] * 11, "shiftBits", Z, op], ["packLong", *range(2, 13)])
+        r(
+            ["bits", *[D] * 11, "shiftBits", U[1:64], op],
+            [op + "0", *range(2, 13), "shiftBits", (14, dec), op],
+        )
+        for i in range(11):
+            n = i if op == "shr" else 10 - i
+            neighbor = n + 1 if op == "shr" else n - 1
+            for carry in range(2 if i < 10 else 1):
+                inputs = [D] * 11
+                if i < 10:
+                    inputs[neighbor] = (
+                        D[carry::2] if op == "shr" else D[carry * 32 : carry * 32 + 32]
+                    )
+                mask = 15 if n == 10 else 63
+                shift = {
+                    g: D[((k // 2 + carry * 32) if op == "shr" else (k * 2 + carry)) & mask]
+                    for k, g in enumerate(D)
+                }
+                r(
+                    [op + str(i), *inputs],
+                    [
+                        "bits" if i == 10 else op + str(i + 1),
+                        *range(2, n + 2),
+                        (n + 2, shift),
+                        *range(n + 3, 13),
+                    ],
+                )

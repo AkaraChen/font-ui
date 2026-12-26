@@ -22,18 +22,17 @@ def sha(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def shape(data, features=None, font=FONT):
+def shape(data, features=None, font=FONT, *, lua_bytes=None):
     face = hb.Font(hb.Face(font))
     b = hb.Buffer()
-    # Lua tests include ISO-8859-1 byte strings that cannot round-trip
-    # through UTF-8. Preserve each byte as a cmap code point in this case.
-    encoding = "utf-8"
-    try:
-        data.decode("utf-8")
-    except UnicodeDecodeError:
+    # A Lua string contains bytes, even when those bytes form valid
+    # UTF-8. Preserve source offsets one for one, keeping transport
+    # suffixes (events, query, fuel) as single protocol code points.
+    if lua_bytes is not None and not data[:lua_bytes].isascii():
         encoding = "byte-cmap"
-        b.add_codepoints(list(data))
+        b.add_codepoints([*data[:lua_bytes], *map(ord, data[lua_bytes:].decode())])
     else:
+        encoding = "utf-8"
         b.add_utf8(data)
     b.guess_segment_properties()
     t = time.perf_counter()
@@ -469,7 +468,7 @@ if __name__ == "__main__":
         program = opts.input.read_bytes()
         if opts.events is not None:
             program = wire(program, opts.events, opts.pad)
-        result = shape(program)
+        result = shape(program, lua_bytes=len(program))
         print(json.dumps(result))
         raise SystemExit(
             {"frame": 0, "chunk-returned": 0, "assertion-failed": 1, "syntax-rejected": 3}.get(

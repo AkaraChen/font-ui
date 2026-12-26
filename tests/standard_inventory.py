@@ -74,7 +74,7 @@ ANCHORS = (b"assert", b"check", b"load", b"pcall", b"error(", b"test(")
 
 def probe(key, data):
     try:
-        record = shape(data)
+        record = shape(data, lua_bytes=len(data))
     except MemoryError:
         return {"input_sha256": sha(data), "font_sha256": sha(FONT), "status": "budget-or-memory"}
     glyphs = record.pop("glyphs")

@@ -11,14 +11,14 @@ from ot import Assembler
 from runtime import runtime
 
 
-def build():
+def build(*, passes=192, out=Path("dist/standard")):
     a = Assembler()
     a.gid(".notdef")
     lex(a)
     m = Machine(a)
     text_output = runtime(m)
     a.change({"init": m.start}, repeat=1)
-    m.run()
+    m.run(passes=passes)
     a.change(text_output, repeat=1)
     display(a)
     for g in a.cmap.values():
@@ -49,7 +49,6 @@ def build():
     a.install(fb.font)
     fb.font["head"].created = fb.font["head"].modified = 3800000000
     fb.font.recalcTimestamp = False
-    out = Path("dist/standard")
     out.mkdir(parents=True, exist_ok=True)
     fb.save(out / "Standard.ttf")
 

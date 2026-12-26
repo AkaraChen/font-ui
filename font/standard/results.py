@@ -78,7 +78,7 @@ def results(m, look, take, env, getenv, getcaller, register, remove, pop):
         r(["lastArguments", "rp", COUNT[i], *tail], ["call", 3, *range(4, 4 + i)], [take])
         r(["lastArguments", TOKENS, COUNT[i], *tail], ["post", 2, 3 + i, "arg", COUNT[0]])
         r(["received", COUNT[i], *tail], ["got", 2 + i])
-        for n in [3, 2]:
+        for n in [5, 4, 3, 2]:
             r(
                 ["writeValues", COUNT[i], *tail, *([NAMES] * n)],
                 [

@@ -241,7 +241,7 @@ def lex(a):
         ([other], [(0, sub(other, "comment"))], ["comment"], []),
     ]
     quoted = {}
-    printable = chars[:95] + chars[100:]
+    printable = chars[:95] + chars[97:]
     newline = [raw["\n"], raw["\r"]]
     for i, c in enumerate("\"'"):
         q = raw[c]
@@ -265,6 +265,7 @@ def lex(a):
         quoted[escaped] = "escape"
         rules.extend(
             [
+                ([newline], [(0, sub(newline, letters[0] + ".newline"))], [escaped], []),
                 ([printable], [(0, a.change(rename(printable, letters)))], [escaped], []),
                 ([raw["\\"]], [(0, sub(raw["\\"], escaped))], [inside], []),
                 ([q], [(0, sub(q, "close"))], [inside], []),
@@ -273,7 +274,10 @@ def lex(a):
         )
         rules.append((["eof"], [(0, sub("eof", "unterminated"))], [inside + [escaped]], []))
         rules.append(([newline], [(0, sub(newline, "unterminated"))], [inside], []))
-        quoted.update(rename(letters, CHAR + BYTES[128:]))
+        escaped_line = letters[0] + ".newline"
+        inside.append(escaped_line)
+        quoted[escaped_line] = BYTES[10]
+        quoted.update(rename(letters, CHAR + [BYTES[9], BYTES[11], BYTES[12]] + BYTES[128:]))
     # Bounded long brackets. While inside, quotes and comment starts
     # are ordinary bytes. Delimiters with different levels cannot close it.
     for depth in range(3):
@@ -337,6 +341,7 @@ def lex(a):
     from escapes import unicode_escapes
 
     unicode_escapes(a, BYTES, once, change, sub)
+    a.join({("escape", BYTES[10]): BYTES[10]})
     a.join({("escape", *[BYTES[ord(c)] for c in s]): BYTES[n] for s, n in sorted(escapes.items())})
     invalid = ["badEscape", "escape", "unicodeStart", "encode"]
     once(
@@ -384,6 +389,9 @@ def lex(a):
         ]
     )
     once([([nibble[0]], [(0, sub(nibble[0], "trimHex"))], [["hexStart", "trimHex"]], [nibble])])
+    # Lua reads an integer hexadecimal mantissa modulo 2^64. Only
+    # discard leading nibbles when at least sixteen follow them.
+    once([([nibble], [(0, sub(nibble, "trimHex"))], [], [nibble] * 16)])
     change({"trimHex": []})
     a.join(
         {

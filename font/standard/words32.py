@@ -30,7 +30,8 @@ def wide(m, look, take, register, promote):
             ["packLong", low, D[high], *[D[63]] * 8, D[15]],
             ["got", (2, {x: SIGNED[len(UINT) - 1 + 64 * (high - 64) + D.index(x)] for x in low})],
         )
-    r(["packLong", *[D] * 11], ["unsupported.integer64"])
+    from bitops import bitops
+
     look(["atom", "hexNumber"], ["hex1"], [take])
     for n in range(1, 6):
         look(["hex" + str(n), D], ["hex" + str(n + 1), 2], [take])
@@ -92,6 +93,7 @@ def wide(m, look, take, register, promote):
                 ),
             ],
         )
+    bitops(m, register)
     for op, delta in [("sub", -1), ("add", 1)]:
         r([op, O, PTR], ["read", 3, "wideArithmetic", op])
         r(["wideArithmetic", "wideNumber", PTR, PTR, op], ["unpackWord", 3, 4, op])

@@ -66,7 +66,15 @@ def conversions(m, register):
     r(
         [
             "numericType",
-            ["decimalValue", "longInteger", "longFraction", "ratio", "wideNumber", "scientific"],
+            [
+                "decimalValue",
+                "longInteger",
+                "longFraction",
+                "ratio",
+                "wideNumber",
+                "longBits",
+                "scientific",
+            ],
             DATA,
             DATA,
             PTR,

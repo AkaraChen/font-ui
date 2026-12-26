@@ -51,7 +51,7 @@ def matrix():
         name, data, passed, syntax=VALID, status=RETURNED, *, origin=None, branches=None, fuel=0
     ):
         data = data.encode() if isinstance(data, str) else data
-        value = shape(wire(data, "", fuel) if fuel else data)
+        value = shape(wire(data, "", fuel) if fuel else data, lua_bytes=len(data))
         path = "chunks/" + name
         (ROOT / (path + ".lua")).write_bytes(data)
         dump(path + ".json", value)
@@ -70,7 +70,7 @@ def matrix():
             {
                 "name": name,
                 "official": origin,
-                "input": data.decode("ascii"),
+                "input": data.decode("utf-8", errors="backslashreplace"),
                 "bytes": len(data),
                 "source_sha256": sha(data),
                 "fuel": fuel,
@@ -279,6 +279,26 @@ def matrix():
     check(
         "wrong-codepoint", r'assert(utf8.codepoint("\xF4\x8F\xBF\xBF")==0x10fffe)', 0, status=FAILED
     )
+    check("utf8-literal", 'assert(#"汉字"==6 and utf8.codepoint("汉字")==0x6C49)', 1, fuel=8192)
+    check("escaped-newline", b'assert("a\\\nb"=="a\\nb")', 1)
+    check("literal-tab", b'assert("a\tb"=="a\\tb")', 1)
+    check("extended-mask", "assert(0x1234567890abcdef & 0xFFFFFFFF == 0x90abcdef)", 1, fuel=8192)
+    check(
+        "extended-inverted",
+        "assert(0x1234567890abcdef & 0xFFFFFFFF == 0x90abcdee)",
+        0,
+        status=FAILED,
+        fuel=8192,
+    )
+    check("extended-wrap", "assert(0x1234567890abcdef01==0x34567890abcdef01)", 1, fuel=8192)
+    check("shift-to-top", "assert((1<<63)>>63 == 1)", 1, fuel=8192)
+    co = (
+        "local t=coroutine.create(function(a,b) local c=coroutine.yield(b,a) return c end) "
+        "local ok,n,v=coroutine.resume(t,7,9) assert(n==9 and v==7) "
+        "local x,y=coroutine.resume(t,4) assert(y==4)"
+    )
+    check("thread-expression", co, 2, fuel=8192)
+    check("thread-inverted", co.replace("y==4", "y==9"), 1, status=FAILED, fuel=8192)
     check("dot-colon", "local t={x=3} function t:get() return self.x end assert(t:get()==3)", 1)
     check("named-varargs", "local function v(...t) return t end assert(v(nil,nil).n==2)", 1)
     check(

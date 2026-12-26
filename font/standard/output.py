@@ -154,9 +154,10 @@ def output(m, proj, copy, drop, register, promote):
             [(2, {g: [char(c) for c in spelling] for g, spelling in zip(items, spellings)})],
         )
     # A separate cursor walks the literal's glyphs in the original code.
+    place_letter = a.change({"src." + t: ["src." + t, "letter"] for t in LIT})
     for lit in LIT:
         src = "src." + lit
-        begin = proj([(["H", src], [(1, a.change({src: [src, "letter"]}))])])
+        begin = proj([(["H", src], [(1, place_letter)])])
         r(["print", lit], ["letters"], after=[begin])
     read = a.context(
         [

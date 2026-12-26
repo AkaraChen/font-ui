@@ -101,7 +101,7 @@ RANGES = [
         71,
         22,
         "yield, resume, multiple results and dead thread",
-        [(24, 30), (32, 71)],
+        [(8, 8), (24, 30), (32, 71)],
     ),
     ("library", "math", 674, 674, 1, "floating-point absolute value"),
 ]
@@ -198,7 +198,7 @@ def observe():
         for fuel in (0, 8192, 16384):
             data = wire(src, "", fuel) if fuel else src
             try:
-                d = shape(data)
+                d = shape(data, lua_bytes=len(src))
                 break
             except MemoryError:
                 d = {
@@ -310,7 +310,7 @@ def observe():
     print(json.dumps(totals))
     # Every additional failure is a regression. The remaining explicit
     # gaps are still run and never credited for the expected interruption.
-    incomplete = {"strings-404-probe", "bitwise-17-probe", "coroutine-32-probe"}
+    incomplete = {"strings-404-probe"}
     for row in rows:
         for axis, verdict in row["verdicts"].items():
             if verdict != "passed":

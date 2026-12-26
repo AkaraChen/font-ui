@@ -20,6 +20,7 @@ from lex import (
     INTEGERS,
     KEY,
     LIT,
+    LOOP,
     METHODS,
     NAMES,
     NUM,
@@ -78,6 +79,7 @@ FALSY = ["false", "nil"]
 TRUTHY = [v for v in VAL if v not in FALSY]
 FIELDS = [*FIELDS, "child"]
 THREAD_SLOTS = bank("threadSlot", 8)
+COUNT = bank("argc", 7)
 DATA = [
     *THREAD_SLOTS,
     "thread",
@@ -98,13 +100,38 @@ DATA = [
     "decimalValue",
     "scientific",
     "wideNumber",
+    "longBits",
+    # Continuations that can cross a suspended call.
+    "ignore",
+    "field",
+    "writeValue",
+    "block",
+    "advance",
+    "again",
+    "stepIndex",
+    "set",
+    "let",
+    "arg",
+    "test",
+    "ret",
+    "group",
+    "index",
+    "neg",
+    "negate",
+    "firstValue",
+    "secondValue",
+    "assignValues",
+    "tripleInit",
+    "returnMore",
+    *COUNT,
+    *OP,
     "longInteger",
     "longFraction",
     "ratio",
 ]
+DATA = list(dict.fromkeys([*DATA, *LOOP]))
 DEPTH = bank("depth", 12)
 RET = bank("resume", len(DEPTH))
-COUNT = bank("argc", 7)
 
 
 def runtime(m):
@@ -130,13 +157,13 @@ def runtime(m):
         op = a.context([([PC, SOURCE], ops)], visible=[PC, *SOURCE])
         return proj([(["H", PC], [(1, op)])])
 
-    take = at_cursor([(1, a.change({t: [t, PC] for t in SOURCE})), (0, const([PC], []))])
+    # All jump targets already match their specific source glyph in the
+    # parent context. Reuse a single cursor insertion across every target.
+    place_cursor = a.change({t: [t, PC] for t in SOURCE})
+    take = at_cursor([(1, place_cursor), (0, const([PC], []))])
 
     def jump(labels):
-        return [
-            proj([(["H", "src." + t], [(1, a.change({"src." + t: ["src." + t, PC]}))])])
-            for t in labels
-        ]
+        return [proj([(["H", "src." + t], [(1, place_cursor)])]) for t in labels]
 
     skip = jump(END)
     enter = jump(FUN)
@@ -217,7 +244,7 @@ def runtime(m):
                 [PC, SOURCE, SOURCE],
                 [
                     (2, ch(SOURCE, borrowed)),
-                    (1, a.change({t: [t, PC] for t in SOURCE})),
+                    (1, place_cursor),
                     (0, const([PC], [])),
                 ],
             )
@@ -330,6 +357,8 @@ def runtime(m):
         "decimalHead",
         "decimalTail",
         "coStatus",
+        "savedFrame",
+        "savedCell",
         "awaken",
         "yieldable",
         "asText",
@@ -344,6 +373,9 @@ def runtime(m):
         "highTriple",
         "digits",
         "wideRight",
+        "halfKind",
+        "wordKind",
+        "compareBits",
         "extendNumber",
         "matchInteger",
         "fractionOther",
@@ -403,6 +435,8 @@ def runtime(m):
         "upperTriple",
         "endPart",
         "globals",
+        "freeze",
+        "parkFrame",
         "repeatText",
         "separated",
     ]
@@ -569,7 +603,9 @@ def runtime(m):
     callers, getcaller = register("caller", ENV)
     from threads import threads
 
-    threads(m, register, env, getenv, callers, getcaller, push, pop, target, get_target)
+    threads(
+        m, register, env, getenv, callers, getcaller, push, pop, target, get_target, args, getarg
+    )
     from meta import meta
 
     meta(m, register)
