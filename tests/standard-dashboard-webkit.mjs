@@ -95,8 +95,29 @@ try {
   assert.ok(await page.evaluate(() => seen[0]?.runs?.some(r => r.text === '$1,250.00')))
   const before = await capture(page, 'revenue')
   await page.context().setOffline(true)
+  // Unlike startup, callback layout is synchronous. The page cannot
+  // service progress queries during this read. Log actual Range offsets
+  // without changing their results and budget one measured card load.
+  report.clickBudget = Math.max(300000, Math.ceil(report.initial.screens[0][0]))
+  report.clickReads = []
+  page.on('console', message => {
+    if (!message.text().startsWith('Card offset ')) return
+    report.clickReads.push(message.text())
+    console.log(message.text())
+    writeFileSync(dir + '/webkit.json', JSON.stringify(report, null, 2))
+  })
+  await page.evaluate(() => {
+    const read = Range.prototype.getBoundingClientRect
+    const start = performance.now()
+    Range.prototype.getBoundingClientRect = function () {
+      const result = read.call(this)
+      if (this.startOffset % 32 === 0)
+        console.log('Card offset ' + this.startOffset + ' at ' + Math.round(performance.now() - start))
+      return result
+    }
+  })
   await page.mouse.click(100, 84)
-  await page.waitForFunction(() => seen.length > 1)
+  await page.waitForFunction(() => seen.length > 1, null, { timeout: report.clickBudget })
   report.clicked = await check(page)
   assert.ok(await page.evaluate(() => seen[1]?.runs?.some(r => r.text === '$1,111.11')))
   const after = await capture(page, 'revenue-clicked')
