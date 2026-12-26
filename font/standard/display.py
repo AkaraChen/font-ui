@@ -120,6 +120,10 @@ def glyphs(a, add):
     for i, (name, color, outline) in enumerate(ui.symbols()):
         paint(0xE4C0 + i, "icon." + name, outline, color, 256)
 
+    from plots import plots
+
+    plots(a, add, paint, ui, COLORS)
+
     # A second, much shorter native run requests one placement at a time.
     # Return a glyph address in the advance, and its four edge constraints
     # in the ink extents. Values from 64 up are relative to the far side.

@@ -43,7 +43,7 @@ def build():
     fb.setupOS2(sTypoAscender=800, sTypoDescender=-224, usWinAscent=800, usWinDescent=224)
     fb.setupPost()
     palette = list(dict.fromkeys(a.colors.values()))
-    fb.setupCPAL([[tuple(v / 255 for v in bytes.fromhex(c[1:])) + (1.0,) for c in palette]])
+    fb.setupCPAL([[tuple(v / 255 for v in bytes.fromhex(c[1:].ljust(8, "f"))) for c in palette]])
     fb.setupCOLR({g: [(g, palette.index(c))] for g, c in a.colors.items()}, version=0)
     a.install(fb.font)
     fb.font["head"].created = fb.font["head"].modified = 3800000000

@@ -40,6 +40,7 @@ export function decode(stream, property) {
         break
       case 3: {
         const base = 0xe000 + 128 * read()
+        node.base = base
         node.leading = read()
         node.baseline = read()
         node.letters = [...string()].map(c => cp(base + c.charCodeAt(0)))

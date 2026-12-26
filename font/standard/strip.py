@@ -18,6 +18,9 @@ def strip(a, out, add):
         pen.closePath()
         return add(name, 32, pen.glyph())
 
+    from ruler import ruler
+
+    ruler(a, out)
     transitions(a, out)
     start = stem("beginStrip", 130)
     stop = stem("endStrip", 129)
@@ -25,9 +28,12 @@ def strip(a, out, add):
     a.cmap[0x1B1] = "strip"
     a.cmap[0xE810] = "strip"
     a.context(
-        [(["complete", "halt", "strip"], [
-            (1, a.change({"halt": stop})), (0, a.change({"complete": start}))
-        ])],
+        [
+            (
+                ["complete", "halt", "strip"],
+                [(1, a.change({"halt": stop})), (0, a.change({"complete": start}))],
+            )
+        ],
         visible=["complete", "halt", "strip"],
         repeat=1,
     )
@@ -77,7 +83,12 @@ def transitions(a, out):
     )
     values = [out[ord(c)] for c in KEYS]
     a.change(
-        {start: "complete", stop: "halt", **dict.fromkeys(ops[2:], []),
-         **rename(new, values), **rename(old, values)},
+        {
+            start: "complete",
+            stop: "halt",
+            **dict.fromkeys(ops[2:], []),
+            **rename(new, values),
+            **rename(old, values),
+        },
         repeat=1,
     )

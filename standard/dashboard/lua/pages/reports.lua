@@ -1,0 +1,12 @@
+return function()
+  return Column { port="pages", visible="page6", gap=16,
+    Row {visible="pickEmpty", Text("All documents","brand")},
+    Row {hidden="pickEmpty", Text("Selected documents","brand")},
+    Column {grid="184", gap=12,
+      Column {padding=18, radius=12, outline="border", gap=6, Text("Completed","muted"),
+        Row { Row {source="finished",summary="count",Text("","large")}, Text(" / ","large"),
+          Row {source="report",summary="count",Text("","large")} } },
+      Column {slot="totals"} },
+    Row {slot="edit"},
+    Column {source="report", gap=14, Column {slot="digest"}} }
+end

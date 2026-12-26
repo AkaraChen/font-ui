@@ -49,3 +49,17 @@ export function transition(prior, op, candidate) {
   return String.fromCharCode(...measure('\ue800' + String.fromCharCode(0xe802 + kind) +
     codes(candidate, 0xe840) + codes(prior, 0xe880) + '\ue801\ue810'))
 }
+
+// Both inputs are measured text advances. Four quotient digits are
+// returned least significant first by the decimal ruler in the font.
+export function ratio(width, unit, percent = false) {
+  if (!unit) return 0
+  const digits = (s, offset) => Array.from(s.padStart(10, '0')).reverse()
+    .map(c => String.fromCharCode(offset + Number(c)))
+  const x = digits(String(width) + (percent ? '00' : ''), 0xe820)
+  const y = digits(String(unit) + '000', 0xe830)
+  const pairs = x.map((g, i) => y[i] + g).join('')
+  const marks = measure('\ue800' + pairs + '\ue812\ue801\ue810')
+  if (marks.length !== 4) throw Error('Incomplete ratio')
+  return Number(String.fromCharCode(...marks.reverse()))
+}
