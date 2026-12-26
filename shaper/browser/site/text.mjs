@@ -4,10 +4,11 @@ export function position({ glyphs, metrics, frame, controls, upem }, width) {
   if (!frame && !controls) throw new Error('Invalid font output')
   const [marker, , , w, h] = glyphs[0]
   const text = [], groups = []
-  let pen = 0, group, name = ''
+  let pen = 0, group, name = '', transitions = 0
   for (const [gid, cluster, advance, dx, dy] of glyphs) {
     if (frame && gid === marker) {
       if (cluster) name += String.fromCharCode(dx)
+      else if (!dy) transitions = dx
       continue
     }
     const id = frame ? cluster : dy
@@ -39,7 +40,7 @@ export function position({ glyphs, metrics, frame, controls, upem }, width) {
     key: r.key, label: r.label, x: (r.left - left) * scale, y: (r.top - top) * scale,
     width: (r.right - r.left) * scale, height: (r.bottom - r.top) * scale
   }))
-  return { boxes, width, height: Math.ceil((bottom - top) * scale), size: upem * scale,
+  return { boxes, transitions, width, height: Math.ceil((bottom - top) * scale), size: upem * scale,
     text: text.map(([c, x, y]) => [c, (x - left) * scale, (y - top) * scale]) }
 }
 

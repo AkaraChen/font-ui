@@ -80,7 +80,7 @@ try {
   await page.goto(url)
   await page.waitForFunction(() => window.state && !window.state.busy)
   const dashboard = await page.evaluate(() => window.state.boxes.map(b => b.key).join(''))
-  assert.equal(dashboard, 'spABCDntwucieadbghjk')
+  assert.equal(dashboard, '8012345679spABCDntwucieadbghjk')
   await page.evaluate(() => {
     window.ui.addEventListener('message', ({ data }) => {
       if ('busy' in data) {

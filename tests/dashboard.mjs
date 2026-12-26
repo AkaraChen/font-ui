@@ -59,7 +59,7 @@ async function check(name, events, columns, expected, code = source, disable = f
     assert.equal(state.error, '')
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width)
     const ranges = boxes.findIndex(b => b.key === 'n')
-    const cards = boxes.slice(2, ranges)
+    const cards = boxes.slice(boxes.findIndex(b => b.key === 'p') + 1, ranges)
     assert.deepEqual(boxes.slice(ranges, ranges + 3).map(b => b.key), ['n', 't', 'w'])
     assert.equal(cards.length, expected.length)
     assert.equal(cards.filter(b => b.y === cards[0].y).length, columns)
@@ -67,7 +67,7 @@ async function check(name, events, columns, expected, code = source, disable = f
       assert.ok(box.label && box.x >= 0 && box.x + box.width <= width)
       if (cards.includes(box)) {
         assert.ok(box.width >= 230 && box.height >= 170)
-        assert.ok(box.label.includes(expected[i - 2]))
+        assert.ok(box.label.includes(expected[cards.indexOf(box)]))
       }
       for (const other of boxes.slice(i + 1)) {
         assert.ok(box.x + box.width <= other.x || other.x + other.width <= box.x ||
@@ -145,7 +145,7 @@ try {
   const loaded = requests.length
   await page.context().setOffline(true)
   const points = await borders()
-  const [a, b] = first.boxes.slice(2)
+  const [a, b] = first.boxes.filter(b => /^[A-D]$/.test(b.key))
   await gap((a.x + a.width + b.x) / 2, points[0].y)
   for (const [i, point] of points.entries()) {
     await click(point)
@@ -161,7 +161,7 @@ try {
   await page.setViewportSize({ width: 1280, height: 820 })
   const expanded = await check('expanded', 'ABCDDC', 2, mixed)
   assert.equal(await page.evaluate(() => window.state.focus), 'C')
-  const [top, , bottom] = expanded.boxes.slice(2)
+  const [top, , bottom] = expanded.boxes.filter(b => /^[A-D]$/.test(b.key))
   await gap(top.x + 80, (top.y + top.height + bottom.y) / 2)
   await action(page, 's')
   await check('folded', 'ABCDDCs', 4, mixed)

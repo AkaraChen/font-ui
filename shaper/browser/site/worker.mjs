@@ -7,7 +7,8 @@ let view, example, layout, program, focus, error
 let tape = '', busy = false, keyboard = false, display = true, disable = false
 // Actions belong to the visible program. Commands survive a failed action
 // and close that program's hit targets until the command queue drains.
-const actions = [], commands = []
+let actions = []
+const commands = []
 
 function shape(input) {
   shaper ??= new Worker('./shaper.mjs', { type: 'module' })
@@ -80,6 +81,7 @@ function report(extra) {
 // Only commit a successful frame. Queue resolved addresses, never coordinates
 // from an old viewport or a speculative history based on uncommitted input.
 async function run(text, events, replace = false) {
+  let revealTop = replace
   busy = true
   error = ''
   if (replace) {
@@ -95,13 +97,23 @@ async function run(text, events, replace = false) {
       const suffix = layout ? '--@' + current.width + 'x' + current.height + ':' : '--'
       const input = text + (text.endsWith('\n') ? '' : '\n') + suffix + events
       const next = await load(input, current.width)
+      // Retire queued presses as soon as their targets disappear, even if a
+      // later queued navigation would bring the same keys back into view.
+      const visible = key => next.boxes.some(b => b.key === key)
+      if (actions.length) actions = actions.filter(visible)
       // A stale resize may commit an action, but it must never move hit
       // targets while the previous frame is still visible.
       if (current === view) {
+        if (frame && frame.transitions !== next.transitions) revealTop = true
         frame = next
         frame.view = current
         if (!selected()) focus = undefined
         if (!commands.length) paint()
+      } else if (frame && frame.transitions !== next.transitions) {
+        // Navigation committed during a resize. Until the new layout arrives,
+        // only shared controls can still be hit at their old coordinates.
+        frame.boxes = frame.boxes.filter(b => visible(b.key))
+        if (!selected()) focus = undefined
       }
       program = text
       tape = events
@@ -115,7 +127,7 @@ async function run(text, events, replace = false) {
     paint()
   } finally {
     busy = false
-    drain()
+    drain(revealTop)
   }
 }
 
@@ -153,7 +165,7 @@ function input(event) {
 // Serialize commands on the same shaper. Resolve program and tape only when
 // the previous operation has committed or rolled back. Don't publish an idle
 // state between commands, even when toggling the display needs no shaping.
-function drain() {
+function drain(revealTop = false) {
   while (commands.length) {
     const data = commands.shift()
     if (data.type === 'display' && face && !disable) {
@@ -175,7 +187,7 @@ function drain() {
     if (data.type === 'restore') return run(program, tape, true)
     if (data.type === 'reset') return run(program, '', true)
   }
-  report({ reveal: keyboard && selected() })
+  report({ reveal: (keyboard && selected()) || (revealTop && { y: 0, height: 1 }) })
 }
 
 self.onmessage = ({ data }) => {

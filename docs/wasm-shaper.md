@@ -16,17 +16,62 @@ node tests/dashboard.mjs
 node tests/shaper-commands.mjs
 node tests/visitors.mjs
 node tests/documents.mjs
+node tests/router.mjs
 node tests/shaper-text.mjs
 python3 -m http.server 8195 --bind 127.0.0.1 --directory dist/browser
 ```
 
-打开 [本机概览](http://127.0.0.1:8195/)。在 1280 像素宽的窗口点击第一张卡，再按 Tab 和空格切换第二张。用标题左边的按钮折叠侧栏，卡片从两列变成四列。右边的日历按钮统一切换卡片月份。窄屏默认隐藏侧栏，可展开图标栏。侧栏内其他栏目仅用于呈现导航层级，本轮没有子页面。
+打开 [本机概览](http://127.0.0.1:8195/)。在 1280 像素宽的窗口点击第一张卡，再按 Tab 和空格切换第二张。用标题左边的按钮折叠侧栏，卡片从两列变成四列。右边的日历按钮统一切换卡片月份。窄屏默认隐藏侧栏，可展开图标栏。在图标栏点柱状图进入 Analytics，点双人图标进入 Team。用右上角 Back 逐页返回。
+
+### 内存路由
+
+在 [Dashboard](../shaper/browser/site/dashboard.lua) 选择 7 天，勾选前两份文档，再进入 Analytics 和 Team。展开 Mia Chen 后按两次 Back，Dashboard 仍显示 7 天与 2 份已选文档。Tab 和 Shift+Tab 移动焦点，Enter 或空格激活。窄屏先点标题左侧按钮。所有数据只在当前程序实例内使用。
+
+| 入口 | 操作 |
+| --- | --- |
+| Dashboard | 切卡片月份、图表区间，勾选文档 |
+| Lifecycle、Team | 按状态或审核人展开和收起文档 |
+| Analytics | 切换同一图表区间，查看日均、最高访问日和移动端占比 |
+| Projects | 隐藏已完成项或显示全部提案文档 |
+| Data Library | 单选、全选、清空，与 Dashboard 共用选择 |
+| Reports | 汇总选中项的完成数、目标和上限，未选时统计全部。点 Edit selection 修改范围，返回查看更新 |
+| More | 打开快捷菜单，选一项进入相应页面，或 Back 关闭 |
+| Acme Inc.、用户头像 | 查看月度指标和团队入口，或查看并编辑个人选择 |
+
+[字体内的 Router](../shaper/layout.lua) 接受初始页名和函数表。先声明 `Action` 与页面，再返回渲染函数。可直接在预览里粘贴以下[完整用例](../tests/router.lua)。
+
+```lua
+local function button(key, label)
+  return Row { onClick = key, label = label, fill = "tint",
+    padding = 12, radius = 8, Text(label, "medium") }
+end
+
+local open, back
+local nav = Router("Home", {
+  Home = function()
+    return Column { padding = 16, gap = 12, Text("Home", "title"),
+      button(open, "Open guide"), button(back, "Back") }
+  end,
+  Guide = function()
+    return Column { padding = 16, gap = 12, Text("Guide", "title"),
+      Text("Use Tab to move and Enter to choose."), button(back, "Back") }
+  end,
+})
+open = Action("X", function() nav.push("Guide") end)
+back = Action("Y", nav.back)
+return nav.render
+```
+
+- `nav.render(view)` 只调用当前的 `page(view, nav)`。`nav.current()` 取得页名，`nav.canBack()` 判断能否返回。切到新页时 `push` 返回 true，重选当前页返回 false。栈底 `back` 返回 false，其他情况下弹一页并返回 true。未声明的目标会触发排版错误。
+- 每个 Router 有自己的栈。每次排版从当前应用的程序和已提交事件重建闭包和栈。只在回调内切页，重排不会追加历史。换程序、R 或 E 清空事件，刷新后回到示例。没有浏览器历史、地址或持久化依赖。
+- 给现有示例加一页只改 `dashboard.lua`。在 Router 的表里加 `Guide = function() return Text("Keyboard shortcuts", "brand") end,`，在 `navigate` 定义之后绑定 `shortcuts.Guide = navigate("v", "Guide")`，在 More 的列中插入 `Shortcut("Guide", "file", "Open guide"),`。标题和 Back 由公共页眉提供。选一个程序中尚未使用的动作键。
+- [离线实页回归](../tests/router.mjs)覆盖上述两个 Lua 用例、宽窄屏、忙时切页与重排，按独立字形读取标题、高亮和正文。记录与截图在 `test-results/shaper/router/`。
 
 ### 排版与显示
 
 [浏览器入口](../shaper/browser/site/app.mjs)从 [index.html](../shaper/browser/site/index.html) 或 [counter.html](../shaper/browser/site/counter.html) 取得唯一的 canvas，把输出面、Lua 源码、视口和输入传入 Worker。浏览器按输出面高度滚动，键盘移动焦点时把目标滚入视口。可用高度扣除浏览器为行内基线保留的空隙。系统滚动条出现后，可用宽度会自动缩窄，并保留这条间隙到下次改变窗口大小，避免反复跨越布局断点。入口没有样式表、内联样式、文字节点或控件树。独立运行时可在 Worker 内直接创建 OffscreenCanvas，无需加载这三个文件。
 
-- [交互 Worker](../shaper/browser/site/worker.mjs)接收 start、resize、click、key 和 blur。它保存上次提交的源码和事件串、可命中的字形组、焦点和待处理的地址。[排版 Worker](../shaper/browser/site/shaper.mjs)下载一次 TTF，将字节复制给 HarfBuzz，再把原始 ArrayBuffer 交给交互 Worker 创建 FontFace。分开执行使输入在同步的 Wasm 调用期间仍能按当时的画面命中。
+- [交互 Worker](../shaper/browser/site/worker.mjs)接收 start、resize、click、key 和 blur。它保存上次提交的源码和事件串、可命中的字形组、焦点和待处理的地址。[排版 Worker](../shaper/browser/site/shaper.mjs)下载一次 TTF，将字节复制给 HarfBuzz，再把原始 ArrayBuffer 交给交互 Worker 创建 FontFace。分开执行使输入在同步的 Wasm 调用期间仍能按当时的画面命中。新结果会移除队列中已不可见的动作。切页时若视口再次变化，在新布局提交前，旧坐标只能命中两页共有的动作。
 - [排版入口](../shaper/browser/display.cc)从同一 face 的 cmap 反查字符，并返回每个 GID 的字形范围和每 em 单位数。[文字输出](../shaper/browser/site/text.mjs)按原顺序用 fillText 显示私用区字符，横坐标为累计推进量加 X 偏移，纵坐标为 Y 偏移的相反数。关闭重复的 kern 定位。颜色来自 TTF 的 COLR 层。除文字外仅清帧和设置设备缩放。没有 SVG、几何绘制、图片或轮廓回退。Web 输出面按逻辑像素设置宽高，在高密度屏幕上由浏览器放大。独立表面可另传 scale。
 - 同一事件簇的字形范围并成一个左闭右开、上闭下开的矩形。圆角与外接矩形之间的透明小角也可点，控件之间的间隔无命中框。翻倍页沿用按基线分组的协议。按输出顺序循环 Tab 或 Shift+Tab，用空格或回车激活。键盘焦点使用[独立的 Lua 组件](../shaper/browser/site/focus.lua)，同一 TTF 排出光标，再按目标底边居中定位。失焦、Esc 或点击空白清除焦点。标记中的辅助名称保留在 Worker 消息里。单一表面没有逐控件的屏幕阅读器语义或可选中文本。
 - F 键仅停用显示字体。为绕开 Chromium 的字族缓存，移除 Worker 字体集中的 FontFace 并请求未注册字族，原字形对应的字符和坐标不变，系统可能显示缺字符号。再按 F 恢复，期间暂停命中。W 键单独关闭字体 Wasm 表，字体仍注册，排版失败时清帧。重新按 W 恢复。
@@ -55,14 +100,14 @@ python3 -m http.server 8195 --bind 127.0.0.1 --directory dist/browser
 
 ### 复测勾选延迟
 
-分别构建 4bcaef8 和当前版本的静态目录，在同一台机器的两个端口托管。用当前版本的[测量脚本](../tests/selection-latency.mjs)和独立排版器运行两次。
+分别构建 e08c43b 和当前版本，在同一台机器的两个端口托管。分别在对应的工作树运行[测量脚本](../tests/selection-latency.mjs)，使独立排版器和预览使用同一份字体。
 
 ```sh
 PREVIEW=http://127.0.0.1:8194/ OUT=test-results/before node tests/selection-latency.mjs
-PREVIEW=http://127.0.0.1:8195/ BASE=test-results/before OUT=test-results/after node tests/selection-latency.mjs
+PREVIEW=http://127.0.0.1:8195/ OUT=test-results/after node tests/selection-latency.mjs
 ```
 
-两份 `perf.json` 单列首屏。加载后断网，保留 90 天图表和十行表格。1440 宽用鼠标，320 宽用触摸，各两轮单选、增选、全选、清空。另测三组全选后鼠标连点第一、第二、第一行，窄屏保留原生滚动条并展开侧栏。脚本核对每次命中、排版顺序与最终选择，在计时结束后逐次对照独立 HarfBuzz。指定 `BASE` 还会逐张比较视口截图的 SHA-256。
+两份 `perf.json` 单列首屏。加载后断网，保留 90 天图表和十行表格。1440 宽用鼠标，320 宽用触摸，各两轮单选、增选、全选、清空。另测三组全选后鼠标连点第一、第二、第一行，窄屏保留原生滚动条并展开侧栏。脚本核对每次命中、排版顺序与最终选择，在计时结束后逐次对照独立 HarfBuzz。对同字体、同界面的版本（如 4bcaef8 与 e08c43b），另可指定 `BASE` 指向第一份结果目录，逐张比较视口截图的 SHA-256。路由版本更新了共享布局库和侧栏，跨版本请对照选择结果与中位数。
 
 从首个 click 或 touchstart 的事件时间戳起算。`commit` 截止到收到最终画面已提交的消息，`twoFrames` 再等两次 requestAnimationFrame，作为画面可见时间的估计。`hitToCommit` 从首次命中消息计到最终提交。`shape` 取自排版 Worker 的原始计时，包含字体加载到 HarfBuzz、执行和结果序列化。`roundTrip` 还计入两端消息传递。连点按整组三次的耗时统计，准备动作单列。
 
@@ -83,9 +128,9 @@ end
 ```
 
 - [打包器](../shaper/ui.py)只读取基础字体、Geist 和[共享布局库](../shaper/layout.lua)，生成 COLR 色层、图标、不同字号与字重、矩形和圆角字形。字体的 `LUI ` 表保存度量索引和库源码，`Wasm` 表包含 Lua 5.5.1 与[排版入口](../shaper/shape.c)。应用源码单独加载。
-- 最后一行 `--@1280x820:ABs` 表示宽、高与三个原始事件。字体执行程序，Action 将单个英文字母或数字绑定到闭包。字体按序重放，再渲染一次。不同组件必须有唯一键，命中目标不能嵌套。示例用 36 个大写字母和数字作为卡片键。
+- 最后一行 `--@1280x820:ABs` 表示宽、高与三个原始事件。字体执行程序，Action 将单个英文字母或数字绑定到闭包。字体按序重放，再渲染一次。不同组件必须有唯一键，命中目标不能嵌套。示例给卡片和文档分组依次分配 26 个大写字母，数字用于侧栏。
 - Row 水平排布，grow 分配剩余宽度，stretch 撑满行高。Column 纵排，Space() 吸收剩余空间。Grid 按最小列宽、列间距和列数上限排版，balance 在保持行数的条件下减少末行空位。每行取最高子项高度。Text 读取字体推进量，按单词或单字换行。
-- 头字形 U+E300 没有轮廓，其偏移给出整帧宽度和负高度。每像素 16 个坐标单位，后续字形均为零推进、绝对偏移。簇零为被动内容，其余簇是事件键的字符码。同一目标的字形成组输出，组前用同一空字形的 X 偏移逐字节携带辅助名称。此标记不生成显示文字。
+- 头字形 U+E300 没有轮廓，其偏移给出整帧宽度和负高度。每像素 16 个坐标单位，后续字形均为零推进、绝对偏移。簇零为被动内容，其余簇是事件键的字符码。同一目标的字形成组输出，组前用同一空字形的 X 偏移逐字节携带辅助名称。此标记不生成显示文字。有路由的帧在头字形之后另发一个簇零、Y 为零的空标记，X 为本次重放累计的页面切换次数。宿主据此在切页时显示页首。
 - 当前输入为 ASCII，含末行最多 131071 字节。布局尺寸使用非负整数，视口上限 32768 像素，圆角上限 16 像素，输出上限 32768 个字形。UI 每次排版完成一帧，分段选项用于独立套件。替换字体时须同时更新其内的库与字形映射。
 - [概览回归](../tests/dashboard.mjs)从实页截图的边框定位同排点击，检查两方向的间隙、键盘与触摸、暂扣真实响应、回调失败和换程序。断网运行改为五张卡的页面，并从字形名独立读取可见数值。每个 Worker 请求均按原文用独立 HarfBuzz 重排，逐一核对 GID、簇、推进量与偏移。输出在 `test-results/shaper/dashboard/`。
 
