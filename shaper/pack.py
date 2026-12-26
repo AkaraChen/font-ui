@@ -4,6 +4,7 @@ import sys
 from pathlib import Path
 
 from fontTools.ttLib import TTFont, newTable
+from ui import install
 
 font = TTFont("web/fonts/LuaUI.ttf", recalcTimestamp=False)
 font["Wasm"] = newTable("Wasm")
@@ -16,6 +17,7 @@ for mapping in font["cmap"].tables:
                     continue
                 tag = ["begin", "end", "pad"][i] if i < 3 else "2500" if i == 32 else f"{i:04X}"
                 mapping.cmap[0xE100 + 128 * row + i] = f"line{row}.{tag}"
+install(font)
 font.save(sys.argv[2])
 del font["Wasm"]
 font.save(sys.argv[3])

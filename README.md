@@ -2,6 +2,12 @@
 
 把 [profile.ui](web/profile.ui) 编译成一段带控制符的文本，交给 **Portable UI** 排版。浏览器中只有一个可见文本节点，macOS 中只有一个 `NSTextView`。输入框、按钮、勾选、焦点、选区和错误反馈由同一字体生成。
 
+## Dashboard 概览
+
+[构建并打开 Dashboard](docs/wasm-shaper.md#浏览器内的-dashboard)。把窗口调到 1280 像素，点击同一行的两张卡，再用左上角的侧栏按钮在两列与四列之间切换。手机上默认单列。底部可编辑 [Lua 组件和数据](shaper/browser/site/dashboard.lua)、下载字体或关闭 Wasm 表。
+
+此预览单独使用 `dist/browser/`。字体内的 Lua 5.5.1 负责嵌套布局和事件处理。浏览器内的 HarfBuzz Worker 只接受字体排版产生的结果。原表单仍由 `npm start` 提供。
+
 ## Lua 函数组件
 
 运行 `npm start`，打开 [直接排印 Lua](http://127.0.0.1:8123/lua.html)。依次点上、下、上，观察 Count 2 和 Count 5。切换「共享实例」再点下、上、中，三行得到 14、2、14。页面只把[单行源码](web/direct.lua) 和原始事件交给 LuaUI。解析、捕获、条件、加法、标签选择、按钮与纵向排版在同一份字体内完成。

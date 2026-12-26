@@ -17,6 +17,60 @@ static unsigned chunks[2][2];
 int child;
 static blob_t files;
 
+/* A UI frame borrows the current HarfBuzz buffer only during this call.
+ * The layout library in the font can measure and place individual glyphs.
+ * Neither the browser nor this bridge has a component vocabulary. */
+static font_t *face_font;
+static buffer_contents_t *frame;
+static unsigned placed;
+
+static unsigned lookup(lua_State *L) {
+  unsigned cp = luaL_checkinteger(L, 1);
+  unsigned gid = font_get_glyph(face_font, cp, 0);
+  if (!gid)
+    luaL_error(L, "missing glyph for %d", (int)cp);
+  return gid;
+}
+
+static int advance(lua_State *L) {
+  lua_pushinteger(L, font_get_glyph_h_advance(face_font, lookup(L)));
+  return 1;
+}
+
+static int place(lua_State *L) {
+  if (placed >= 32768 ||
+      (placed == frame->length && !buffer_contents_realloc(frame, 2 * placed)))
+    return luaL_error(L, "frame too large");
+  frame->info[placed] = (glyph_info_t){.codepoint = lookup(L),
+                                       .cluster = luaL_checkinteger(L, 4)};
+  frame->pos[placed] = (glyph_position_t){.x_offset = luaL_checkinteger(L, 2),
+                                          .y_offset = luaL_checkinteger(L, 3)};
+  ++placed;
+  return 0;
+}
+
+static int layout(lua_State *L, size_t start) {
+#ifdef FONTUI_JOBS
+  if (slice)
+    return luaL_error(L, "UI frames require a single shaping call");
+#endif
+  blob_t lib = BLOB_INIT;
+  if (!face_copy_table(font_get_face(face_font), TAG('L', 'U', 'I', ' '),
+                       &lib) ||
+      !lib.length)
+    return luaL_error(L, "missing layout library");
+  int rc = luaL_loadbufferx(L, lib.data, lib.length, "@layout.lua", "t");
+  blob_free(&lib);
+  if (rc)
+    return lua_error(L);
+  lua_insert(L, -2); /* pass the unexecuted stdin chunk to the library */
+  lua_pushlstring(L, source + start, length - start);
+  lua_pushcfunction(L, advance);
+  lua_pushcfunction(L, place);
+  lua_call(L, 4, 0);
+  return 0;
+}
+
 #ifdef FONTUI_JOBS
 /* Preserve complete lines even when the VM is killed before final status.
  * Bound each record, not the length of the transcript. */
@@ -123,6 +177,13 @@ static int run(lua_State *L) {
   lua_setglobal(L, "arg");
   if (luaL_loadfilex(L, "stdin", "t"))
     return lua_error(L);
+  size_t line = length;
+  while (line && strchr(" \r\n\t", source[line - 1]))
+    --line;
+  while (line && source[line - 1] != '\n')
+    --line;
+  if (length - line >= 3 && !memcmp(source + line, "--@", 3))
+    return layout(L, line + 3);
   lua_call(L, 0, 1);
   if (!lua_isfunction(L, -1))
     return 0;
@@ -209,6 +270,9 @@ __attribute__((export_name("shape"))) bool_t shape(void *plan, font_t *font,
     return 0;
   lua_State *L;
   int rc;
+  face_font = font;
+  frame = &b;
+  placed = 0;
 #ifdef FONTUI_JOBS
   unsigned request = 0;
   c_budget = 65536;
@@ -308,7 +372,9 @@ __attribute__((export_name("shape"))) bool_t shape(void *plan, font_t *font,
     msg = "Lua error";
   if (rc)
     debugprint(msg);
-  unsigned size = rows ? rows * 17 : strlen(msg);
+  if (rc)
+    placed = 0;
+  unsigned size = placed ? placed : rows ? rows * 17 : strlen(msg);
   if (!buffer_contents_realloc(&b, size))
     return 0;
   if (rows) {
@@ -327,7 +393,7 @@ __attribute__((export_name("shape"))) bool_t shape(void *plan, font_t *font,
       }
       offset += width;
     }
-  } else {
+  } else if (!placed) {
     for (unsigned i = 0; i < size; ++i)
       glyph(&b, font, i, msg[i], 0, 0);
   }
