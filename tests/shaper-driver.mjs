@@ -34,6 +34,7 @@ export async function launch(viewport, options = {}) {
         if (typeof original !== 'function' || key === 'constructor') continue
         proto[key] = function (...args) {
           self.ops[key] = 1 + (self.ops[key] || 0)
+          if (key === 'setTransform') self.transform = args
           if (key === 'clearRect') self.draws = []
           if (key === 'fillText') self.draws.push([args[0].codePointAt(0), args[1], args[2], this.font])
           return original.apply(this, args)

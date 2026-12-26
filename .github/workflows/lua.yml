@@ -122,6 +122,7 @@ jobs:
           node tests/documents.mjs
           node tests/router.mjs
           node tests/shaper-text.mjs
+          node tests/shaper-surface.mjs
       - uses: actions/upload-artifact@v4
         if: always()
         with:

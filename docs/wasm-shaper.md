@@ -18,6 +18,7 @@ node tests/visitors.mjs
 node tests/documents.mjs
 node tests/router.mjs
 node tests/shaper-text.mjs
+node tests/shaper-surface.mjs
 python3 -m http.server 8195 --bind 127.0.0.1 --directory dist/browser
 ```
 
@@ -69,15 +70,18 @@ return nav.render
 
 ### 排版与显示
 
-[浏览器入口](../shaper/browser/site/app.mjs)从 [index.html](../shaper/browser/site/index.html) 或 [counter.html](../shaper/browser/site/counter.html) 取得唯一的 canvas，把输出面、Lua 源码、视口和输入传入 Worker。浏览器按输出面高度滚动，键盘移动焦点时把目标滚入视口。可用高度扣除浏览器为行内基线保留的空隙。系统滚动条出现后，可用宽度会自动缩窄，并保留这条间隙到下次改变窗口大小，避免反复跨越布局断点。入口没有样式表、内联样式、文字节点或控件树。独立运行时可在 Worker 内直接创建 OffscreenCanvas，无需加载这三个文件。
+[浏览器入口](../shaper/browser/site/app.mjs)从 [index.html](../shaper/browser/site/index.html) 或 [counter.html](../shaper/browser/site/counter.html) 取得唯一的 canvas，把 Lua 源码、逻辑视口尺寸、设备像素比和输入传入 Worker。可用高度扣除浏览器为行内基线保留的空隙。系统滚动条出现后，可用宽度会自动缩窄，并保留这条间隙到下次改变窗口大小，避免反复跨越布局断点。宿主仅为输出面指定显示宽高和缩窄时的原点与裁切方式。页面没有样式表、文字节点或控件树。独立运行时可在 Worker 内直接提供 OffscreenCanvas，无需加载这三个文件。
 
+- Web 输出面与排版、点击、滚动都使用逻辑像素。Worker 将整帧宽高乘设备像素比并取最近整数，再用设备变换直接栅格化字形。例如 390 × 2497 在三倍屏输出 1170 × 7491 像素。比例单独改变时复用已排好的字形和命中框。部分环境改变比例时不通知窗口或媒体查询，入口每个动画帧只比较像素比，比例未变时不发消息。
+- Worker 把已完成的整帧、逻辑尺寸和滚动目标放在同一条消息里。宿主在同一任务内用 `bitmaprenderer.transferFromImageBitmap` 接收原尺寸像素，更新输出面尺寸并滚到页首或键盘焦点。宿主不重绘。排版期间的连续动作依次重放，队列结束后再换帧。独立调用者传入表面时，像素直接留在该表面。
 - [交互 Worker](../shaper/browser/site/worker.mjs)接收 start、resize、click、key 和 blur。它保存上次提交的源码和事件串、可命中的字形组、焦点和待处理的地址。[排版 Worker](../shaper/browser/site/shaper.mjs)下载一次 TTF，将字节复制给 HarfBuzz，再把原始 ArrayBuffer 交给交互 Worker 创建 FontFace。分开执行使输入在同步的 Wasm 调用期间仍能按当时的画面命中。新结果会移除队列中已不可见的动作。切页时若视口再次变化，在新布局提交前，旧坐标只能命中两页共有的动作。
-- [排版入口](../shaper/browser/display.cc)从同一 face 的 cmap 反查字符，并返回每个 GID 的字形范围和每 em 单位数。[文字输出](../shaper/browser/site/text.mjs)按原顺序用 fillText 显示私用区字符，横坐标为累计推进量加 X 偏移，纵坐标为 Y 偏移的相反数。关闭重复的 kern 定位。颜色来自 TTF 的 COLR 层。除文字外仅清帧和设置设备缩放。没有 SVG、几何绘制、图片或轮廓回退。Web 输出面按逻辑像素设置宽高，在高密度屏幕上由浏览器放大。独立表面可另传 scale。
+- [排版入口](../shaper/browser/display.cc)从同一 face 的 cmap 反查字符，并返回每个 GID 的字形范围和每 em 单位数。[文字输出](../shaper/browser/site/text.mjs)按原顺序用 fillText 显示私用区字符，横坐标为累计推进量加 X 偏移，纵坐标为 Y 偏移的相反数。关闭重复的 kern 定位。颜色来自 TTF 的 COLR 层。除文字外仅清帧和设置设备缩放。没有 SVG、几何绘制、图片或轮廓回退。独立表面也可在启动和调整大小时传入 scale。
 - 同一事件簇的字形范围并成一个左闭右开、上闭下开的矩形。圆角与外接矩形之间的透明小角也可点，控件之间的间隔无命中框。翻倍页沿用按基线分组的协议。按输出顺序循环 Tab 或 Shift+Tab，用空格或回车激活。键盘焦点使用[独立的 Lua 组件](../shaper/browser/site/focus.lua)，同一 TTF 排出光标，再按目标底边居中定位。失焦、Esc 或点击空白清除焦点。标记中的辅助名称保留在 Worker 消息里。单一表面没有逐控件的屏幕阅读器语义或可选中文本。
 - F 键仅停用显示字体。为绕开 Chromium 的字族缓存，移除 Worker 字体集中的 FontFace 并请求未注册字族，原字形对应的字符和坐标不变，系统可能显示缺字符号。再按 F 恢复，期间暂停命中。W 键单独关闭字体 Wasm 表，字体仍注册，排版失败时清帧。重新按 W 恢复。
 - 将完整的 ASCII Lua 程序复制后在页面粘贴即可替换程序。R 清空事件，E 恢复示例，Z 重排最近一次成功的程序与事件。出错时会清空表面和待处理输入，原因见控制台。无需编辑器或调试面板。
 - [忙时命令回归](../tests/shaper-commands.mjs)在断网实页暂扣一次真实排版响应。粘贴、R、E、Z、F、W 按到达顺序处理，收到命令后立即停止旧目标的命中并清除焦点。此前已收到的点击按原顺序执行。回调出错时丢弃尚未执行的点击，保留命令，Z 使用最后成功提交的程序和历史。每条命令执行时沿用空闲时的开关限制。记录在 `test-results/shaper/commands/`。
 - [验证](../tests/shaper-text.mjs)在不加载 Web 入口的独立 Worker 中先运行[同排双按钮](../tests/pair.lua)，再运行整页和翻倍。实页测试观察原生文字 API、FontFace 字节和 Worker 边界，独立核对 FontTools cmap、HarfBuzz 字形、原点位置、缩放、键盘光标、失焦及两种单独禁用结果。输出在 `test-results/shaper/text/`。
+- [实页显示回归](../tests/shaper-surface.mjs)在手机模拟下切换设备像素比、旋转、离线触摸和键盘操作。用 Chromium 的 PNG 合成帧检查滚动后切页、快速切页和返回，逐帧对比完整画面与滚动位置。输出在 `test-results/shaper/surface/`。
 
 ### Total Visitors
 
