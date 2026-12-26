@@ -227,6 +227,7 @@ FIELDS += PROPERTIES
 # Keep one spelling for every interned identifier. Dynamic table keys
 # use ordinary string equality and the same byte reader as literals.
 IDENTIFIERS = ["key." + n for n in NAMES]
+ROOT_ACCESS = ["_G", "require", SPELL["require"], SPELL["package"]]
 SPELLINGS = ["spell." + n for n in IDENTIFIERS]
 LETTERS = [BYTES[ord(c)] for c in ascii_letters + "_" + digits] + ["close"]
 PRESERVED = ["spelling." + g for g in LETTERS]
@@ -536,16 +537,16 @@ def lex(a):
     )
     # Exponent markers are allowed only after digits or a numeric dot.
     # A sign belongs to the exponent only with following digits.
+    # Both exponent tokens and fractional groups are transient. Consume
+    # the exponent bank before reusing those glyph IDs for fractions.
+    fractions = bank("fraction", 1000)
     es = [raw["e"], raw["E"]]
     once([([es], [(0, sub(es, "numericE"))], back, []) for back in [[nums], [raw["."], nums]]])
     a.join(
-        {
-            ("numericE", *(spelling[c] for c in str(n)), "period"): "exp." + str(n)
-            for n in range(100)
-        }
+        {("numericE", *(spelling[c] for c in str(n)), "period"): fractions[n] for n in range(309)}
         | {("numericE", "period", raw[c]): ("scaleUp" if c == "+" else "scaleDown") for c in "+-"}
     )
-    change({"exp." + str(n): ["scaleUp", INTEGERS[n]] for n in range(100)})
+    change({fractions[n]: ["scaleUp", INTEGERS[n]] for n in range(309)})
     a.join({(raw["<"], *symbol("close"), raw[">"]): "attrClose"})
     a.join({word(s): s for s in WORDS} | {word(s): g for s, g in SPELL.items() if s not in BASE})
     change({g: ["name", t] for g, t in zip(first, tail)})
@@ -587,9 +588,9 @@ def lex(a):
         | {"field." + k: k for k in FIELDS}
     )
     intern(a, tail + ["period"])
-    # Convert up to three decimal places to thousandths. Keep longer
-    # fractions out of this representation instead of silently rounding.
-    fractions = bank("fraction", 1000)
+    # Split the fractional suffix into thousandths, preserving embedded
+    # zeros. The last group is padded on the right, independently of
+    # the integer reader's leading-zero handling.
     a.join(
         {
             (raw["."], *[raw[c] for c in str(n).zfill(w)]): fractions[n * 10 ** (3 - w)]
@@ -604,6 +605,24 @@ def lex(a):
             ([fractions], [(0, a.change({v: [INTEGERS[0], v] for v in fractions}))]),
         ]
     )
+    tail_digits = bank("decimalDigit", 10)
+    once([([nums], [(0, a.change(rename(nums, tail_digits)))], [[*fractions, *tail_digits]], [])])
+    # A trailing group of zeroes does not change the prefix.
+    for _ in range(3):
+        once(
+            [
+                ([tail_digits[0]], [], [], [tail_digits]),
+                ([tail_digits[0]], [(0, sub(tail_digits[0], []))]),
+            ]
+        )
+    a.join(
+        {
+            tuple(tail_digits[int(c)] for c in str(n).zfill(w)): fractions[n * 10 ** (3 - w)]
+            for w in (3, 2)
+            for n in range(10**w)
+        }
+    )
+    change({v: fractions[i * 100] for i, v in enumerate(tail_digits)})
     change({g: ["decimalPart", INTEGERS[i]] for i, g in enumerate(fractions)})
     once([([nums[0]], [], [nums], []), ([nums[0]], [(0, sub(nums[0], "trimZero"))], [], [nums])])
     change({"trimZero": []})
@@ -743,7 +762,7 @@ def lex(a):
 
     for s in BASE:
         # A lexical environment may shadow even an unassigned primitive.
-        indirect({s: SPELL[s]}, [SPELL[s], "_ENV", "_G"])
+        indirect({s: SPELL[s]}, [SPELL[s], "_ENV", *ROOT_ACCESS])
     # Keep module reads compact only when the table cannot be aliased.
     members = {s: [SPELL[s.split(".")[0]], "dot", SPELL[s.split(".")[1]]] for s in MEMBERS}
     mutable = {"mutable." + k: v for k, v in members.items()}

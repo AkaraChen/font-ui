@@ -47,6 +47,7 @@ ERRORS = {
     "nilIndexError": "table index is nil",
     "nanIndexError": "table index is NaN",
     "noErrorObject": "<no error object>",
+    "zeroStepError": "'for' step is zero",
     "zeroModError": "attempt to perform 'n%0'",
     "missingValueError": "value expected",
     "zeroDivideError": "attempt to divide by zero",

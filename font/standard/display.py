@@ -3,7 +3,6 @@ projects seven consecutive layout symbols onto four ink extents and one
 advance. Plain shaping keeps all out* markers for independent inspection.
 """
 
-import itertools
 import sys
 from pathlib import Path
 
@@ -74,12 +73,29 @@ def display(a):
         repeat=1,
     )
     a.change({q: [q, slots[0]] for q in req}, repeat=1)
+    # First delimit each complete seven-symbol group, then number
+    # only those boundaries. A selector past the end cannot wrap to
+    # zero. These marks have no width and leave each out glyph intact.
+    boundary = "pendingSlot"
     a.context(
         [
-            ([OUT], [(0, a.change({g: [g, n] for g in OUT}))], [*([OUT] * 6), p], [])
-            for p, n in itertools.pairwise(slots)
+            (
+                [OUT],
+                [(0, a.change({g: [g, boundary] for g in OUT}))],
+                [*([OUT] * 6), [slots[0], boundary]],
+                [],
+            )
         ],
-        visible=slots + OUT,
+        visible=[slots[0], boundary, *OUT],
+        repeat=1,
+    )
+    numbers = numbered_actions(a, boundary, slots[1:])
+    a.context(
+        [
+            ([boundary], [(0, row), (0, col)], [prev], [])
+            for prev, (row, col) in zip(slots, numbers)
+        ],
+        visible=[*slots, boundary],
         repeat=1,
     )
     actions = []

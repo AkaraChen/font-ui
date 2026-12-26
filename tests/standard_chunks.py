@@ -384,9 +384,20 @@ def matrix():
     check("bad-radix", 'assert(not pcall(tonumber,"11",37))', 1)
     check("numeric-string-tree", 'assert(tonumber(" -".. "4 ")==-4)', 1)
     check("wrong-coercion", 'assert("4" + "2" == 42)', 0, status=FAILED)
+    check(
+        "fraction-groups",
+        "assert(0.12301<0.1231 and 0.1234==0.123400) assert(0.00001 < 0.00010)",
+        2,
+    )
+    check(
+        "fraction-order", "assert(0.999<0.99999 and 0.99999>0.999 and 1>0.99999 and 0.99999<1)", 1
+    )
+    check("fraction-extra", "assert(0.0000001>0 and 0<0.0000001 and 0.999999999>0.999)", 1)
+    check("fraction-wrong-order", "assert(0.12301>=0.1231)", 0, status=FAILED)
+    check("scientific-integral", "assert(1e4==10000 and 1e6+1==1000001)", 1, fuel=8192)
     check("ratio-compare", "assert(1/3==2/6 and 2/3~=1/3)", 1)
     check("wrong-ratio", "assert(1/3==1/2)", 0, status=FAILED)
-    check("scientific-order", "assert(4e-30 > 3e-31 and 9e12 < 3e14)", 1)
+    check("scientific-order", "assert(4e-30 > 3e-31 and 9e12 < 3e14)", 1, fuel=8192)
     check("sign-extension", "assert(0xfffffffffffffffe==-2 and 0xFFFFFFFFFFFFFFFF & 238==238)", 1)
     check("utf8-bytes", r'assert(utf8.char(0x10ffff)=="\xF4\x8F\xBF\xBF")', 1)
     check("utf8-strict", r'assert(not pcall(utf8.codepoint,"\u{D800}"))', 1)
@@ -890,6 +901,18 @@ assert(not a[6])""",
             "jump-numeric",
             "local x=0 for k=1,5 do if k==3 then goto done end x=x+k end ::done:: assert(x==3)",
         ),
+        (
+            "jump-nested-exit",
+            "local n=0 ::outer:: local x=n do local y=x do local z=y n=n+1 if n<3 then goto outer end end end assert(n==3 and x==2)",
+        ),
+        (
+            "jump-nested-shadow",
+            "local x=3 local c=0 ::top:: local x=x+1 do local y=0 if c<0 then return end do local z=2 c=c+1 if c<3 then goto top end end end assert(x==4 and c==3)",
+        ),
+        (
+            "jump-capture-iteration",
+            "local t={} local n=1 ::label:: local x=n do local v=n t[n]=function()return x,v end do local y=7 n=n+1 if n<=2 then goto label end end end assert(t[1]()==1 and t[2]()==2)",
+        ),
         ("jump-do-private", 'goto L do ::L:: error("no") end ::L:: assert(true)'),
         ("jump-outer-function", "goto L function g() ::L:: end assert(false) ::L:: assert(true)"),
         (
@@ -904,6 +927,12 @@ assert(not a[6])""",
     ]:
         check(name, src, 1)
     for name, src in [
+        ("jump-outside-sibling", "local x=1 do ::hidden:: x=2 end do do goto hidden end end"),
+        ("jump-forward-entry", "local x=0 do goto target local a=2 ::target:: x=a end"),
+        (
+            "jump-nested-absent",
+            "local x=1 ::outer:: local x=x+1 do local b=2 do goto missing end end",
+        ),
         ("jump-absent-dead", "if false then goto Missing end assert(true)"),
         ("jump-absent", "goto Missing"),
         ("jump-sibling-private", "if true then goto L else ::L:: print(123) end"),
@@ -922,6 +951,19 @@ assert(not a[6])""",
         ("jump-active-local", "goto L local x=4 ::L:: assert(false)"),
     ]:
         check(name, src, 0, "syntax.error.label", REJECTED)
+    check(
+        "jump-wrong-shadow",
+        "local n=0 ::outer:: local x=n do local y=x do local z=y n=n+1 if n<3 then goto outer end end end assert(x==3)",
+        0,
+        status=FAILED,
+    )
+    check(
+        "wrong-extreme-iteration",
+        "local n=0 for i=math.mininteger,-10e100 do n=n+1 end assert(n==1)",
+        0,
+        status=FAILED,
+        fuel=8192,
+    )
     check("jump-tail-label", "goto label local x=9 ::label::", 0)
     check(
         "jump-wrong-destination",
@@ -1350,6 +1392,75 @@ assert(not a[6])""",
     # Registry identity, loader effects and return arity are different
     # observations. A cached call must not return the searcher data.
     for name, src, count in [
+        ("root-require", 'local t=require("_G") assert(t.assert==assert and t["_G"]==t)', 1),
+        ("root-loaded", 'local t=package.loaded["_G"] assert(t.assert==assert and t["_G"]==t)', 1),
+        (
+            "root-require-write",
+            'local t=require("_G") local saved=assert t.assert=false saved(assert==false)',
+            1,
+        ),
+        (
+            "root-loaded-write",
+            'local t=package.loaded["_G"] local check=assert t.assert=1 check(assert==1)',
+            1,
+        ),
+        (
+            "root-clear-library",
+            'local check=assert local t=require("_G") t.string=nil check(string==nil and require("string").sub("ab",2)=="b")',
+            1,
+        ),
+        ("root-raw-type", 'local t=require("_G") local a=rawget(t,"type") assert(a==type)', 1),
+        (
+            "root-clear-require",
+            'local saved=assert local t=package.loaded["_G"] t.require=nil saved(require==nil)',
+            1,
+        ),
+        (
+            "root-set-version",
+            'local saved=assert local t=require("_G") t._VERSION=10 saved(_VERSION==10)',
+            1,
+        ),
+        ("wide-start", "local c=0 for i=2998,3000 do c=c+1 end assert(c==3)", 1),
+        ("wide-descending", "local c=0 for i=1280,1278,-1 do c=c+i end assert(c==3837)", 1),
+        ("counter-positive-carry", "local c=0 for i=1279,1281 do c=c+1 end assert(c==3)", 1),
+        ("counter-negative-carry", "local c=0 for i=-1279,-1281,-1 do c=c+1 end assert(c==3)", 1),
+        ("fractional-stride", "local c=0 for i=1,3,0.5 do c=c+1 end assert(c==5)", 1),
+        ("floating-counter", 'local c=0 for i=1,3,0.5 do assert(math.type(i)=="float") end', 5),
+        (
+            "max-limit",
+            "local c=0 for i=math.maxinteger,math.maxinteger do c=c+1 if c>2 then break end end assert(c==1)",
+            1,
+        ),
+        (
+            "min-limit",
+            "local c=0 for i=math.mininteger,math.mininteger,-1 do c=c+1 if c>2 then break end end assert(c==1)",
+            1,
+        ),
+        (
+            "zero-float-stride",
+            "local ok=pcall(function()for i=1,5,0.0 do end end) assert(not ok)",
+            1,
+        ),
+        ("zero-int-stride", "local ok=pcall(function()for i=1,5,0 do end end) assert(not ok)", 1),
+        (
+            "wide-return",
+            "local function t()for i=3000,3005 do return i end end assert(t()==3000)",
+            1,
+        ),
+        (
+            "wide-break",
+            "local c=0 for i=3000,3010 do c=c+1 if i==3003 then break end end assert(c==4)",
+            1,
+        ),
+        ("coerced-initial", 'for i="1",2 do assert(math.type(i)=="float") end', 2),
+        ("coerced-stride", 'for i=1,2,"1" do assert(math.type(i)=="float") end', 2),
+        ("coerced-joined-stride", 'for i=1,2,"1".."0" do assert(math.type(i)=="float") end', 1),
+        ("string-limit", 'for i=1,"2" do assert(math.type(i)=="integer") end', 2),
+        (
+            "for-evaluate-before-type",
+            "local x=false local function set()x=true return 1 end local ok=pcall(function()for i={},1,set() do end end) assert(not ok and x)",
+            1,
+        ),
         (
             "preload-types",
             'assert(type(package.path)=="string" and type(package.preload)=="table")',
@@ -1417,6 +1528,27 @@ assert(not a[6])""",
         ),
     ]:
         check(name, src, count, fuel=8192)
+    check(
+        "root-wrong-hidden",
+        'local t=require("_G") assert(rawget(t,"type")==nil)',
+        0,
+        status=FAILED,
+        fuel=8192,
+    )
+    check(
+        "wide-wrong-limit",
+        "local n=0 for i=2998,3000 do n=n+1 end assert(n==2)",
+        0,
+        status=FAILED,
+        fuel=8192,
+    )
+    check(
+        "wrong-integer-counter",
+        'for i=1,2,"1" do assert(math.type(i)=="integer") end',
+        0,
+        status=FAILED,
+        fuel=8192,
+    )
     check(
         "preload-wrong-origin",
         'package.preload.a=function()return {} end local x,e=require"a" assert(e==nil)',

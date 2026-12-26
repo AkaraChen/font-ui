@@ -4,8 +4,10 @@ The release archive, signatures and ranges are fixed independently of the
 implementation. Never infer expected Lua behaviour by evaluating the source.
 """
 
+import argparse
 import json
 from collections import Counter
+from concurrent.futures import ProcessPoolExecutor
 
 import uharfbuzz as hb
 from standard_chunks import FILES, REJECTED, RETURNED, VALID, excerpt
@@ -91,6 +93,47 @@ OPEN_RANGES = [
     ("library", "math", 681, 681, 1, "logarithm change of base", [(23, 30), (72, 80), (681, 681)]),
 ]
 RANGES = [
+    ("language", "goto", 168, 193, 1, "jump across nested blocks and collect six closures"),
+    ("language", "nextvar", 797, 798, 0, "empty ranges beyond both signed endpoints"),
+    ("language", "nextvar", 719, 734, 12, "integer and floating bounds at either side of one"),
+    ("language", "nextvar", 749, 759, 22, "floating control values with integer or float strides"),
+    (
+        "language",
+        "nextvar",
+        761,
+        794,
+        82,
+        "integer counters with wide initial values, string and infinite limits",
+        [(749, 749), (761, 794)],
+    ),
+    ("language", "nextvar", 805, 831, 28, "range reversal, signed endpoints and overflow"),
+    (
+        "language",
+        "nextvar",
+        833,
+        844,
+        42,
+        "cross the signed domain in both directions",
+        [(814, 815), (833, 844)],
+    ),
+    (
+        "language",
+        "nextvar",
+        846,
+        849,
+        8,
+        "singleton extremes with opposite strides",
+        [(805, 815), (846, 849)],
+    ),
+    (
+        "language",
+        "nextvar",
+        853,
+        863,
+        3,
+        "zero integer and floating stride diagnostics",
+        [(8, 11), (853, 863)],
+    ),
     ("language", "locals", 15, 22, 3, "nil parameter writes and uninitialized slots"),
     (
         "language",
@@ -933,7 +976,31 @@ INVALID = [
 ]
 
 
-def observe():
+def run_probe(case):
+    """Shape one independent input and keep the raw glyphs beside its source."""
+    name, origin, src, count, topic = case
+    (ROOT / "chunks" / (name + ".lua")).write_bytes(src)
+    attempts = []
+    for fuel in (0, 8192, 16384, 32768, 65536):
+        data = wire(src, "", fuel) if fuel else src
+        try:
+            d = shape(data, lua_bytes=len(src))
+            break
+        except MemoryError:
+            attempts.append({"fuel": fuel, "status": "budget-or-memory", "input_sha256": sha(data)})
+            d = {
+                "status": "budget-or-memory",
+                "input_sha256": sha(data),
+                "font_sha256": sha(FONT),
+            }
+    d.update(fuel=fuel, source_sha256=sha(src), budget_failures=attempts)
+    dump(f"chunks/{name}.json", d)
+    d.pop("glyphs", None)
+    d.pop("output", None)
+    return name, origin, d, count, topic
+
+
+def observe(workers=1):
     reviewed = json.loads((ROOT / "chunks.json").read_text())
     assert reviewed["font_sha256"] == sha(FONT)
     rows = []
@@ -1003,28 +1070,12 @@ def observe():
         if origin:
             record(row["name"], origin, row, row["expected"]["assertions"], origin["file"])
 
+    pending = []
+
     def probe(file, key, origin, src, count, topic):
         name = f"{file}-{key}-probe"
         origin.update(file=file + ".lua", sha256=FILES[file])
-        (ROOT / "chunks" / (name + ".lua")).write_bytes(src)
-        attempts = []
-        for fuel in (0, 8192, 16384, 32768, 65536):
-            data = wire(src, "", fuel) if fuel else src
-            try:
-                d = shape(data, lua_bytes=len(src))
-                break
-            except MemoryError:
-                attempts.append(
-                    {"fuel": fuel, "status": "budget-or-memory", "input_sha256": sha(data)}
-                )
-                d = {
-                    "status": "budget-or-memory",
-                    "input_sha256": sha(data),
-                    "font_sha256": sha(FONT),
-                }
-        d.update(fuel=fuel, source_sha256=sha(src), budget_failures=attempts)
-        dump(f"chunks/{name}.json", d)
-        record(name, origin, d, count, topic)
+        pending.append((name, origin, src, count, topic))
 
     for category, file, first, last, count, topic, *context in [*RANGES, *OPEN_RANGES]:
         spans = context[0] if context else [(first, last)]
@@ -1179,7 +1230,17 @@ def observe():
             0,
             topic,
         )
-    assert len({r["name"] for r in rows}) == len(rows)
+    # Each worker gets its own font and HarfBuzz buffer. Names must be
+    # unique before any files are written. map preserves the ledger order.
+    names = [row["name"] for row in rows] + [case[0] for case in pending]
+    assert len(set(names)) == len(names)
+    if workers == 1:
+        for case in pending:
+            record(*run_probe(case))
+    else:
+        with ProcessPoolExecutor(workers) as pool:
+            for result in pool.map(run_probe, pending):
+                record(*result)
     totals = {}
     for category in ("syntax-accept", "syntax-reject", "language", "library"):
         c = Counter(row["verdicts"][category] for row in rows if category in row["verdicts"])
@@ -1215,4 +1276,6 @@ def observe():
 
 
 if __name__ == "__main__":
-    observe()
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--workers", type=int, default=1)
+    observe(parser.parse_args().workers)

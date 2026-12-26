@@ -82,8 +82,52 @@ def equality(m, register, text, read_text, promote):
             [op, "?", 4, (6, other)],
             after=get_other,
         )
-        if op != "compare":
-            inverse = {"lt": "gt", "gt": "lt", "le": "ge", "ge": "le"}[op]
+        # A nonzero extra fractional limb is greater than its prefix.
+        # Order the common leading limbs first, breaking ties only
+        # when one side still has a nonzero continuation.
+        reverse = {"lt": "gt", "gt": "lt", "le": "ge", "ge": "le", "compare": "compare"}[op]
+        r(
+            ["decimalTail", "longFraction", SIGNED, PTR, SIGNED, SIGNED, op],
+            ["read", 4, "shorterRight", 5, 6, reverse],
+        )
+        r(
+            ["fractionOther", "decimalValue", SIGNED, SIGNED, SIGNED, PTR, op],
+            ["read", "?", "shorterRight", 3, 4, (6, other), reverse],
+            after=get_other,
+        )
+        r(
+            ["shorterRight", "longFraction", SIGNED, PTR, SIGNED, SIGNED, op],
+            ["read", 4, "shorterRight", 5, 6, op],
+        )
+        r(
+            ["shorterRight", "decimalValue", SIGNED, SIGNED, SIGNED, SIGNED, op],
+            ["compare", "?", "?2", "tailWhole", 3, 4, (4, limb), 5, 6, (6, limb), op],
+            after=[*read_limb, promote("?2"), *read_limb],
+        )
+        r(
+            ["different", "tailWhole", SIGNED, SIGNED, SIGNED, SIGNED, op],
+            [op, "?", 4, (6, limb)],
+            after=read_limb,
+        )
+        r(
+            ["sameValue", "tailWhole", SIGNED, SIGNED, SIGNED, SIGNED, op],
+            ["compare", "?", "?2", "tailFraction", 3, (3, limb), 5, (5, limb), op],
+            after=[*read_limb, promote("?2"), *read_limb],
+        )
+        r(
+            ["different", "tailFraction", SIGNED, SIGNED, op],
+            [op, "?", 3, (4, limb)],
+            after=read_limb,
+        )
+        if op == "compare":
+            r(["sameValue", "tailFraction", SIGNED, SIGNED, op], ["different"])
+        else:
+            r(["sameValue", "tailFraction", SIGNED, SIGNED, op], ["ordered", "more", op])
+            inverse = reverse
+            r(
+                ["decimalHead", "longFraction", SIGNED, PTR, PTR, SIGNED, op],
+                ["read", 4, "shorterRight", zero, 6, inverse],
+            )
             r([op, PTR, [*PTR, *SIGNED]], ["read", 2, "decimalHead", 2, 3, op])
             r(
                 [

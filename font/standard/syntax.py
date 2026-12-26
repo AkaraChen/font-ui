@@ -23,6 +23,7 @@ from lex import (
     NEXT,
     PC,
     REPEAT,
+    ROOT_ACCESS,
     SINGLE,
     SPELL,
     STYLES,
@@ -92,9 +93,16 @@ def syntax(m, look, take, remove, ops):
     start = m.projection(
         [(["H", "stmt", "src._ENV"], [(1, m.a.change({"stmt": "startEnvironment"}))])]
     )
-    # An explicit _G exposes the initial table even in chunks that
-    # never bind or replace their lexical environment.
-    expose = m.projection([(["H", "stmt", "src._G"], [(1, m.a.change({"stmt": "startGlobals"}))])])
+    # require and package.loaded also expose the initial table through
+    # computed keys, even if the spelling _G never appears as a token.
+    expose = m.projection(
+        [
+            (
+                ["H", "stmt", ["src." + key for key in ROOT_ACCESS]],
+                [(1, m.a.change({"stmt": "startGlobals"}))],
+            )
+        ]
+    )
     # Declaration markers live on the grammar stack until this block
     # closes. A projection sees just the nearest binding for a given name,
     # even across a nested function body or an unselected conditional.

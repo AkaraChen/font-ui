@@ -2,8 +2,10 @@
 binding chain, so a captured counter survives the back edge."""
 
 from lex import BODY, FOR, INTEGERS, LOOP, NEXT, SIGNED, WHILE
-from machine import rename
-from runtime import COUNT, ENV, FALSY, NAMES, PTR, STRING, TRUTHY, VAL
+from machine import rename, reorder
+from runtime import COUNT, ENV, FALSY, NAMES, PTR, SPECIAL, TRUTHY, VAL
+
+BOUNDS = [*SIGNED, *PTR, *SPECIAL]
 
 
 def loops(m, look, take, jump, remove, env, getenv, register, promote):
@@ -17,7 +19,7 @@ def loops(m, look, take, jump, remove, env, getenv, register, promote):
     # The loop item is always consumed by this same rewrite. Transfer it
     # first so other reads cannot encounter an outstanding bus mark.
     save_value, get_value = register("target", VAL)
-    save_limit, get_limit = register("limit", SIGNED)
+    save_limit, get_limit = register("limit", BOUNDS)
 
     r(["statement", "blockDo"], ["scope", "?"], [take], getenv)
     r(["statement", "endDo", "block", ENV], ["leave", "?", 4], [take], getenv)
@@ -35,29 +37,66 @@ def loops(m, look, take, jump, remove, env, getenv, register, promote):
     look(["statement", FOR], ["induction", 2], [take])
     look(["induction", NAMES], ["rangeKind", 2], [take])
     r(["rangeKind", "eq"], ["expr", "from"], [take])
-    for stage in ("from", "to", "stride"):
+    # Evaluate all three expressions before checking their types. The
+    # compact path still runs entirely in immediate integers.
+    move = reorder(m, save_value, get_value, promote)
+    r(["post", "comma", VAL, "from"], ["expr", "to", 3], [take])
+    for values, target in [(SIGNED, "testBounds"), (VAL, "convertRange")]:
+        r(["post", BODY, values, "to", values], [target, INTEGERS[1], 3, 5], [take])
+        r(["post", BODY, values, "stride", values, values], [target, 3, 5, 6], [take])
+    r(["post", "comma", VAL, "to", VAL], ["expr", "stride", 3, 5], [take])
+    zero = INTEGERS[0]
+    r(["convertRange", VAL, VAL, VAL], ["rangeNumber", 2, "stepValue", 3, 4])
+    move(
+        ["got", BOUNDS, "stepValue", VAL, VAL],
+        ["call", COUNT[1], 4, "tonumber", "limitValue", 2, 5],
+    )
+    move(["got", BOUNDS, "limitValue", BOUNDS, VAL], ["rangeNumber", 5, "initialValue", 4, 2])
+    # String initial values and strides select Lua's floating loop
+    # even when tonumber can read the entire text as an integer.
+    r(["rangeNumber", SIGNED], ["got", 2])
+    r(["rangeNumber", VAL], ["call", COUNT[1], 2, "type", "rangeKindOf", 2])
+    r(["got", "kind.string", "rangeKindOf", VAL], ["call", COUNT[1], 4, "tonumber", "rangeFloat"])
+    r(["got", VAL, "rangeKindOf", VAL], ["call", COUNT[1], 4, "tonumber"])
+    r(["got", "nil", "rangeFloat"], ["got", "nil"])
+    r(["got", BOUNDS, "rangeFloat"], ["got", 2, "asFloat"])
+    for stage in ("stepValue", "limitValue", "initialValue"):
+        r(["got", "nil", stage, VAL, VAL, NAMES, FOR], ["raise", "nil"])
+    move(["got", BOUNDS, "initialValue", SIGNED, BOUNDS], ["testBounds", 4, 5, 2])
+    move(
+        ["got", BOUNDS, "initialValue", BOUNDS, BOUNDS],
+        ["call", COUNT[1], 4, "math.type", "stepType", 4, 5, 2],
+    )
+    r(["got", "kind.integer", "stepType"], ["testBounds"])
+    move(
+        ["got", "kind.float", "stepType", BOUNDS, BOUNDS, BOUNDS],
+        ["got", 6, "asFloat", "floatInitial", 4, 5],
+    )
+    move(["got", BOUNDS, "floatInitial", BOUNDS, BOUNDS], ["testBounds", 4, 5, 2])
+    r(["testBounds", zero, BOUNDS, BOUNDS, NAMES, FOR], ["raise", "zeroStepError"])
+    # Sign and order use ordinary Lua comparisons, including wide integers.
+    positive, negative = INTEGERS[1:], SIGNED[: -len(INTEGERS)]
+    for steps, relation in [(positive, "le"), (negative, "ge")]:
         r(
-            ["post", ["comma", *BODY], STRING, stage],
-            ["call", COUNT[1], 3, "tonumber", stage],
-        )
-    r(["post", "comma", SIGNED, "from"], ["expr", "to", 3], [take])
-    r(["post", BODY, SIGNED, "to", SIGNED], ["testBounds", INTEGERS[1], 3, 5], [take])
-    r(["post", "comma", SIGNED, "to", SIGNED], ["expr", "stride", 3, 5], [take])
-    r(["post", BODY, SIGNED, "stride", SIGNED, SIGNED], ["testBounds", 3, 5, 6], [take])
-    r(["testBounds", INTEGERS[0], SIGNED, SIGNED, NAMES, FOR], ["raise", "nil"])
-    for steps, relation in [(INTEGERS[1:], "le"), (SIGNED[: -len(INTEGERS)], "ge")]:
-        r(
-            ["testBounds", steps, SIGNED, SIGNED],
+            ["testBounds", steps, BOUNDS, BOUNDS],
             [relation, "?", "?2", "bounded", 2, 3, (3, save_limit), 4, (4, save_limit)],
             after=[*get_limit, promote("?2"), *get_limit],
         )
+    r(["testBounds", BOUNDS], ["gt", zero, 2, "stepPositive", 2])
+    r(["got", "false", "stepPositive", BOUNDS], ["lt", zero, 4, "stepNegative", 4])
     r(
-        ["got", "true", "bounded", SIGNED, SIGNED, SIGNED, NAMES, FOR],
+        ["got", "false", "stepNegative", BOUNDS, BOUNDS, BOUNDS, NAMES, FOR],
+        ["raise", "zeroStepError"],
+    )
+    for stage, relation in [("stepPositive", "le"), ("stepNegative", "ge")]:
+        move(["got", "true", stage, BOUNDS, BOUNDS, BOUNDS], [relation, 5, 6, "bounded", 4, 5, 6])
+    r(
+        ["got", "true", "bounded", BOUNDS, BOUNDS, BOUNDS, NAMES, FOR],
         ["loopEnter", "?", 4, 5, 6, 7, 8],
         after=getenv,
     )
     r(
-        ["loopEnter", ENV, SIGNED, SIGNED, SIGNED, NAMES, FOR],
+        ["loopEnter", ENV, BOUNDS, BOUNDS, BOUNDS, NAMES, FOR],
         [
             "binding",
             2,
@@ -79,19 +118,26 @@ def loops(m, look, take, jump, remove, env, getenv, register, promote):
         after=[*get_value, promote("?2"), *get_name, promote("?3"), *get_outer],
     )
     r(
-        ["increase", INTEGERS[1], SIGNED, SIGNED[:-1]],
+        ["increase", INTEGERS[1], BOUNDS, SIGNED[:-1]],
         ["testBounds", 2, 3, (4, next_index)],
     )
-    r(
-        ["increase", SIGNED, SIGNED, SIGNED],
-        ["add", 2, "?", "nextInduction", 2, 3, (4, save_limit)],
-        after=get_limit,
+    move(["increase", SIGNED, BOUNDS, SIGNED], ["add", 2, 4, "nextInduction", 2, 3])
+    # Wide modular addition can wrap past either signed endpoint.
+    # A wrapped sum is never another iteration, even for an inclusive
+    # bound at mininteger or maxinteger.
+    move(["increase", BOUNDS, BOUNDS, BOUNDS], ["add", 2, 4, "rangeSum", 2, 3, 4])
+    move(
+        ["got", BOUNDS, "rangeSum", BOUNDS, BOUNDS, BOUNDS],
+        ["gt", zero, 4, "sumDirection", 2, 4, 5, 6],
     )
-    r(
-        ["got", SIGNED, "nextInduction", SIGNED, SIGNED],
-        ["testBounds", (2, save_limit), 4, 5, "?"],
-        after=get_limit,
-    )
+    for direction, relation in [("true", "ge"), ("false", "le")]:
+        move(
+            ["got", direction, "sumDirection", BOUNDS, BOUNDS, BOUNDS, BOUNDS],
+            [relation, 7, 4, "checkWrap", 5, 6, 4],
+        )
+    r(["got", "false", "checkWrap"], ["got", "false", "bounded"])
+    r(["got", "true", "checkWrap"], ["testBounds"])
+    move(["got", BOUNDS, "nextInduction", BOUNDS, BOUNDS], ["testBounds", 4, 5, 2])
 
     # ipairs stops at the first missing key. The read uses the very same
     # table and equality continuations as an explicit indexing expression.
@@ -230,7 +276,7 @@ def loops(m, look, take, jump, remove, env, getenv, register, promote):
             after=[remove, resume[i], *getenv],
         )
         for mode, pattern in [
-            ("bounded", ["false", "bounded", SIGNED, SIGNED, SIGNED, NAMES]),
+            ("bounded", ["false", "bounded", BOUNDS, BOUNDS, BOUNDS, NAMES]),
             ("yieldItem", ["nil", "yieldItem", INTEGERS, PTR, NAMES, NAMES]),
         ]:
             r(["got", *pattern, f], ["stmt"], after=[remove, finish[i]])
@@ -241,9 +287,9 @@ def loops(m, look, take, jump, remove, env, getenv, register, promote):
                 "block",
                 ENV,
                 "advance",
-                SIGNED,
-                SIGNED,
-                SIGNED,
+                BOUNDS,
+                BOUNDS,
+                BOUNDS,
                 NAMES,
                 f,
             ],
@@ -292,7 +338,7 @@ def loops(m, look, take, jump, remove, env, getenv, register, promote):
     for name, tail in [
         ("retry", [REPEAT]),
         ("again", [WHILE]),
-        ("advance", [SIGNED, SIGNED, SIGNED, NAMES, FOR]),
+        ("advance", [BOUNDS, BOUNDS, BOUNDS, NAMES, FOR]),
         ("stepIndex", [VAL, PTR, NAMES, NAMES, FOR, modes]),
     ]:
         r(["unwind", VAL, name, *tail], ["unwind", 2])
@@ -304,7 +350,7 @@ def loops(m, look, take, jump, remove, env, getenv, register, promote):
             [("again", [])]
             if loop in WHILE
             else [
-                ("advance", [SIGNED, SIGNED, SIGNED, NAMES]),
+                ("advance", [BOUNDS, BOUNDS, BOUNDS, NAMES]),
                 ("stepIndex", [VAL, PTR, NAMES, NAMES]),
             ]
         ):

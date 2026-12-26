@@ -462,6 +462,7 @@ def runtime(m):
         "extendNumber",
         "matchInteger",
         "fractionOther",
+        "shorterRight",
         "ratioRight",
         "floatingBase",
         "floatResult",

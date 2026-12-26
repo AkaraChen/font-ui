@@ -38,10 +38,8 @@ def numbers(m, take, register, look, promote):
         [take],
         register("target", PTR)[1],
     )
-    r(
-        ["extendNumber", "decimalValue", UINT, UINT, UINT[100:1000], PTR],
-        ["new", "longFraction", 5, 6, "got"],
-    )
+    look(["post", "decimalPart", PTR], ["decimalTailLiteral", 3], [take])
+    r(["decimalTailLiteral", UINT[:1000], PTR], ["new", "longFraction", 2, 3, "got"], [take])
     r(["classOf", "longFraction", UINT, PTR], ["got", "kind.number"])
     r(["numberType", "longFraction", UINT, PTR], ["got", "kind.float"])
     for mode in ("scaleUp", "scaleDown"):
@@ -73,6 +71,15 @@ def numbers(m, take, register, look, promote):
                 "scaleDown",
             ],
         )
+    # Keep integral powers of ten exact while the digits fit the signed
+    # accumulator. Round once when converting the result to a float.
+    number, read_number = register("target", UINT)
+    zeros = {v: [ZERO] * n for n, v in enumerate(UINT[:15]) if n}
+    r(
+        ["scale", list(zeros), ZERO, UINT, "scaleUp"],
+        ["expandBits", "?", "decimalDigits", (2, zeros), "decimalEnd", "asFloat", (4, number)],
+        after=read_number,
+    )
     # Once the scale leaves the fixed point range, keep the decimal
     # order separately. Normalize the significant digits to [100, 999].
     # Refuse to truncate extra precision.
@@ -262,6 +269,10 @@ def numbers(m, take, register, look, promote):
     ptr, get_ptr = register("target", PTR)
     value, get_value = register("limit", SIGNED)
     r(["add", PTR, PTR], ["read", 2, "addRight", 3])
+    # An integral floating operand can carry a signed whole part.
+    # Preserve the float subtype on both immediate and wide sums.
+    r(["addRight", "decimalValue", ZERO, SIGNED, PTR], ["add", 4, 5, "asFloat"])
+    r(["addLeft", "decimalValue", ZERO, SIGNED, ZERO, SIGNED], ["add", 4, 6, "asFloat"])
     r(
         ["addRight", "decimalValue", UINT, UINT, PTR],
         ["read", "?", "addLeft", 3, 4, (5, ptr)],

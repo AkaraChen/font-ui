@@ -70,16 +70,34 @@ def resolve(a, names, tokens, once, change, sub):
         ],
         visible=[*tokens, *branch, *last],
     )
+    # On a backward exit only locals *outside* the innermost
+    # crossed blocks must be removed individually. Block frames will
+    # restore the others. Never fold across a label or pending jump.
+    inner = "scopedLocal"
+    openings = ["then", "thenElse", "blockDo"]
+    once(
+        [([single], [(0, sub(single, inner))], [openings], [])],
+        visible=[*branch, *LABELS, *last, *scopes, single, "local", "global"],
+    )
     rewind = {
-        (exit, n): a.change(
+        (depth, n): a.change(
             {
-                go: [*(["jumpOut"] if exit else []), *(["jumpLocal"] * n), dst]
+                go: [*(["jumpOut"] * depth), *(["jumpLocal"] * n), dst]
                 for go, dst in zip(branch, JUMPS)
             }
         )
-        for exit in (False, True)
-        for n in range(1, 5)
+        for depth in range(5)
+        for n in range(5)
+        if depth or n
     }
+    # Paths are walked nearest-first. A complete intervening sibling
+    # scope has zero net depth. Its closing token must match its opener.
+    paths = []
+    for depth in range(1, 5):
+        path = [openings] * depth
+        paths.append((depth, path))
+        for index in range(depth + 1):
+            paths.append((depth, [*path[:index], [*FI, "endDo"], openings, *path[index:]]))
     checks = []
     for go, label, end in zip(branch, LABELS, last):
         visible = [go, label, end, *scopes, single, "local", "global", "eof"]
@@ -101,14 +119,15 @@ def resolve(a, names, tokens, once, change, sub):
             decls = [single] * n
             tests.extend(
                 [
-                    ([go], [(0, rewind[False, n])], [*decls, label], []),
+                    ([go], [(0, rewind[0, n])], [*decls, label], []),
                     ([go], [(0, invalid)], [], [*decls, label]),
                     ([go], [(0, forward)], [], [*decls, end]),
                     ([go], [(0, invalid)], [], ["endDo", *decls, label]),
                 ]
             )
-            for opening in ["then", "thenElse", "blockDo"]:
-                tests.append(([go], [(0, rewind[True, n])], [opening, *decls, label], []))
+        for depth, path in paths:
+            for n in range(5):
+                tests.append(([[go]], [(0, rewind[depth, n])], [*path, *([single] * n), label], []))
         for decl in ["local", "global"]:
             tests.extend(
                 [([go], [(0, invalid)], [], [decl, label]), ([go], [(0, forward)], [], [decl, end])]
@@ -126,7 +145,7 @@ def resolve(a, names, tokens, once, change, sub):
         | rename(fn, FUN)
         | rename(finish, END)
         | rename(hidden, internal)
-        | {single: "local"}
+        | {single: "local", inner: "local"}
     )
 
 
@@ -149,11 +168,11 @@ def forward_jumps(m, look, take, remove, jump, env, getenv):
         NEXT,
         PC,
         REPEAT,
-        SIGNED,
         TOKENS,
         UNTIL,
         WHILE,
     )
+    from loops import BOUNDS
     from runtime import ENV, NAMES, PTR, VAL
 
     r = m.rule
@@ -201,7 +220,7 @@ def forward_jumps(m, look, take, remove, jump, env, getenv):
     for name, tail in [
         ("again", [WHILE]),
         ("retry", [REPEAT]),
-        ("advance", [SIGNED, SIGNED, SIGNED, NAMES, FOR]),
+        ("advance", [BOUNDS, BOUNDS, BOUNDS, NAMES, FOR]),
         ("stepIndex", [VAL, PTR, NAMES, NAMES, FOR, ["ipairs", "pairs", "gmatchLoop"]]),
     ]:
         r(["jumpResume", JUMPS, name, *tail], ["searchJump", 2, "takeJump"])
