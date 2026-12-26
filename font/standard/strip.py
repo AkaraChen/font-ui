@@ -19,8 +19,12 @@ def strip(a, out, add):
         return add(name, 32, pen.glyph())
 
     from ruler import ruler
+    from records import records
+    from plots import profiles
 
     ruler(a, out)
+    records(a, out)
+    profiles(a, out)
     transitions(a, out)
     start = stem("beginStrip", 130)
     stop = stem("endStrip", 129)

@@ -29,6 +29,7 @@ nav/company
 nav/account
 events/range
 graph/window
+graph/reductions
 graph/chart
 graph/heading
 graph/n graph/choice
@@ -36,8 +37,10 @@ graph/t graph/choice
 graph/w graph/choice
 graph/legend graph/desktop
 graph/legend graph/mobile
-graph/area
+graph/area graph/small
+graph/area graph/large
 graph/analytics
+graph/share
 graph/samples01
 graph/samples02
 graph/samples03
@@ -57,6 +60,7 @@ graph/samples16
 events/rows
 events/select
 docs/sources
+docs/filter
 docs/body
 docs/all
 docs/columns

@@ -52,11 +52,12 @@ export function transition(prior, op, candidate) {
 
 // Both inputs are measured text advances. Four quotient digits are
 // returned least significant first by the decimal ruler in the font.
-export function ratio(width, unit, percent = false) {
-  if (!unit) return 0
+export function ratio(width, unit, places = 0) {
+  if (!Number.isInteger(+places) || +places < 0 || String(width).length + Number(places) > 10 || unit >= 1e7)
+    throw Error('Ratio capacity')
   const digits = (s, offset) => Array.from(s.padStart(10, '0')).reverse()
     .map(c => String.fromCharCode(offset + Number(c)))
-  const x = digits(String(width) + (percent ? '00' : ''), 0xe820)
+  const x = digits(String(width) + '0'.repeat(places), 0xe820)
   const y = digits(String(unit) + '000', 0xe830)
   const pairs = x.map((g, i) => y[i] + g).join('')
   const marks = measure('\ue800' + pairs + '\ue812\ue801\ue810')

@@ -1,5 +1,5 @@
 local function Date(which)
-  return Row { source="samples", column=1, summary=which, Text("","muted") }
+  return Row { source=which, Row {labelFrom=1, Text("","muted")} }
 end
 return function()
   return Column {

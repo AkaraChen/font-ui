@@ -14,7 +14,7 @@ export function flow(ctx, model, view, focus) {
     ctx.textRendering = 'geometricPrecision'
   }
   reset()
-  const resolve = prepare(ctx, model)
+  const { resolve, matches } = prepare(ctx, model)
   const widths = new Map()
   function advance(c) {
     if (!widths.has(c)) widths.set(c, ctx.measureText(c).width)
@@ -25,7 +25,7 @@ export function flow(ctx, model, view, focus) {
     return list.flatMap(n => {
       if (view.width < +n.minWidth || view.width >= +n.maxWidth) return []
       if (!model.enabled(n) || available < +n.above || available >= +n.below) return []
-      if (n.active && record?.tag !== n.active) return []
+      if (n.selectBy && !matches(n, record)) return []
       return n.slot ? expand(model.get(n.slot), available, n.record || record, depth + 1)
         : [record ? {...n, record} : n]
     })

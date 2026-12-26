@@ -53,6 +53,13 @@ def ruler(a, out):
     digits = out[48:58]
     emit = lookup(a.change, {g: [q[0], d] for g, d in zip(q, digits)})
     finish = lookup(a.change, {**rename(q, digits), **dict.fromkeys(x + y, ())})
+    # Empty measures have zero share. Suppress every trial when the
+    # divisor consists of zeroes, including a completely empty column.
+    a.context(
+        [([q[0]], [(0, a.change({q[0]: [digits[0]] * 4}))], [y[0]] * 10, [])],
+        visible=y + [q[0]],
+        repeat=1,
+    )
     for i in range(4):
         for entry in [trial, commit, revert] * 9 + (
             [shift, emit] if i < 3 else [finish]

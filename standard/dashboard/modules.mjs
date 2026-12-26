@@ -7,7 +7,7 @@ const fields = `
 port slot px py wide high grow stretch grid outline shadow icon minWidth maxWidth
 above below viewport inset channel initial listen toggle choose push pop all
 visible hidden active inactive item source column summary series axis
-stroke swatch labelFrom dataKey tag align bind rowFill breakAt cap
+stroke swatch labelFrom dataKey tag align bind rowFill breakAt cap selectBy divisor shift curve guides
 `.trim().split(/\s+/)
 function property(node, id, value) {
   if (!fields[id]) throw Error('Unsupported flow field')

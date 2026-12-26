@@ -7,8 +7,8 @@ return function()
         Column {slot="head"}, Column {slot="lines"} },
       Row {below="800", Row {slot="counter"} } },
     Row {port="counter",
-      Row {source="selection", summary="count", Text("","medium")},
-      Text(" of ","medium"), Row {source="entries", summary="count", Text("","medium")},
+      Row {source="selection", summary="number", column=0, Text("","medium")},
+      Text(" of ","medium"), Row {source="entries", summary="number", column=0, Text("","medium")},
       Text(" selected","medium") }
   }
 end

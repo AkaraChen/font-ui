@@ -248,7 +248,24 @@ async function exercise(width, dpr) {
     const fill = p.fillText,
       read = p.getImageData
     self.probes = []
+    self.queries = new Map()
+    self.widths = new Map()
+    let active
+    const measure = p.measureText
+    p.measureText = function (s, ...args) {
+      const result = measure.call(this, s, ...args)
+      if (s.length && s.charCodeAt(0) >= 0xea00 && s.charCodeAt(0) < 0xee00) widths.set(s, result.width)
+      return result
+    }
     p.fillText = function (s, ...args) {
+      active = undefined
+      if (s.startsWith('\ue800')) {
+        const input = s.split('\ue810')[0]
+        if (!queries.has(input)) {
+          active = {}
+          queries.set(input, active)
+        }
+      }
       if (s.includes('\u0100'))
         probes.push({
           input: s.split('\u0100')[0].replaceAll('\u01a0', '\n'),
@@ -258,7 +275,7 @@ async function exercise(width, dpr) {
     }
     p.getImageData = function (...args) {
       const image = read.call(this, ...args)
-      const probe = probes.at(-1)
+      const probe = active || probes.at(-1)
       if (probe && !probe.marks) {
         probe.marks = []
         for (let x = 2; x < image.width; x += 2) {
@@ -378,6 +395,7 @@ async function exercise(width, dpr) {
     await tap('3')
     has(frame, '4 of 10 complete')
     await tap('x')
+    await capture('original-filter')
     has(frame, 'Show all')
     assert.ok(!text(frame).includes('Table of contents'))
     await tap('5')
@@ -431,6 +449,9 @@ async function exercise(width, dpr) {
     assert.equal(frame.focus, 'w')
     await key('Enter')
     has(frame, 'Dec 25 - Dec 31')
+    await tap('t')
+    has(frame, 'Busiest day / Dec 17821')
+    await capture('original-peak')
     // Same loaded face, changed Lua data, order and callback. No reload.
     const fragments = bundle.split('\x1e')
     const left = fragments.findIndex((m) => m.startsWith('cards/a+'))
@@ -442,20 +463,50 @@ async function exercise(width, dpr) {
       .join('\x1e')
       .replace('Total Revenue', 'Net revenue')
       .replace('$1,250.00', '$8,004.15')
-      .replace('Text("355")', 'Text("555")')
+      .replace('Text("355")', 'Text("755")')
       .replace('span = "w"', 'span = "t"')
+      .replace('selectBy="except", tag="Done"', 'selectBy="except", tag="In progress"')
+      .replace('Hide completed', 'Hide active')
+      .replaceAll('curve=1, guides=5', 'curve=2, guides=3')
     await paste(altered, 'data and callback')
     has(frame, 'Net revenue+12.5%$8,004.15')
     assert.ok(find(frame, 'A').x > find(frame, 'B').x)
-    has(frame, '25,410')
+    has(frame, '25,610')
     await tap('w', 'redirected choice')
     has(frame, 'Dec 2 - Dec 31')
-    has(frame, '8,392')
+    has(frame, '8,592')
     await capture('altered')
+    await tap('2')
+    has(frame, 'Busiest day / Dec 311,016')
+    await capture('changed-peak')
+    await tap('3')
+    await tap('x')
+    has(frame, 'Table of contents')
+    assert.ok(!text(frame).includes('Cover page'))
+    await capture('changed-filter')
+    await tap('0')
+    // Compare the exact arguments and native glyph projections against
+    // independent HarfBuzz runs, not merely their final presentation.
+    const expected = JSON.parse(readFileSync(dir + 'operations.json'))
+    const advances = JSON.parse(readFileSync(dir + 'advances.json'))
+    const data = await worker.evaluate(() => ({
+      queries: Object.fromEntries(queries),
+      widths: Object.fromEntries(widths)
+    }))
+    report.operations = {}
+    for (const [name, op] of Object.entries(expected)) {
+      if (!op.browser) continue
+      const observed = data.queries[op.input]?.marks
+      assert.deepEqual(observed, op.ot.output, name)
+      report.operations[name] = { input: op.input, output: observed }
+    }
+    for (const [run, info] of Object.entries(advances))
+      assert.equal(data.widths[run], info.width, 'native width ' + info.width)
+    report.widths = data.widths
     await paste('return function() return Row {', 'malformed', true)
     await tap('A', 'last valid state')
     has(frame, '$1,111.11')
-    has(frame, '8,392')
+    has(frame, '8,592')
     await paste(readFileSync('standard/app.lua', 'utf8'), 'counter')
     for (const k of 'ABA') await tap(k)
     const counter = await worker.evaluate(() => self.probes.at(-1))

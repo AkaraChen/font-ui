@@ -1,12 +1,42 @@
-import { ratio } from "./port.mjs"
+import { measure, ratio } from './port.mjs'
 
-// Data columns are native text runs returned by GSUB. The advance of a
-// run of magnitude glyphs is its stacked span. No source or event access.
+// A relation is a list of row references. The only indices mounted by the
+// layout are those returned by the font (records.py). Column zero is the
+// unit advance. Other digits address cells numbered from one in Lua.
 const cp = String.fromCharCode
-const text = n => n.letters.map(g => cp(g.charCodeAt(0) % 128)).join('')
-const format = value => String(value).replace(/\B(?=(\d{3})+(?!\d))/g, ',')
+const text = (n) => n.letters.map((g) => cp(g.charCodeAt(0) % 128)).join('')
+const verb = (s) => Array.from(s, (c) => cp(0xee00 + c.charCodeAt(0))).join('')
+const project = (s) => measure('\ue800' + s + '\ue801\ue810')
 function extend(n, suffix) {
-  return { ...n, letters:[...n.letters, ...[...suffix].map(c => cp(n.base + c.charCodeAt(0)))] }
+  return { ...n, letters: [...n.letters, ...[...suffix].map((c) => cp(n.base + c.charCodeAt(0)))] }
+}
+
+function indices(n, records, state, span, cache) {
+  if (records.length > 128) throw Error('Relation capacity')
+  if (n.cap && (!Number.isInteger(+n.cap) || +n.cap < 0 || +n.cap > 127)) throw Error('Window capacity')
+  const op = verb(n.selectBy)
+  const input = records
+    .map((r, i) => {
+      let line = op + cp(0xee80 + i)
+      if (n.tag !== undefined) {
+        const field = n.column ? text(r.children[n.column - 1]) : r.tag
+        for (let j = 0; j < Math.max(field.length, n.tag.length); j++)
+          line += cp(0xef00 + (field.charCodeAt(j) || 0), 0xef80 + (n.tag.charCodeAt(j) || 0))
+      } else if (n.column) {
+        const width = span([r], n.column)
+        if (width >= 4096) throw Error('Rank capacity')
+        line += cp(0xf100 + (width >> 6), 0xf100 + (width & 63))
+      }
+      if (n.channel) {
+        for (const c of state.get(n.channel))
+          line += cp(0xf180 + r.dataKey.charCodeAt(0), 0xef80 + c.charCodeAt(0))
+      }
+      if (n.cap) line += cp(0xf000 + records.length - 1 - i, 0xf080 + Number(n.cap))
+      return line
+    })
+    .join('')
+  if (!cache.has(input)) cache.set(input, project(input))
+  return cache.get(input)
 }
 
 export function prepare(ctx, model) {
@@ -14,63 +44,61 @@ export function prepare(ctx, model) {
   function rows(port, depth = 0) {
     if (depth > 20) throw Error('Circular data port')
     if (!sources.has(port)) {
-      const records = model.get(port).flatMap(n => {
+      const records = model.get(port).flatMap((n) => {
         if (!n.source) return [n]
-        let records = rows(n.source, depth + 1)
-        if (n.channel) records = records.filter(r => model.values.get(n.channel).includes(r.dataKey))
-        if (n.inactive) records = records.filter(r => r.tag !== n.inactive)
-        if (n.tag) records = records.filter(r => (n.column ? text(r.children[n.column - 1]) : r.tag) === n.tag)
-        if (n.cap) records = records.slice(-n.cap)
-        return records
+        const data = rows(n.source, depth + 1)
+        if (!n.selectBy) return data
+        return indices(n, data, model.values, span, tests).map((i) => data[i])
       })
       sources.set(port, records)
     }
     return sources.get(port)
   }
-  function units(c) {
-    const value = Number(text(c))
-    if (!Number.isInteger(value) || value < 0 || value > 1023) throw Error('Invalid magnitude')
-    return cp(0xea00 + value)
+  function span(records, columns) {
+    let run = ''
+    for (const r of records)
+      for (const c of columns) {
+        const value = c === '0' ? 1 : Number(text(r.children[c - 1]))
+        if (!Number.isInteger(value) || value < 0 || value > 1023) throw Error('Invalid magnitude')
+        run += cp(0xea00 + value)
+      }
+    return Math.round(ctx.measureText(run).width)
   }
-  function span(cells) {
-    return Math.round(ctx.measureText(cells.map(units).join('')).width)
+  function label(n) {
+    const data = rows(n.source)
+    const width = span(data, n.column)
+    const amount = n.divisor ? ratio(width, span(data, n.divisor), n.shift) : width
+    const digits = Array.from(String(amount), (c) => cp(0xf200 + Number(c))).join('')
+    return cp(...project(verb(n.summary) + digits))
   }
-  function summary(n, records) {
-    const cells = records.map(r => r.children[n.column - 1])
-    if (n.summary === 'first') return text(cells[0])
-    if (n.summary === 'last') return text(cells.at(-1))
-    if (n.summary === 'count') return format(records.length)
-    if (n.summary === 'sum') return format(span(cells))
-    const stacks = records.map(r => r.children.slice(1))
-    const width = span(stacks.flat())
-    if (n.summary === 'mean') return format(ratio(width, records.length))
-    if (n.summary === 'share') return ratio(span(cells), width, true) + '%'
-    const spans = stacks.map(span), peak = Math.max(...spans)
-    if (n.summary === 'peak') return format(peak)
-    if (n.summary === 'peakLabel') return text(cells[spans.indexOf(peak)])
-    throw Error('Unknown label projection')
+  // Conditional children of a repeated record use the same one-row
+  // projection. Reuse identical requests only within this layout.
+  const tests = new Map()
+  function matches(n, record) {
+    return indices(n, [record], model.values, span, tests).length > 0
   }
-  return node => {
-    const n = {...node}
-    if (n.record && n.column && !n.source) {
-      return {...n.record.children[n.column - 1]}
-    }
+  function resolve(node) {
+    const n = { ...node }
+    if (n.record && n.column && !n.source) return { ...n.record.children[n.column - 1] }
     if (n.record && n.rowFill) n.ink = n.record.ink
-    if (n.series) {
+    if (n.labelFrom) {
+      n.children = [extend(n.children[0], text(n.record.children[n.labelFrom - 1]))]
+    } else if (n.series) {
       const records = rows(n.series)
-      n.layers = n.children.map(c => ({ ...c,
-        spans:records.map(r => span([r.children[c.column - 1]])) }))
+      n.extent = span(rows(n.source), n.column)
+      n.layers = n.children.map((c) => ({ ...c, spans: records.map((r) => span([r], c.column)) }))
       n.children = []
     } else if (n.axis) {
-      n.ticks = rows(n.source).map(r => extend(n.children[0], text(r.children[n.column - 1])))
+      n.ticks = rows(n.source).map((r) => extend(n.children[0], text(r.children[n.column - 1])))
       n.children = []
     } else if (n.summary) {
-      n.children = [extend(n.children[0], summary(n, rows(n.source)))]
+      n.children = [extend(n.children[0], label(n))]
     } else if (n.source) {
-      n.children = rows(n.source).flatMap(record => n.children.map(c => ({...c, record})))
+      n.children = rows(n.source).flatMap((record) => n.children.map((c) => ({ ...c, record })))
     }
     return n
   }
+  return { resolve, matches }
 }
 
 // Snap text anchors to equally spaced data positions, allowing the two
@@ -79,64 +107,124 @@ export function ticks(node, width, measure) {
   const span = node.ticks.length - 1
   let steps = Math.max(1, Math.min(span, Math.floor(width / node.axis)))
   while (steps > 1 && Math.floor(span / steps) * width < (node.axis - 2) * span) steps--
-  return Array.from({length:steps + 1}, (_, i) => {
-    const k = Math.round(span * i / steps)
+  return Array.from({ length: steps + 1 }, (_, i) => {
+    const k = Math.round((span * i) / steps)
     const label = measure(node.ticks[k])
-    const x = Math.floor(width * k / span - label.natural / 2)
+    const x = Math.floor((width * k) / span - label.natural / 2)
     label.x = Math.max(0, Math.min(width - label.natural, x))
     return label
   })
 }
 
-// Monotone cubic interpolation, in logical units. All ink comes from
-// native glyphs. The same 2px chord bank works at any device density.
-function interpolate(v, i, t) {
-  const a = v[i], delta = v[i + 1] - a
-  const tangent = d => d * delta > 0 ? 2 * d * delta / (d + delta) : 0
-  const u = i ? tangent(a - v[i - 1]) : delta
-  const w = i + 2 < v.length ? tangent(v[i + 2] - v[i + 1]) : delta
-  return a + t * (u + t * (3 * delta - 2 * u - w + t * (u + w - 2 * delta)))
+// The face supplies all coefficients, glyphs and attachment offsets. Only
+// these immutable type metrics are shared between instances of a program.
+const profiles = new Map()
+function profile(base, id, read) {
+  const selector = base + Number(id) - 1
+  if (!profiles.has(selector)) {
+    const data = measure(cp(0xe800, selector, 0xe801, 0xe810) + '\u01b0'.repeat(4096))
+    let i = 0
+    const byte = () => data[i++]
+    const word = () => byte() * 128 + byte()
+    const glyph = () => String.fromCodePoint(byte() * 16384 + word())
+    const value = read(byte, word, glyph)
+    if (i !== data.length) throw Error('Invalid placement profile')
+    profiles.set(selector, value)
+  }
+  return profiles.get(selector)
 }
+
+const basis = (id) =>
+  profile(0xf301, id, (byte, word) => ({
+    pitch: byte(),
+    inset: byte(),
+    anchors: Array.from({ length: word() }, () => Array.from({ length: 5 }, () => (word() - 8192) / 4096))
+  }))
+const surface = (id) =>
+  profile(0xf310, id, (byte, word, glyph) => ({
+    unit: byte(),
+    rule: glyph(),
+    step: byte(),
+    bands: Array.from({ length: byte() }, glyph)
+  }))
+const attachments = (base, id) =>
+  profile(base, id, (byte, word, glyph) => ({
+    unit: byte(),
+    body: glyph(),
+    entries: Array.from({ length: word() }, () => ({ offset: (word() - 8192) / 4, glyph: glyph() }))
+  }))
+
+// Snap to the closest attachment supplied by the face, including at the
+// extremes. Do not extrapolate into unassigned glyph IDs.
+function nearest(entries, offset) {
+  let lo = 0,
+    hi = entries.length - 1
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1
+    if (2 * offset < entries[mid].offset + entries[mid + 1].offset) hi = mid
+    else lo = mid + 1
+  }
+  return lo
+}
+const at = (table, x) => table[Math.round(Math.max(0, Math.min(1, x)) * (table.length - 1))]
+function positions(spans, anchors) {
+  const offsets = spans.map((value, i) => {
+    const l = spans[i - 1],
+      r = spans[i + 1]
+    if (i === 0) return r - value
+    if (i === spans.length - 1) return value - l
+    return l === r ? 0 : (r - l) * at(anchors, (value - l) / (r - l))[4]
+  })
+  return (i, weights) =>
+    weights[0] * spans[i] + weights[1] * spans[i + 1] + weights[2] * offsets[i] + weights[3] * offsets[i + 1]
+}
+
 export function plot(ctx, n, x, y) {
-  const { h, layers } = n, width = n.w - n.w % 2, base = y + h
+  const { h, layers } = n,
+    base = y + h
+  const { pitch, inset, anchors } = basis(n.curve)
+  const { unit, rule, step, bands } = surface(n.swatch)
+  if (!Number.isInteger(+n.guides) || +n.guides > 127 || +n.guides < 0 || !pitch || !step)
+    throw Error('Invalid placement constraints')
+  const width = n.w - (n.w % pitch)
   const count = layers[0].spans.length
-  const ordinates = Array(count).fill(0)
-  for (const {spans} of layers) spans.forEach((v, i) => { ordinates[i] += v })
-  const scale = (h - 6) / Math.max(1, ...ordinates)
+  const scale = (h - inset) / Math.max(1, n.extent)
   const strokes = []
   function fit(g, l, t, sx, sy) {
     ctx.save()
     ctx.translate(l, t)
     ctx.scale(sx, sy)
-    ctx.fillText(cp(g), 0, 0)
+    ctx.fillText(g, 0, 0)
     ctx.restore()
   }
-  for (let k = 0; k <= 4; k++)
-    fit(0xe480 + (n.swatch - 1) * 5, x, y + k * h / 4, width / 64, 1 / 64)
+  for (let k = 0; k < n.guides; k++)
+    fit(rule, x, y + (k * h) / Math.max(1, n.guides - 1), width / unit, 1 / unit)
+  const levels = layers.map((c) => positions(c.spans, anchors))
   for (let j = layers.length - 1; j >= 0; j--) {
-    const {swatch, stroke} = layers[j]
-    let last = Math.round(ordinates[0] * scale * 4) / 4, left = 0
+    const fill = attachments(0xf320, layers[j].swatch)
+    const stroke = attachments(0xf330, layers[j].stroke)
+    const height = (i, t) => {
+      const weights = at(anchors, t)
+      let span = 0
+      for (let k = 0; k <= j; k++) span += levels[k](i, weights)
+      return Math.min(h, span * scale)
+    }
+    let last = height(0, 0),
+      left = 0
     for (let i = 0; i < count - 1; i++) {
-      const right = 2 * Math.round(width * (i + 1) / (count - 1) / 2)
-      for (let pos = left; pos < right; pos += 2) {
-        const t = (pos + 2 - left) / (right - left)
-        let level = 0
-        for (let k = 0; k <= j; k++) level += interpolate(layers[k].spans, i, t)
-        let rise = Math.min(h, level * scale) - last
-        const short = Math.abs(rise) <= 4
-        rise = short ? Math.round(rise * 4) / 4 : Math.round(rise)
-        const code = 204 + (short ? rise * 4 : rise + Math.sign(rise) * 12)
-        const depth = Math.floor(Math.min(last, last + rise))
-        if (depth > 0) fit(0xe900 + swatch, x + pos, base - depth, 1, depth / 64)
-        ctx.fillText(String.fromCodePoint(0xf0000 + swatch * 1024 + code), x + pos, base - last)
-        strokes.push([String.fromCodePoint(0xf0200 + stroke * 1024 + code), x + pos, base - last])
-        last += rise
+      const right = pitch * Math.round((width * (i + 1)) / (count - 1) / pitch)
+      for (let pos = left; pos < right; pos += pitch) {
+        const index = nearest(fill.entries, height(i, (pos + pitch - left) / (right - left)) - last)
+        const { offset, glyph } = fill.entries[index]
+        const depth = Math.floor(Math.min(last, last + offset))
+        if (depth > 0) fit(fill.body, x + pos, base - depth, 1, depth / fill.unit)
+        ctx.fillText(glyph, x + pos, base - last)
+        strokes.push([stroke.entries[index].glyph, x + pos, base - last])
+        last += offset
       }
       left = right
     }
-    layers[j].spans.forEach((v, i) => { ordinates[i] -= v })
   }
-  for (let dy = 0; dy < h; dy += 4)
-    fit(0xe920 + Math.floor(47 * dy / (h - 4)), x, y + dy, width / 64, 1)
+  for (let dy = 0; dy < h; dy += step) fit(at(bands, dy / (h - step)), x, y + dy, width / unit, 1)
   for (const line of strokes) ctx.fillText(...line)
 }

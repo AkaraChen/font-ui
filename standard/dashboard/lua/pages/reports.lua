@@ -4,8 +4,8 @@ return function()
     Row {hidden="pickEmpty", Text("Selected documents","brand")},
     Column {grid="184", gap=12,
       Column {padding=18, radius=12, outline="border", gap=6, Text("Completed","muted"),
-        Row { Row {source="finished",summary="count",Text("","large")}, Text(" / ","large"),
-          Row {source="report",summary="count",Text("","large")} } },
+        Row { Row {source="finished",summary="number", column=0,Text("","large")}, Text(" / ","large"),
+          Row {source="report",summary="number", column=0,Text("","large")} } },
       Column {slot="totals"} },
     Row {slot="edit"},
     Column {source="report", gap=14, Column {slot="digest"}} }
