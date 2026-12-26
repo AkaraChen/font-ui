@@ -9,10 +9,14 @@ from lex import (
     BUILTINS,
     CHAR,
     COLORS,
+    CONSTANTS,
+    ELSE,
     END,
     EVENT,
+    FI,
     FIELDS,
     FUN,
+    IF,
     KEY,
     LIT,
     NAMES,
@@ -26,9 +30,13 @@ from machine import bank, rename
 
 PTR = bank("p", 64)
 ENV = ["nil", *PTR]
-OP = ["add", "sub", "mul", "concat"]
-STRING = [*KEY, *LIT, *STYLES, *COLORS]
-VAL = [*ENV, *STRING, *NUM, *BUILTINS]
+PREC = {"equal": 0, "unequal": 0, "concat": 1, "add": 2, "sub": 2, "mul": 3}
+OP = list(PREC)
+NAMES = [*NAMES, "_VERSION"]
+STRING = [*KEY, *LIT, *STYLES, *COLORS, "luaVersion"]
+VAL = [*PTR, *CONSTANTS, *STRING, *NUM, *BUILTINS]
+FALSY = ["false", "nil"]
+TRUTHY = [v for v in VAL if v not in FALSY]
 FIELDS = [*FIELDS, "child"]
 DATA = [*VAL, *NAMES, *FUN, *FIELDS, "closure", "pair", "table", "string"]
 DEPTH = bank("depth", 12)
@@ -170,7 +178,18 @@ def runtime(m):
         return proj([(["H", g], [(1, a.change({g: "?"}))])])
 
     # Reading an address passes the three fields to the continuation.
-    reads = ["found", "invoke", "printed", "joined", "walk", "list", "body", "handler"]
+    reads = [
+        "found",
+        "invoke",
+        "printed",
+        "joined",
+        "walk",
+        "list",
+        "body",
+        "handler",
+        "classify",
+        "otherType",
+    ]
     r(
         ["read", PTR, reads],
         [3, "?", "?2", "?3"],
@@ -221,6 +240,9 @@ def runtime(m):
     # pointer. The call site supplies independent parameter/local cells.
     look(["stmt"], ["statement"])
     r(["statement", "semi"], ["stmt"], [take])
+    # Non-UI chunks can reach EOF without producing a display list.
+    r(["statement", "eof", "main"], ["chunk.done"])
+    r(["statement", IF], ["expr", "test", 2], [take])
     # File chunks may declare a default policy and explicit writable
     # globals. This experiment starts with an empty global name space.
     look(["statement", "global"], ["globalDecl"], [take])
@@ -237,6 +259,7 @@ def runtime(m):
     look(["localName", NAMES], ["equals", 2], [take])
     r(["equals", "eq", NAMES], ["expr", "let", 3], [take])
     look(["equals", "comma", NAMES], ["secondName", 3], [take])
+    r(["equals", TOKENS, NAMES], ["let", "nil", 3])
     look(["secondName", NAMES, NAMES], ["pairEq", 2, 3], [take])
     r(["pairEq", "eq", NAMES, NAMES], ["expr", "firstValue", 3, 4], [take])
     look(["firstValue", VAL], ["pairComma", 2])
@@ -256,7 +279,7 @@ def runtime(m):
     r(["assign", "lp", NAMES], ["load", 3, "ignore"])
     r(["assign", "eq", NAMES], ["expr", "set", 3], [take])
     r(["statement", "return"], ["expr", "ret"], [take])
-    r(["statement", END], ["ret", "nil"])
+    r(["statement", END], ["discard", "?", "nil"], after=[remove, pop, *getenv])
     r(["let", VAL, NAMES], ["binding", "?", 2, 3, "stmt"], after=getenv)
     # Bindings are (parent, value, name). Environment is restored immediately
     # after peeking it, except when installing a new head.
@@ -264,8 +287,10 @@ def runtime(m):
     r(["bind", PTR], [(2, env)])
     for mode in ["load", "set"]:
         r([mode], ["envRead", "?", mode], after=getenv)
-    r(["envRead", PTR], [(2, env), "find", 2])
+    r(["envRead", ENV], [(2, env), "find", 2])
     r(["find", PTR], ["read", 2, "found", 2])
+    # Resolve the built-in only after trying all lexical bindings.
+    r(["find", "nil", "load", "_VERSION"], ["got", "luaVersion"])
     for n in NAMES:
         r(["found", ENV, VAL, n, PTR, "load", n], ["got", 3])
         r(["found", ENV, VAL, n, PTR, "set", VAL, n], ["update", 2, 5, 7, n])
@@ -275,7 +300,8 @@ def runtime(m):
 
     # Expression parsing. Only completed operands enter the operator stack.
     look(["expr"], ["atom"])
-    r(["atom", [*STRING, *NUM, *BUILTINS]], ["got", 2], [take])
+    r(["atom", [*STRING, *NUM, *BUILTINS, *CONSTANTS]], ["got", 2], [take])
+    r(["atom", [*END, *ELSE, *FI, "semi", "eof"], "ret"], ["returnTo", 2, "nil"])
     r(["atom", NAMES], ["load", 2], [take])
     r(["atom", "lb"], ["fields", "nil", "table"], [take])
     r(["atom", "lp"], ["expr", "group"], [take])
@@ -285,9 +311,8 @@ def runtime(m):
     look(["got", VAL], ["post", 2])
     r(["post", "lp", VAL], ["arguments", COUNT[0], 3], [take])
     r(["post", "lb", ["Column", "Row"]], ["fields", "nil", 3], [take])
-    prec = {"concat": 0, "add": 1, "sub": 1, "mul": 2}
     for op in OP:
-        lower = [t for t in OP if prec[t] < prec[op] or (prec[t] == prec[op] and op != "concat")]
+        lower = [t for t in OP if PREC[t] < PREC[op] or (PREC[t] == PREC[op] and op != "concat")]
         if lower:
             r(["post", lower, VAL, op, VAL], [op, 3, 5])
     r(["post", OP, VAL], ["expr", 2, 3], [take])
@@ -296,8 +321,15 @@ def runtime(m):
         r(["reduce", VAL, op, VAL], [op, 2, 4])
     # The terminator is already on the stack. Hand it straight to the
     # caller instead of fetching the very same source token a second time.
-    for continuation, mode in [("arg", "argEnd"), ("ret", "returnTo"), ("group", "closeGroup")]:
+    for continuation, mode in [
+        ("test", "decide"),
+        ("arg", "argEnd"),
+        ("ret", "returnTo"),
+        ("group", "closeGroup"),
+    ]:
         r(["post", TOKENS, VAL, continuation], [mode, 2, 3])
+    r(["post", TOKENS, VAL, "let", NAMES], ["binding", "?", 3, 5, "stmt"], after=getenv)
+    r(["post", TOKENS, VAL, "ignore"], ["stmt"])
     r(["post", TOKENS, VAL, "field", FIELDS, ENV], ["new", 3, 5, 6, "fieldsDone"])
     r(["post", TOKENS, VAL], ["done", 3])
     r(["closeGroup", "rp", VAL], ["got", 3], [take])
@@ -306,7 +338,8 @@ def runtime(m):
             mapping = {y: NUM[fn(j, i)] for j, y in enumerate(NUM) if 0 <= fn(j, i) < len(NUM)}
             if mapping:
                 r([op, x, list(mapping)], ["got", (3, mapping)])
-    r(["concat", VAL, VAL], ["new", "pair", 2, 3, "got"])
+    coercible = [*STRING, *NUM, *PTR]
+    r(["concat", coercible, coercible], ["new", "pair", 2, 3, "got"])
 
     # Arguments are evaluated left-to-right, then popped in reverse to a
     # temporary stack. This supports calls nested in argument expressions.
@@ -318,7 +351,10 @@ def runtime(m):
         r(["argEnd", "rp", VAL, c], ["call", n, 3], [take])
     r(["call", COUNT[0], "Space"], ["new", "Space", "nil", "nil", "got"])
     r(["call", COUNT[1], NUM, "Space"], ["new", "Space", 3, "nil", "got"])
-    r(["call", COUNT[1], VAL, "tostring"], ["new", "string", 3, "nil", "got"])
+    m.hide("assert.pass")
+    r(["call", COUNT[1], TRUTHY, "assert"], ["assert.pass", "got", 3])
+    r(["call", COUNT[1], FALSY, "assert"], ["assert.fail", 3])
+    r(["call", COUNT[1], [*CONSTANTS, *coercible], "tostring"], ["new", "string", 3, "nil", "got"])
     r(["call", COUNT[1], VAL, "Text"], ["new", "Text", "body", 3, "got"])
     r(["call", COUNT[2], STYLES, VAL, "Text"], ["new", "Text", 3, 4, "got"])
     r(["call", COUNT[1], PTR, ["Row", "Column"]], ["read", 3, "body", 4])
@@ -353,10 +389,17 @@ def runtime(m):
     r(["formalSep", "rp"], ["stmt"], [take], [discard_arg] * (len(COUNT) - 1))
     look(["ret", VAL], ["returnTo", 2])
     r(["returnTo", "semi", VAL], ["ret", 3], [take])
+    # A return exits all active arms of this invocation. The caller
+    # stack, not the intervening block environments, supplies the new head.
+    r(["returnTo", [*ELSE, *FI], VAL, "block", ENV], ["unwind", 3])
+    r(["unwind", VAL, "block", ENV], ["unwind", 2])
     r(["returnTo", END, VAL], ["discard", "?", 3], after=[remove, pop, *getenv])
+    r(["unwind", VAL, "got"], ["discard", "?", 2, "got"], after=[remove, pop, *getenv])
     r(["discard", ENV, VAL], ["restore", "?", 3], after=getcaller)
     r(["restore", ENV, VAL, "got"], [(2, env), "got", 3])
-    r(["returnTo", "eof", PTR, "main"], ["events", 3])
+    r(["returnTo", "eof", VAL, "main"], ["unwind", 3, "main"])
+    r(["unwind", PTR, "main"], ["events", 2])
+    r(["unwind", VAL, "main"], ["chunk.done", 2])
     # Handler lookup uses the key value, independently of presentation order.
     next_event = proj([(["H", EVENT], [(1, a.change(rename(EVENT, ["bus." + v for v in KEY])))])])
     r(["events", PTR], ["event", "?", 2], after=[next_event, copy, drop])
@@ -385,6 +428,22 @@ def runtime(m):
     look(["fieldsDone", PTR], ["fieldEnd", 2])
     r(["fieldEnd", ["comma", "semi"], PTR], ["fields", 3], [take])
     r(["fieldEnd", "rb", PTR], ["fields", 3])
-    from output import output
 
-    output(m, proj, copy, drop)
+    # Each decision is an inert mark in the execution trace. No jumps
+    # occur while pairing delimiters or when a closure is constructed.
+    for i, alt, enter_else, leave in zip(IF, ELSE, jump(ELSE), jump(FI)):
+        yes, no, bypass = [i + suffix for suffix in (".true.then", ".false.else", ".false.skip")]
+        m.hide(yes, no, bypass)
+        r(["decide", ["then", "thenElse"], TRUTHY, i], [yes, "scope", "?"], [take], getenv)
+        r(["decide", "thenElse", FALSY, i], [no, "scope", "?"], after=[remove, enter_else, *getenv])
+        r(["decide", "then", FALSY, i], [bypass, "stmt"], after=[remove, leave])
+        r(["statement", alt, "block", ENV], ["leave", "?", 4], after=[remove, leave, *getenv])
+    r(["scope", ENV], [(2, env), "stmt", "block", 2])
+    r(["statement", FI, "block", ENV], ["leave", "?", 4], [take], getenv)
+    r(["leave", ENV, ENV], [(3, env), "stmt"])
+
+    from output import output
+    from syntax import syntax
+
+    syntax(m, look, take, remove, OP)
+    return output(m, proj, copy, drop, register)

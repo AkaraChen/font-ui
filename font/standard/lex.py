@@ -12,16 +12,22 @@ KEYS = ascii_letters + digits
 NAMES = bank("id", 16)
 FUN = bank("fn", 8)
 END = bank("end", len(FUN))
+IF = bank("if", 16)
+ELSE = bank("else", len(IF))
+FI = bank("fi", len(IF))
 LIT = bank("str", 24)
 CHAR = bank("char", 95)
 KEY = ["chr" + str(ord(c)) for c in KEYS]
 NUM = bank("num", 128)
-BUILTINS = ["Row", "Column", "Space", "Text", "Action", "tostring"]
+BUILTINS = ["Row", "Column", "Space", "Text", "Action", "tostring", "assert"]
+CONSTANTS = ["true", "false", "nil"]
 FIELDS = ["padding", "gap", "radius", "fill", "onClick", "label"]
 STYLES = ["body", "medium", "large", "small", "muted", "title"]
 COLORS = ["tint", "panel", "paper", "shade"]
 WORDS = (
     ["local", "function", "return", "end", "global", "const", "if", "then", "else"]
+    + ["_VERSION", "and", "or", "not", "elseif", "do", "while", "for", "repeat", "until"]
+    + CONSTANTS
     + BUILTINS
     + FIELDS
 )
@@ -35,6 +41,9 @@ TOKENS = [
     *NAMES,
     *FUN,
     *END,
+    *IF,
+    *ELSE,
+    *FI,
     *LIT,
     *KEY,
     *NUM,
@@ -43,6 +52,12 @@ TOKENS = [
     *STYLES,
     *COLORS,
     "concat",
+    "equal",
+    "unequal",
+    "thenElse",
+    "dot",
+    "floorDiv",
+    "mod",
     "eof",
     "bad",
 ]
@@ -130,6 +145,14 @@ def lex(a):
     spelling = dict(zip(ascii_letters + "_" + digits, tail))
     a.join({(raw[s[0]], *map(spelling.get, s[1:]), "period"): s for s in WORDS})
     change({g: ["name", t] for g, t in zip(first, tail)})
+    a.join(
+        {
+            (raw["."], raw["."]): "concat",
+            (raw["="], raw["="]): "equal",
+            (raw["~"], raw["="]): "unequal",
+            (raw["/"], raw["/"]): "floorDiv",
+        }
+    )
     # Field names are ordinary identifiers in parameters and expressions.
     # Preserve only the named keys of a constructor.
     once(
@@ -155,31 +178,46 @@ def lex(a):
         | {"field." + k: k for k in FIELDS}
     )
     intern(a, tail + ["period"])
-    a.join({(raw["."], raw["."]): "concat"})
     # Longer numbers leave an adjacent operand, which cannot reduce.
     a.join({tuple(raw[c] for c in str(i)): NUM[i] for i in range(10, len(NUM))})
     change(
         {g: "bad" for g in [*chars, *tail, "name", "period", "open"]}
         | {raw[c]: [] for c in " \n\t\r\v\f"}
         | {"comment": []}
+        | {raw["."]: "dot", raw["%"]: "mod"}
         | {raw[c]: v for c, v in SYMS.items()}
         | rename(nums, NUM[:10])
     )
     # Normalize the declaration sugar, then number definitions by source
     # order. A filtered innermost-pair pass identifies matching ends.
-    a.join({("local", "function", n): "define" + n for n in NAMES})
-    change({"define" + n: ["local", n, "eq", "function"] for n in NAMES})
+    names = [*NAMES, "_VERSION"]
+    a.join({("local", "function", n): "define" + n for n in names})
+    change({"define" + n: ["local", n, "eq", "function"] for n in names})
     number(a, "function", FUN)
-    paired = bank("paired", len(FUN))
-    for _ in FUN:
-        once(
-            [
-                ([f, "end"], [(0, sub(f, p)), (1, sub("end", e))])
-                for f, p, e in zip(FUN, paired, END)
-            ],
-            visible=FUN + ["end"],
+    number(a, "if", IF)
+    # Resolve functions and both kinds of conditional in the same pass.
+    # Resolved delimiters disappear from the next pass's projection.
+    paired = bank("paired", len(FUN) + len(IF))
+    pairs = [
+        ([f, "end"], [(0, sub(f, p)), (1, sub("end", e))]) for f, p, e in zip(FUN, paired, END)
+    ]
+    for i, p, e, f in zip(IF, paired[len(FUN) :], ELSE, FI):
+        begin = (0, sub(i, p))
+        pairs.append(
+            ([i, "then", "end"], [begin, (1, sub("then", "pairedThen")), (2, sub("end", f))])
         )
-    change(rename(paired, FUN))
+        pairs.append(
+            (
+                [i, "then", "else", "end"],
+                [begin, (1, sub("then", "thenElse")), (2, sub("else", e)), (3, sub("end", f))],
+            )
+        )
+    a.context(
+        pairs,
+        visible=[*FUN, *IF, "if", "function", "then", "else", "elseif", "end"],
+        repeat=len(paired),
+    )
+    change(rename(paired, FUN + IF) | {"pairedThen": "then"} | dict.fromkeys(IF, "if"))
     change(rename(TOKENS, SOURCE) | {"boot": ["init", PC]})
 
 

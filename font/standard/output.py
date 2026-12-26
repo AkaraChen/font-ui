@@ -2,7 +2,7 @@
 No arithmetic, bindings or instructions leave the font."""
 
 from display import OUT, text_metrics
-from lex import CHAR, COLORS, KEY, KEYS, LIT, NUM, STYLES
+from lex import CHAR, COLORS, CONSTANTS, KEY, KEYS, LIT, NUM, STYLES
 from machine import rename
 from runtime import ENV, FIELDS, PTR, VAL
 
@@ -23,7 +23,7 @@ TAGS = [
 ]
 
 
-def output(m, proj, copy, drop):
+def output(m, proj, copy, drop, register):
     a = m.a
     r = m.rule
     m.hide(OUT)
@@ -58,18 +58,39 @@ def output(m, proj, copy, drop):
     r(["attr", COLORS, "fill"], [bit["fill"], (2, fill)])
     r(["attr", KEY, "onClick"], [bit["onClick"], (2, keys)])
     r(["attr", VAL, "label"], [bit["label"], "print", 2, "break"])
+    # The renderer and equality use one formatter. Buffer printable
+    # characters privately so comparison cannot emit layout records.
+    alphabet = [*CHAR, "close"]
+    text, read_text = register("text", alphabet)
     r(["break"], [bit["break"]])
+    # Once evaluation has finished, only layout text remains. Project
+    # these bytes together in the display pass instead of draining a
+    # register per character on the hot path.
+    text_output = rename([text[c] for c in CHAR], OUT[32:127])
+    from equality import equality
+
+    equality(m, register, text, read_text)
+
+    def char(c):
+        return text[CHAR[ord(c) - 32]]
+
     # Delayed concatenation preserves left/right order without copying
     # strings at every operator. Numeric conversion is a font substitution.
     r(["print", PTR], ["read", 2, "printed", 2])
     r(["printed", "pair", VAL, VAL, PTR], ["print", 4, "read", 5, "joined"])
     r(["joined", "pair", VAL, VAL], ["print", 3])
     r(["printed", "string", VAL, "nil", PTR], ["print", 3])
-    r(["print", KEY], [(2, keys)])
-    r(["print", [*NUM, *STYLES, *COLORS]], ["format", 2])
-    for items, spellings in [(NUM, map(str, range(len(NUM)))), (STYLES, STYLES), (COLORS, COLORS)]:
-        for glyph, text in zip(items, spellings):
-            r(["format", glyph], [OUT[ord(c)] for c in text])
+    r(["print", KEY], [(2, rename(KEY, list(map(char, KEYS))))])
+    r(["print", [*NUM, *STYLES, *COLORS, *CONSTANTS, "luaVersion"]], ["format", 2])
+    for items, spellings in [
+        (NUM, map(str, range(len(NUM)))),
+        (STYLES, STYLES),
+        (COLORS, COLORS),
+        (CONSTANTS, CONSTANTS),
+        (["luaVersion"], ["Lua 5.5"]),
+    ]:
+        for glyph, spelling in zip(items, spellings):
+            r(["format", glyph], [char(c) for c in spelling])
     # A separate cursor walks the literal's glyphs in the original code.
     for lit in LIT:
         src = "src." + lit
@@ -85,10 +106,12 @@ def output(m, proj, copy, drop):
                 ],
             ),
             (["letter", "close"], [(0, a.change({"letter": "bus.close"}))]),
-        ]
+        ],
+        visible=["letter", *CHAR, "close"],
     )
     scan = proj([(["H", "letter"], [(1, read)])])
     # Advance across original letters. Drop the bus before reading again.
     r(["letters"], ["byte", "?"], after=[scan, copy, drop])
-    r(["byte", CHAR], [(2, rename(CHAR, OUT[32:127])), "letters"])
+    r(["byte", CHAR], [(2, text), "letters"])
     r(["byte", "close"], [])
+    return text_output

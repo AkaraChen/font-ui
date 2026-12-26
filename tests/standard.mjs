@@ -37,6 +37,8 @@ context.on('requestfailed', req => failures.push(req.url()))
 context.on('response', r => responses.push(r))
 await page.addInitScript(() => {
   window.received = []
+  window.touches = []
+  addEventListener('pointerdown', e => touches.push([e.pointerType, e.isTrusted]))
   window.Worker = class extends Worker {
     constructor(...args) {
       super(...args)
@@ -137,6 +139,39 @@ try {
     }
   })
   const trace = () => worker.evaluate(()=>self.trace)
+  // The actual page starts on the conditional program. Both instances
+  // cross the threshold independently. Replay exactly the same touches
+  // after changing only the Lua predicate, still offline.
+  const points = [[24,55],[365,134],[320,82],[52,126]]
+  assert.equal(cases['toggle-both'].source, disk('app.lua').toString())
+  assert.equal(cases['toggle-changed'].source,
+    cases['toggle-both'].source.replace('n == step','n == step * 2'))
+  for (const [name, expected] of [
+    ['toggle-both', [[1,0],[1,5],[0,5],[0,0]]],
+    ['toggle-changed', [[1,0],[1,5],[2,5],[2,10]]],
+  ]) {
+    if (name==='toggle-changed') {
+      assert.deepEqual(labels(await apply(name)),labels(initial))
+    }
+    results[name] = []
+    for (const [i,point] of points.entries()) {
+      const frame = await tap(point)
+      const raw = await trace()
+      const [a,b] = expected[i]
+      assert.equal(raw.input.replaceAll('\u01a0','\n'),cases[name].source)
+      assert.equal(raw.events,'ABAB'.slice(0,i+1))
+      assert.deepEqual(labels(frame),['Stars '+a,'Votes '+b])
+      assert.deepEqual(raw.draw.filter(g=>g.cp<0xe400).map(g=>g.text),['Stars',String(a),'Votes',String(b)])
+      if (i===3) compare(name,raw)
+      if (name==='toggle-both' && i===2) compare('toggle',raw)
+      results[name].push({...frame,raw})
+      await capture(name+'-'+raw.events)
+    }
+  }
+  summary.touches = await page.evaluate(()=>touches)
+  assert.deepEqual(summary.touches, Array(8).fill(['touch',true]))
+  // Repeat #1337 with its byte-identical original source.
+  assert.deepEqual(labels(await apply('original')),labels(initial))
   // Two misses ahead of a valid input act as a queue barrier.
   const baseline = await count()
   await page.touchscreen.tap(18,50)
@@ -215,7 +250,7 @@ try {
     c.font='64px Control'
     c.textRendering='geometricPrecision'
     return c.measureText(src+'\u0100ABA\u0101'+'\u01b0'.repeat(8192)).width
-  },[readFileSync(dir+'no-GSUB.ttf','base64'),raw.input])
+  },[readFileSync(dir+'no-GSUB.ttf','base64'),results['toggle-both'][2].raw.input])
   assert.equal(summary.noGSUB,0)
   console.log(summary.version,summary.wasm,summary.offlineRequests,'offline requests',
     labels(last),[first,results.AB,last].map(f=>f.toTwoFrames), 'ms', labels(results.burst))

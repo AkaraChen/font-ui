@@ -3,6 +3,7 @@ Share identical headers, use ExtensionSubst for the bodies and keep the
 ordered actions of each contextual rule (including repeated calls).
 """
 
+from collections import Counter
 from itertools import accumulate
 from struct import pack
 
@@ -116,30 +117,43 @@ class Assembler:
         # storage. HarfBuzz deduplicates feature lookups by index.
         headers = sorted(self.headers, key=lambda h: len(h[1]))
         start = 2 + 2 * len(self.entries)
+        # LookupList -> lookup and lookup -> ExtensionSubst both use
+        # Offset16. Move some unshared wrappers beside their headers to
+        # keep the second span short without invalidating shared offsets.
+        uses = Counter(i for _, indices in headers for i in indices)
+
+        def size(h):
+            return 6 + 2 * len(h[1]) + 2 * (h[0] is not None)
+
+        room = (65535 - start - sum(map(size, headers))) // 8
         at = {}
+        ext = {}
         for h in headers:
             at[h] = start
-            start += 6 + 2 * len(h[1]) + 2 * (h[0] is not None)
+            start += size(h)
+            if len(h[1]) == 1 and uses[h[1][0]] == 1 and len(ext) < room:
+                ext[h[1][0]] = start
+                start += 8
         parts = list(self.parts)
         order = list(dict.fromkeys(i for _, indices in headers for i in indices))
-        ext = {i: start + 8 * j for j, i in enumerate(order)}
-        start += 8 * len(parts)
-        blocks = [words(len(self.entries), *(at[h] for h in self.entries))]
+        for i in order:
+            if i not in ext:
+                ext[i] = start
+                start += 8
+        blocks = {0: words(len(self.entries), *(at[h] for h in self.entries))}
         for h in headers:
             flag, indices = h
-            blocks.append(
-                words(
-                    7,
-                    16 if flag is not None else 0,
-                    len(indices),
-                    *(ext[i] - at[h] for i in indices),
-                )
+            blocks[at[h]] = words(
+                7,
+                16 if flag is not None else 0,
+                len(indices),
+                *(ext[i] - at[h] for i in indices),
             )
             if flag is not None:
-                blocks.append(words(flag))
+                blocks[at[h]] += words(flag)
         for i in order:
             kind, data = parts[i]
-            blocks.append(pack(">HHI", 1, kind, start - ext[i]))
+            blocks[ext[i]] = pack(">HHI", 1, kind, start - ext[i])
             start += len(data)
         script = words(1) + b"DFLT" + words(8, 4, 0, 0, 0xFFFF, 1, 0)
         features = words(1) + b"calt" + words(8, 0, len(self.passes), *self.passes)
@@ -148,7 +162,7 @@ class Assembler:
             words(1, 0, 10, 10 + len(script), 10 + len(script) + len(features))
             + script
             + features
-            + b"".join(blocks)
+            + b"".join(blocks[k] for k in sorted(blocks))
             + b"".join(parts[i][1] for i in order)
         )
         print(

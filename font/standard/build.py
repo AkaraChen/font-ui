@@ -16,9 +16,10 @@ def build():
     a.gid(".notdef")
     lex(a)
     m = Machine(a)
-    runtime(m)
+    text_output = runtime(m)
     a.change({"init": m.start}, repeat=1)
     m.run()
+    a.change(text_output, repeat=1)
     display(a)
     for g in a.cmap.values():
         a.gid(g)

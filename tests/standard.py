@@ -43,6 +43,21 @@ def shape(data, features=None, font=FONT):
         "output": [int(g[3:]) for g in names if g.startswith("out")],
         "glyphs": glyphs,
     }
+    # These are observed glyphs, never conclusions drawn from source text.
+    result["syntax"] = next((g for g in names if g.startswith("syntax.")), "unknown")
+    result["trace"] = [g for g in names if g.startswith(("compare.", "assert.", "if")) and "." in g]
+    result["assertions_passed"] = names.count("assert.pass")
+    result["assertions_failed"] = names.count("assert.fail")
+    if result["syntax"].startswith("syntax.error."):
+        result["status"] = "syntax-rejected"
+    elif result["assertions_failed"]:
+        result["status"] = "assertion-failed"
+    elif "chunk.done" in names:
+        result["status"] = "chunk-returned"
+    elif result["complete"]:
+        result["status"] = "frame"
+    else:
+        result["status"] = "incomplete"
     if "cursor" in names:
         # A cursor's own cluster belongs to the preceding substitution.
         # The next *source token* still has the original byte offset.
@@ -88,20 +103,22 @@ def matrix():
         "post",
     }
     assert b"\0asm" not in FONT
-    app = Path("standard/app.lua").read_bytes()
+    app = Path("tests/standard-1337.lua").read_bytes()
     text = app.decode()
     assert sha(app) == "fcc532c4546b1bd6ba4733b351e3a5ec396dcb5af6d9c05eb85832b400f8e70a"
     raw = wire(app, "ABA")
     default = shape(raw)
     assert default["complete"]
     dump("ABA.json", default)
-    controls = {"calt-off": shape(raw, {"calt": False})}
+    demo = Path("standard/app.lua").read_bytes()
+    toggled = wire(demo, "ABA")
+    controls = {"calt-off": shape(toggled, {"calt": False})}
     for table in ["GSUB", "GDEF"]:
         stripped = TTFont(BytesIO(FONT), recalcTimestamp=False)
         del stripped[table]
         f = BytesIO()
         stripped.save(f)
-        controls["no-" + table] = shape(raw, font=f.getvalue())
+        controls["no-" + table] = shape(toggled, font=f.getvalue())
         if table == "GSUB":
             (ROOT / "no-GSUB.ttf").write_bytes(f.getvalue())
     for name, value in controls.items():
@@ -150,11 +167,13 @@ def matrix():
         if expected is not None:
             assert value["complete"] and value["output"] == expected, (
                 name,
-                value["next"],
+                value.get("next"),
                 value["output"],
             )
         else:
             assert not value["complete"], name
+        if name.startswith("toggle"):
+            dump(name + ".json", value)
         cases.append(
             {
                 "name": name,
@@ -162,6 +181,7 @@ def matrix():
                 "events": events,
                 "expected": expected,
                 "shape_ms": value["ms"],
+                "trace": value["trace"],
                 "next_token": value.get("next"),
             }
         )
@@ -299,21 +319,56 @@ return function() return Text(tostring(n)) end""",
     case("truncated", text.rstrip()[:-3], "")
     case("overflow", text.replace("n + step", "n + 127"), "AA")
     case("wrong-handler", text.replace("function() n = n + step end", "Text(name)"), "")
+    # Same layout protocol and key sequence. Only the predicate changes.
+    pair("toggle", demo.decode(), ("A", "Stars", 0), b)
+    direct = shape(toggled)
+    assert direct["complete"] and direct["output"] == cases[-1]["expected"]
+    assert direct["trace"] == [
+        "compare.equal.false",
+        "if0.false.else",
+        "compare.equal.false",
+        "if0.false.else",
+        "compare.equal.true",
+        "if0.true.then",
+    ]
+    dump("toggle-unpadded.json", direct)
+    pair("toggle-both", demo.decode(), ("A", "Stars", 0), ("B", "Votes", 0), "ABAB")
+    assert cases[-1]["trace"] == direct["trace"] + ["compare.equal.true", "if0.true.then"]
+    modified = demo.decode().replace("n == step", "n == step * 2")
+    pair("toggle-changed", modified, a, ("B", "Votes", 10), "ABAB")
+    assert cases[-1]["trace"] == ["compare.equal.false", "if0.false.else"] * 4
     dump("cases.json", cases)
 
     # No separator, fuel, flags, source changes or prior tokenization here.
     suite = ALL.read_bytes()
     assert sha(suite) == HASH
     entry = shape(suite)
-    assert entry["next"] == ["src.if", 155, 11] and not entry["complete"]
-    assert ["constGlobals", "statement", "if"] == [
-        name for _, name, _ in entry["glyphs"] if name in ("constGlobals", "statement", "if")
-    ]
-    dump("all.json", entry)
-    repro = b"if 1 then return 2 end"
-    failure = shape(repro)
-    assert failure["next"] == ["src.if", 0, 1] and not failure["complete"]
-    dump("if.json", failure)
+    assert len(suite) == 7047
+    mismatch = suite.replace(b'"Lua 5.5"', b'"Lua 5.4"', 1)
+    assert sum(a != b for a, b in zip(suite, mismatch, strict=True)) == 1
+    other = shape(mismatch)
+    for name, data, result, decision, pos, line, prefix in [
+        ("all", suite, entry, ["compare.unequal.false", "if0.false.skip"], 315, 18, b"_G"),
+        ("mismatch", mismatch, other, ["compare.unequal.true", "if0.true.then"], 187, 12, b"io"),
+    ]:
+        assert result["trace"] == decision and result["status"] == "incomplete"
+        assert result["next"] == ["src.dot", pos, line]
+        assert data[pos - 2 : pos + 1] == prefix + b"."
+        # Verify the runtime consumed the base identifier and reached
+        # assignment dispatch. Lexing a later token is insufficient.
+        names = [g for _, g, _ in result["glyphs"]]
+        base = names[names.index("cursor") - 1]
+        assert base.startswith("src.id")
+        at = names.index("assign")
+        assert names[at : at + 3] == ["assign", "dot", base[4:]]
+        assert names.count("constGlobals") == 1
+        assert result["assertions_passed"] == result["assertions_failed"] == 0
+        dump(name + ".json", result)
+        (ROOT / (name + ".lua")).write_bytes(data)
+    repro = shape(b"if 1 then return 2 end")
+    assert repro["status"] == "chunk-returned" and repro["trace"] == ["if0.true.then"]
+    assert "num2" in [g for _, g, _ in repro["glyphs"]]
+    dump("if.json", repro)
     summary = {
         "harfbuzz": hb.version_string(),
         "tables": tables,
@@ -324,6 +379,9 @@ return function() return Text(tostring(n)) end""",
         "entry": entry["next"],
         "all_sha256": sha(suite),
         "entry_ms": entry["ms"],
+        "entry_trace": entry["trace"],
+        "mismatch": other["next"],
+        "mismatch_trace": other["trace"],
         "children_returned": 0,
     }
     dump("font.json", summary)
@@ -343,5 +401,9 @@ if __name__ == "__main__":
             program = wire(program, opts.events, opts.pad)
         result = shape(program)
         print(json.dumps(result))
-        raise SystemExit(0 if result["complete"] else 2)
+        raise SystemExit(
+            {"frame": 0, "chunk-returned": 0, "assertion-failed": 1, "syntax-rejected": 3}.get(
+                result["status"], 2
+            )
+        )
     matrix()
