@@ -58,6 +58,7 @@ BUILTINS = [
     "tonumber",
     "collectgarbage",
     "assert",
+    "table.sort",
     "table.insert",
     "table.remove",
     "table.move",
@@ -87,6 +88,7 @@ BUILTINS = [
     "print",
     "type",
     "string.len",
+    "string.format",
     "string.find",
     "string.match",
     "string.gsub",
@@ -1135,7 +1137,10 @@ def intern(a, alphabet):
     # source labels. The first selector preserves the digit as well.
     grid = ref + cand
     stride = 18
-    groups = [bank(f"column{i}.", size) for i in range(0, len(grid), stride)]
+    # Row selection consumes each intermediate digit immediately.
+    # Label resolution and heap allocation only run after interning.
+    cells = iter(bank("cell", len(grid) * size))
+    groups = [[next(cells) for _ in alphabet] for _ in range(0, len(grid), stride)]
     select_row = [a.change(rename(alphabet, row)) for row in groups]
     select_col = [
         a.change({x: y for row, col in zip(groups, grid[i::stride]) for x, y in zip(row, col)})

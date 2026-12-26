@@ -194,64 +194,123 @@ def results(m, look, take, env, getenv, getcaller, register, remove, pop):
 
 def unpack(m, register, promote):
     """Expand actual numeric keys, including absent keys and signed ranges."""
-    from lex import INTEGERS, SIGNED
-    from machine import rename
+    from lex import INTEGERS as U
+    from lex import SIGNED, SPELL
+    from machine import rename, reorder
+    from runtime import DATA
+    from words32 import D, Z
 
     r = m.rule
-    value, fetch = register("subject", VAL)
-    both = [*fetch, promote("?2"), *fetch]
-    step = rename(SIGNED[:-1], SIGNED[1:])
+    move = reorder(m, *register("target", DATA), promote)
+    num = [*SIGNED, *PTR]
+    bound = ["nil", *num]
+    # Expanding ... is a raw read of n and slots 1..n. A vararg
+    # table can have holes, trailing nils and user-defined methods.
+    # Lua 5.5 checks the current n against INT_MAX / 2.
+    r(["got", PTR, "expandArgs"], ["indexed", "n", 2, "varargCount", 2])
     r(
-        ["call", COUNT[3], "nil", SIGNED, PTR, "table.unpack"],
-        ["call", COUNT[2], 4, 5, "table.unpack"],
+        ["got", U[: len(RESULTS)], "varargCount"],
+        ["restRead", (2, rename(U[: len(RESULTS)], RESULTS)), COUNT[0]],
     )
-    r(["call", COUNT[1], PTR, "table.unpack"], ["read", 3, "unpack", INTEGERS[1], 3])
+    r(["got", U, "varargCount"], ["snapshot", 2])
+    r(["got", PTR, "varargCount"], ["read", 2, "varargKind", 2])
     r(
-        ["call", COUNT[2], SIGNED, PTR, "table.unpack"],
-        ["read", "?", "unpack", 3, 4, (4, value)],
-        after=fetch,
+        ["varargKind", ["wideNumber", "longBits"], DATA, DATA, PTR],
+        ["expandBits", 5, "restLimit", 5],
     )
-    r(["unpack", "table", ENV, INTEGERS], ["unpackRange", 4])
-    r(["call", COUNT[3], SIGNED, SIGNED, PTR, "table.unpack"], ["unpackRange", 3, 4, 5])
-    r(
-        ["unpackRange", SIGNED, SIGNED, PTR],
-        ["le", "?", "?2", "rangeCheck", 2, (2, value), 3, (3, value), 4, COUNT[0]],
-        after=both,
-    )
-    r(
-        ["got", "false", "rangeCheck", SIGNED, SIGNED, PTR, COUNT[0]],
-        ["received", COUNT[0]],
-    )
-    r(["got", "true", "rangeCheck"], ["readRange"])
-    r(
-        ["readRange", SIGNED, SIGNED, PTR],
-        ["indexed", "?", "?2", "unpacking", 2, 3, (3, value), 4, (4, value)],
-        after=both,
-    )
-    r(
-        ["got", VAL, "unpacking", SIGNED, SIGNED],
-        ["compare", "?", "?2", "moreResults", 2, 4, (4, value), 5, (5, value)],
-        after=both,
-    )
-    grow = rename(COUNT[:-1], COUNT[1:])
-    r(
-        ["sameValue", "moreResults", VAL, SIGNED, SIGNED, PTR, COUNT[:-1]],
-        ["received", "?", 3, (7, {k: "bus." + v for k, v in grow.items()})],
-        after=fetch,
-    )
-    r(
-        ["different", "moreResults", VAL, SIGNED, SIGNED[:-1], PTR, COUNT[:-2]],
+    r(["bits", *[D] * 5, *[Z] * 6, "restLimit", PTR, PTR], ["snapshot", 14, 15])
+    r(["bits", *[D] * 11, "restLimit", PTR, PTR], ["raise", "varargError"])
+    r(["varargKind", DATA, DATA, DATA, PTR, PTR], ["raise", "varargError"])
+    r(["got", VAL, "varargCount", PTR], ["raise", "varargError"])
+    r(["restRead", COUNT[0], RESULTS, PTR], ["received", 3])
+    move(
+        ["restRead", RESULTS[1:], RESULTS[:-1], PTR],
         [
-            "readRange",
-            (3, value),
+            "indexed",
+            (3, rename(RESULTS[:-1], U[1 : len(RESULTS)])),
             4,
-            (5, step),
-            6,
-            (7, grow),
-            "?",
+            "restPick",
+            (2, rename(RESULTS[1:], RESULTS[:-1])),
+            (3, rename(RESULTS[:-1], RESULTS[1:])),
+            4,
         ],
-        after=fetch,
     )
+    move(["got", VAL, "restPick", RESULTS, RESULTS, PTR], ["restRead", 4, 5, 6, 2])
+    # The length method runs even with both explicit bounds.
+    for n in range(1, len(COUNT)):
+        tail = [VAL] * max(0, n - 3)
+        r(
+            ["call", COUNT[n], *tail, *([bound] * min(n - 1, 2)), VAL, "table.unpack"],
+            ["unpackLength", n if n >= 3 else "nil", n + 1 if n >= 2 else "nil", n + 2],
+        )
+    args = [bound, bound, VAL]
+    move(
+        ["unpackLength", bound, bound, PTR],
+        ["read", 4, "unaryReceiver", SPELL["__len"], 4, "unpackFrom", 2, 3, 4],
+    )
+    move(
+        ["unpackLength", *args],
+        [
+            "call",
+            COUNT[1],
+            4,
+            "debug.getmetatable",
+            "unaryMeta",
+            SPELL["__len"],
+            4,
+            "unpackFrom",
+            2,
+            3,
+            4,
+        ],
+    )
+    r(
+        ["got", "nil", ["unaryMeta", "unaryMethod"], SPELL["__len"], VAL, "unpackFrom", *args],
+        ["raise", "tableExpected"],
+    )
+    r(["got", SIGNED, "unpackFrom", "nil"], ["unpackStart", 2])
+    r(["got", SIGNED, "unpackFrom", num], ["unpackStart", 4])
+    r(["got", PTR, "unpackFrom"], ["call", COUNT[1], 2, "math.tointeger", "unpackSize"])
+    r(["got", num, "unpackSize", "nil"], ["unpackStart", 2])
+    r(["got", num, "unpackSize", num], ["unpackStart", 4])
+    r(["got", VAL, ["unpackFrom", "unpackSize"], *args], ["raise", "invalidLength"])
+    r(["raise", VAL, "unpackFrom", *args], ["raise", 2])
+    r(["unpackStart", num, "nil"], ["unpackStart", 2, U[1]])
+    frame = [num, num, VAL]
+    move(["unpackStart", *frame], ["le", 2, 3, "rangeCheck", 2, 3, 4])
+    r(["got", "false", "rangeCheck", *frame], ["received", COUNT[0]])
+    r(["got", "true", "rangeCheck", SIGNED, SIGNED, VAL], ["readRange", 4, 5, 6, COUNT[0]])
+    move(["got", "true", "rangeCheck", *frame], ["sub", 5, 4, "rangeWidth", 4, 5, 6])
+    r(["got", U, "rangeWidth", *frame], ["readRange", 4, 5, 6, COUNT[0]])
+    r(["got", SIGNED, "rangeWidth", *frame], ["raise", "excessResults"])
+    r(["got", PTR, "rangeWidth"], ["expandBits", 2, "rangeWide"])
+    # Reject ranges which cannot fit even on an empty default Lua stack.
+    # Retain an explicit capacity gap below that limit.
+    limit = 1_000_000 - 1
+    for i in reversed(range(11)):
+        v = (limit >> (i * 6)) & 63
+        if v:
+            high = [D[(limit >> (j * 6)) & 63] for j in range(i + 1, 11)]
+            r(["bits", *[D] * i, D[:v], *high, "rangeWide"], ["unsupported.unpackWidth"])
+    r(["bits", *[D] * 11, "rangeWide", *frame], ["raise", "excessResults"])
+    move(["readRange", num, num, PTR], ["metaRead", 3, 4, "unpacking", 2, 3, 4])
+    move(["readRange", *frame], ["basicIndex", 3, 4, "unpacking", 2, 3, 4])
+    move(["got", VAL, "unpacking", *frame], ["compare", 4, 5, "moreResults", 2, 4, 5, 6])
+    grow = rename(RESULTS[:-1], RESULTS[1:])
+    move(["sameValue", "moreResults", VAL, *frame, RESULTS[:-1]], ["received", (7, grow), 3])
+    step = rename(SIGNED[:-1], SIGNED[1:])
+    move(
+        ["different", "moreResults", VAL, num, SIGNED[:-1], VAL, RESULTS[:-2]],
+        ["readRange", 4, (5, step), 6, (7, grow), 3],
+    )
+    move(
+        ["different", "moreResults", VAL, *frame, RESULTS[:-2]],
+        ["add", U[1], 5, "unpackNext", 4, 6, (7, grow), 3],
+    )
+    r(["got", num, "unpackNext", num], ["unpackReady", 2, 4])
+    move(["unpackReady", num, num], ["readRange", 3, 2])
+    for n, count in enumerate(RESULTS):
+        r(["raise", VAL, "unpacking", *frame, count, *([VAL] * n)], ["raise", 2])
 
 
 def variadic(m, look, take, args, getarg, getenv, copy):
@@ -303,7 +362,6 @@ def variadic(m, look, take, args, getarg, getenv, copy):
     r(["restTable", PTR, hidden], ["let", 2, hidden])
     r(["restTable", PTR, NAMES], ["binding", "?", 2, hidden, "let", 2, 3], after=getenv)
     r(["atom", "varargs"], ["load", hidden, "expandArgs"], [take])
-    r(["got", PTR, "expandArgs"], ["call", COUNT[1], 2, "table.unpack"])
     # The last argument of a call and last list entry of a constructor
     # expand all results. Elsewhere only one value is consumed.
     for i, c in enumerate(RESULTS):
@@ -385,3 +443,97 @@ def variadic(m, look, take, args, getarg, getenv, copy):
         after=copy,
     )
     r(["listValue", "?", ENV, nums], ["new", "table", 3, 4, "got"])
+
+
+def sparse_results(m, look, take, env, getenv, getcaller, register, remove, pop, promote):
+    """Large open lists are kept as sparse tables rather than a glyph per nil.
+
+    Snapshot the raw integer entries in 1..n before the frame unwinds.
+    Prepending explicit values builds a fresh sequence and shifts the
+    keys by the prefix arity. The n field always counts holes.
+    """
+    from lex import INTEGERS as U
+    from lex import SIGNED, SINGLE
+    from machine import reorder
+    from runtime import DATA
+
+    r = m.rule
+    move = reorder(m, *register("target", DATA), promote)
+    n = [*SIGNED, *PTR]
+    block = [n, PTR]
+    done = ["packWide", "spread", "wideExit", "arrayWide"]
+    r(["snapshot", *block], ["prepend", 2, 3, "spread", COUNT[0]])
+    for i, c in enumerate(COUNT):
+        move(
+            ["prepend", *block, done, c, *[VAL] * i],
+            ["call", c, *range(6, i + 6), "table.pack", "wideStart", 2, 3, U[i], 4],
+        )
+    # Each step calls raw next. Stale values, nil deletions and
+    # non-sequence fields (including the old n) must not leak out.
+    state = [*block, PTR, U, done]
+    move(["got", PTR, "wideStart", *block, U, done], ["wideNext", "nil", 4, 5, 2, 6, 7])
+    move(["wideNext", VAL, *state], ["call", COUNT[2], 2, 4, "next", "wideItem", 3, 4, 5, 6, 7])
+    move(
+        ["received", COUNT[2], VAL, VAL, "wideItem", *state],
+        ["call", COUNT[1], 4, "math.type", "wideType", 3, 4, *range(6, 11)],
+    )
+    move(
+        ["got", "kind.integer", "wideType", VAL, n, *state],
+        ["le", 5, U[1], "widePositive", 4, 5, *range(6, 11)],
+    )
+    r(["got", VAL, "wideType", VAL, VAL], ["wideNext", 5])
+    move(
+        ["got", "true", "widePositive", VAL, n, *state],
+        ["le", 6, 5, "wideInside", 4, 5, *range(6, 11)],
+    )
+    for tag in ["widePositive", "wideInside"]:
+        r(["got", "false", tag, VAL, n], ["wideNext", 5])
+    move(
+        ["got", "true", "wideInside", VAL, n, *state],
+        ["add", 9, 5, "wideSlot", 4, 5, *range(6, 11)],
+    )
+    move(
+        ["got", n, "wideSlot", VAL, n, *state],
+        ["writeIndex", 4, 2, 8, "wideNext", 5, *range(6, 11)],
+    )
+    r(["received", COUNT[1], "nil", "wideItem", *block, PTR, U, "arrayWide"], ["got", 7])
+    move(["received", COUNT[1], "nil", "wideItem", *state], ["add", 8, 5, "wideDone", 7, 9])
+    move(["got", n, "wideDone", PTR, done], ["writeIndex", 2, "n", 4, "wideResult", 5, 2, 4])
+    r(["wideResult", "packWide", n, PTR], ["got", 4])
+    for tag in ["spread", "wideExit"]:
+        r(["wideResult", tag, *block], [tag, 3, 4])
+    closing = ["semi", *END, *ELSE, *FI, *NEXT, *UNTIL, "endDo", "eof"]
+    look(["spread", *block, "ret"], ["restTail", 2, 3])
+    look(["spread", *block, "returnMore"], ["restPrepend", 2, 3])
+    r(["restTail", closing, *block], ["wideExit", 3, 4])
+    r(["restPrepend", closing, *block], ["prepend", 3, 4, "wideExit"])
+    r(["restTail", TOKENS, *block], ["indexed", U[1], 4, "ret"])
+    r(["restPrepend", TOKENS, *block], ["indexed", U[1], 4, "returnMore"])
+    r(["wideExit", *block, "block", ENV], ["wideExit", 2, 3])
+    r(["wideExit", *block, "got"], ["wideDiscard", "?", 2, 3], after=[remove, pop, *getenv])
+    r(["wideDiscard", ENV], ["wideRestore", "?"], after=getcaller)
+    r(["wideRestore", ENV], [(2, env), "spread"])
+    r(["wideExit", *block, "main"], ["chunk.done", "openResults", 2, 3])
+    look(["spread", *block, "field", "child", ENV, "table", U], ["wideField", 2, 3, 6, 8])
+    look(["wideField", ["comma", "semi"], *block, ENV, U], ["wideSep", 3, 4, 5, 6], [take])
+    for step in ["wideField", "wideSep"]:
+        r([step, "rb", *block, ENV, U], ["wideList", 3, 4, 5, 6], [take])
+    move(
+        ["wideList", *block, ENV, U],
+        ["new", "table", 4, 5, "got", "wideStart", 2, 3, 5, "arrayWide"],
+    )
+    r(["wideField", TOKENS, *block, ENV, U], ["indexed", U[1], 4, "field", "child", 5, "table", 6])
+    r(["wideSep", TOKENS, *block, ENV, U], ["indexed", U[1], 4, "wideSingle", 5, 6])
+    look(["got", VAL, "wideSingle", ENV, U], ["afterSeparator", COUNT[1], 2, 4, 5])
+    look(["spread", *block, "arg", COUNT], ["restArgs", 2, 3, 5])
+    r(["restArgs", "rp", *block, COUNT[0], "table.pack"], ["got", 4], [take])
+    for i, c in enumerate(COUNT[1:], 1):
+        r(
+            ["restArgs", "rp", *block, c, *[VAL] * i, "table.pack"],
+            ["prepend", 3, 4, "packWide", c, *range(6, 6 + i)],
+            [take],
+        )
+    r(["restArgs", "rp", *block, COUNT[1], SINGLE[35], "select"], ["got", 3], [take])
+    r(["restArgs", [t for t in TOKENS if t != "rp"], *block], ["indexed", U[1], 4, "arg"])
+    r(["spread", *block, ["firstValue", "tripleInit"]], ["restRead", COUNT[5], COUNT[0], 3, 4])
+    r(["spread", *block], ["indexed", U[1], 3])

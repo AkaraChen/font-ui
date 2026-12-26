@@ -42,6 +42,10 @@ def bitops(m, register, promote):
     r(["compareBits", "decimalValue", Z, PTR], ["read", 4, "compareBits"])
     r(["compareBits", DATA, DATA, DATA, numbers, numbers], ["different"])
     r(["expandBits", PTR], ["read", 2, "wordKind"])
+    r(
+        ["wordKind", "decimalValue", Z, numbers, ["invertBits", "rhsBits", "lhsBits", "shiftBits"]],
+        ["expandBits", 4, 5],
+    )
     r(["wordKind", "longBits", numbers, numbers], ["expandHalf", 3, "upperRead", 4])
     r(["wordKind", "wideNumber", PTR, PTR], ["unpackWord", 3, 4, "lowerRead", *[Z] * 5])
     r(["expandHalf", PTR], ["read", 2, "halfKind"])
@@ -78,6 +82,7 @@ def bitops(m, register, promote):
         ],
         ["expandBits", 3, "invertBits"],
     )
+    r(["wordKind", "decimalValue", SIGNED, numbers, "invertBits"], ["raise", "integerFormat"])
     inv = rename(D, D[::-1])
     r(
         ["bits", *[D] * 10, D[:16], "invertBits"],
@@ -111,6 +116,20 @@ def bitops(m, register, promote):
 
     long_arithmetic(m, register, promote, rhs, operand, output, result)
     wide_alu(m, ptr, get, rhs, operand, output, result)
+    # The second word is staged off stack. Drop it on a conversion
+    # error in the first word before pcall can resume the caller.
+    marks = list(rhs.values())
+    drop = m.a.change({x: [] for x in marks})
+    clear = m.projection([(["H", *[marks] * 11], [(i, drop) for i in range(11, 0, -1)])])
+    r(
+        ["wordKind", "decimalValue", SIGNED, numbers, "lhsBits", ops],
+        ["raise", "integerFormat"],
+        before=[clear],
+    )
+    r(
+        ["wordKind", "decimalValue", SIGNED, numbers, "rhsBits", numbers, ops],
+        ["raise", "integerFormat"],
+    )
     for op in ops:
         for a, b in [(PTR, numbers), (SIGNED, PTR)]:
             r([op, a, b], ["expandBits", 2, "rhsBits", 3, op])
@@ -130,12 +149,28 @@ def bitops(m, register, promote):
     dec = rename(U[1:], U[:-1])
     # All integers which require a wide record have magnitude >= 64.
     # A shift by that magnitude always empties a 64-bit word.
-    r(["wideShift", ["wideNumber", "longBits"], DATA, DATA], ["got", Z])
+    shifts = ["shr", "shl"]
+
+    r(
+        ["wideShift", "decimalValue", [x for x in SIGNED if x != Z], numbers, shifts, numbers],
+        ["raise", "integerFormat"],
+    )
+    r(
+        ["wordKind", "decimalValue", SIGNED, numbers, "shiftBits", U, shifts],
+        ["raise", "integerFormat"],
+    )
+
+    r(["bits", *[D] * 11, "shiftBits", U[64], shifts], ["got", Z])
     for op, inverse in [("shr", "shl"), ("shl", "shr")]:
-        r([op, PTR, numbers], ["read", 2, "wideShift"])
+        r(
+            ["wideShift", ["wideNumber", "longBits"], DATA, DATA, op, numbers],
+            ["expandBits", 6, "shiftBits", U[64], op],
+        )
+        r([op, PTR, numbers], ["read", 2, "wideShift", op, 3])
+        r(["wideShift", "decimalValue", Z, numbers, op, numbers], [op, 4, 6])
         r([op, negative, PTR], [inverse, (2, {VALUES[-i]: U[i] for i in range(1, len(U))}), 3])
-        r([op, U[64:], PTR], ["got", Z])
-        r([op, Z, PTR], ["got", 3])
+        r([op, U[64:], PTR], ["expandBits", 3, "shiftBits", U[64], op])
+        r([op, Z, PTR], ["expandBits", 3, "shiftBits", Z, op])
         r([op, U[1:64], numbers], ["expandBits", "?", "shiftBits", 2, (3, ptr), op], after=get)
         r(["bits", *[D] * 11, "shiftBits", Z, op], ["packLong", *range(2, 13)])
         r(

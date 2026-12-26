@@ -53,7 +53,48 @@ def threads(
     r(["whichThread", main], [active[main], "received", COUNT[2], "true", main])
     r(["whichThread", PTR], [(2, active), "received", COUNT[2], "false", 2])
     r(["call", COUNT[1], main, "type"], ["got", "kind.thread"])
-    r(["call", COUNT[0], "coroutine.isyieldable"], ["yielding", "?"], after=current)
+    # Only the innermost thread's continuations forbid yielding.
+    # A nested resume in a comparator can yield back to that comparator.
+    barriers = [
+        "sortDecision",
+        "sortReverse",
+        "sortLength",
+        "sortRight",
+        "sortLeft",
+        "sortPlace",
+        "sortWalk",
+        "handling",
+        "fmtString",
+        "unpackFrom",
+        "unpacking",
+        "moveValueForward",
+        "moveValueBackward",
+        "moveWrittenForward",
+        "removeCount",
+        "removed",
+        "copyLeft",
+        "removeStep",
+        "appendPart",
+        "concatSize",
+        "moveWrittenBackward",
+        "moveEqual",
+        "insertSize",
+        "copiedRight",
+    ]
+
+    def boundary(test, fail):
+        return m.projection(
+            [(["H", test, barriers], [(1, m.a.change({test: fail}))])], visible=["coFinish"]
+        )
+
+    r(
+        ["call", COUNT[0], "coroutine.isyieldable"],
+        ["queryYield"],
+        after=[boundary("queryYield", "blockedYield")],
+    )
+    r(["queryYield"], ["yielding", "?"], after=current)
+    r(["blockedYield"], ["got", "false"])
+    can_yield = boundary("tryYield", "rejectYield")
     r(["yielding", main], [active[main], "got", "false"])
     r(["yielding", PTR], [(2, active), "got", "true"])
     r(["call", COUNT[1], main, "coroutine.isyieldable"], ["got", "false"])
@@ -61,6 +102,11 @@ def threads(
     r(["call", COUNT[1], main, "coroutine.status"], ["got", "kind.running"])
     r(["call", COUNT[1], PTR, "coroutine.status"], ["read", 3, "coStatus"])
     kinds = {"thread": "suspended", "asleep": "suspended", "dead": "dead", "busy": "running"}
+    r(
+        ["yieldable", "busy", DATA, DATA],
+        ["queryYield"],
+        after=[boundary("queryYield", "blockedYield")],
+    )
     for kind, status in kinds.items():
         r(["classOf", kind, DATA, DATA], ["got", "kind.thread"])
         r(["coStatus", kind, DATA, DATA], ["got", "kind." + status])
@@ -137,6 +183,12 @@ def threads(
         )
         r(
             ["call", c, *tail, "coroutine.yield"],
+            ["tryYield", c, *range(3, i + 3)],
+            after=[can_yield],
+        )
+        r(["rejectYield", c, *tail], ["raise", "yieldBoundary"])
+        r(
+            ["tryYield", c, *tail],
             ["suspend", "?", counts[c], *((j, args) for j in range(3, 3 + i))],
             after=current,
         )

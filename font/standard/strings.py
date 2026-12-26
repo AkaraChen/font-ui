@@ -165,7 +165,6 @@ def library(m, register, text, read_text, promote):
     r(["call", argc[1], [*neg, *UINT[256:]], "string.char"], ["raise", "charRangeError"])
     r(["call", argc[1], PTR, "string.char"], ["read", 3, "wideChar"])
     r(["wideChar", ["longBits", "wideNumber"], DATA, DATA], ["raise", "charRangeError"])
-    r(["call", argc[2], PTR, STRINGLIKE, "string.rep"], ["read", 3, "wideRep"])
     r(["call", argc[3], STRINGLIKE, PTR, STRINGLIKE, "string.rep"], ["read", 4, "wideRep"])
     r(["wideRep", "longBits", PTR, DATA], ["read", 3, "boundHigh", "repWide"])
     r(["clamped", neg, "repWide"], ["got", EMPTY])
@@ -206,3 +205,33 @@ def library(m, register, text, read_text, promote):
     )
     r(["call", argc[3], STRINGLIKE, [ZERO, *neg], STRINGLIKE, "string.rep"], ["got", EMPTY])
     r(["call", argc[3], STRINGLIKE, ONE, STRINGLIKE, "string.rep"], ["got", 5])
+
+
+def wide_repetition(m, register, promote):
+    r = m.rule
+    argc = COUNT
+    r(["call", argc[2], PTR, STRINGLIKE, "string.rep"], ["read", 3, "wideRep", 4])
+    # Factor a large count into groups of 64 plus a partial group.
+    # Neither group needs to allocate one heap cell per copy.
+    from machine import reorder
+    from words32 import D, Z
+
+    move = reorder(m, *register("target", DATA), promote)
+    r(["wideRep", "wideNumber", PTR, PTR, STRINGLIKE], ["unpackWord", 3, 4, "wideCopies", 5])
+    r(["digits", D, D, D, D, D, D[32:], "wideCopies", STRINGLIKE], ["got", EMPTY])
+    move(
+        ["digits", D, D, D[:20], Z, Z, Z, "wideCopies", STRINGLIKE],
+        ["packWord", 3, 4, Z, Z, Z, Z, "copies64", 2, 9],
+    )
+    move(
+        ["got", UINT, "copies64", D, STRINGLIKE],
+        ["call", COUNT[2], UINT[64], 5, "string.rep", "copyBlock", 2, 4, 5],
+    )
+    move(
+        ["got", PTR, "copyBlock", UINT, D, STRINGLIKE],
+        ["new", "repetition", 4, 2, "copyTail", 5, 6],
+    )
+    r(["copyTail", PTR, Z, STRINGLIKE], ["got", 2])
+    move(["copyTail", PTR, D, STRINGLIKE], ["new", "repetition", 3, 4, "copyJoin", 2])
+    r(["copyJoin", PTR, PTR], ["new", "pair", 2, 3, "got"])
+    r(["wideRep", "longBits", PTR, DATA, STRINGLIKE], ["read", 3, "boundHigh", "repWide"])

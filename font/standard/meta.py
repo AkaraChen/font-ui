@@ -41,10 +41,29 @@ def meta(m, register, promote, remove, pop, env, getenv, getcaller):
         ["objectText", ["kind.table", "kind.function", "kind.thread"], PTR + BUILTINS],
         ["new", "identityString", 2, (3, identity), "got"],
     )
-    r(["got", "nil", ["stringMeta", "convertByMeta"], PTR], ["objectText", "kind.table", 4])
+    r(["got", "nil", "stringMeta", PTR], ["objectText", "kind.table", 4])
     r(["asText", DATA, DATA, DATA, PTR], ["new", "string", 5, "nil", "got"])
-    r(["got", PTR, "stringMeta"], ["indexed", "__tostring", 2, "convertByMeta"])
-    r(["got", PTR, "convertByMeta", PTR], ["call", COUNT[1], "?", 2, (4, pointer)], after=fetch)
+    # Both fields are raw metatable reads. Preserve the original pointer
+    # across __name lookup so changing a name never conflates two objects.
+    r(["got", PTR, "stringMeta"], ["indexed", "__tostring", 2, "convertByMeta", 2])
+    r(["got", "nil", "convertByMeta", PTR], ["indexed", "nameField", 4, "metaTypeName"])
+    r(["got", VAL, "metaTypeName", PTR], ["call", COUNT[1], 2, "type", "nameKind", 2, 4])
+    r(
+        ["got", "kind.string", "nameKind", VAL, PTR],
+        ["new", "identityString", 4, (5, identity), "got"],
+    )
+    r(["got", VAL, "nameKind", VAL, PTR], ["objectText", "kind.table", 5])
+    method = [*PTR, *BUILTINS]
+    r(
+        ["got", method, "convertByMeta", PTR, PTR],
+        ["call", COUNT[1], "?", 2, "stringResult", (5, pointer)],
+        after=fetch,
+    )
+    r(["got", VAL, "stringResult"], ["call", COUNT[1], 2, "type", "checkText", 2])
+    r(["got", "kind.string", "checkText", VAL], ["got", 4])
+    r(["got", "kind.number", "checkText", VAL], ["new", "string", 4, "nil", "got"])
+    r(["got", VAL, "checkText", VAL], ["raise", "invalidText"])
+    r(["raise", VAL, "stringResult"], ["raise", 2])
 
     # Protected calls use the same call and result paths. Only failures
     # explicitly raised by the machine may become a false result.
@@ -94,6 +113,7 @@ def meta(m, register, promote, remove, pop, env, getenv, getcaller):
     r(["call", COUNT[0], "type"], ["raise", "nil"])
     r(["call", COUNT[0], "error"], ["raise", "noErrorObject"])
     r(["call", COUNT[2], INTEGERS[0], VAL, "error"], ["raise", 4])
+    r(["call", COUNT[2], INTEGERS, PTR, "error"], ["raise", 4])
     r(["call", COUNT[1], "nil", "error"], ["raise", "noErrorObject"])
     r(["call", COUNT[1], VAL, "error"], ["raise", 3])
     r(["call", COUNT[1], FALSY, "assert", "protected"], ["raise", "nil", "protected"])
@@ -112,6 +132,8 @@ def meta(m, register, promote, remove, pop, env, getenv, getcaller):
     r(["raise", VAL, "got"], ["errorFrame", "?", 2], after=[remove, pop, *getenv])
     r(["errorFrame", ENV, VAL], ["errorCaller", "?", 3], after=getcaller)
     r(["errorCaller", ENV, VAL], [(2, env), "raise", 3])
+    for i, c in enumerate(RESULTS):
+        r(["raise", VAL, "returnMore", c, *([VAL] * i)], ["raise", 2])
     r(["raise", VAL], ["runtime.error.raised", 2])
 
 

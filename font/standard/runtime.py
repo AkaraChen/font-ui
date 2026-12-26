@@ -114,10 +114,17 @@ FALSY = ["false", "nil"]
 TRUTHY = [v for v in VAL if v not in FALSY]
 FIELDS = [*FIELDS, "child"]
 THREAD_SLOTS = bank("threadSlot", 8)
-COUNT = bank("argc", 7)
+COUNT = bank("argc", 9)
 # A list of return values can be longer than a call's argument vector.
 RESULTS = bank("argc", 13)
 DATA = [
+    "rightPad",
+    "leftPad",
+    "zeroPad",
+    "packWide",
+    "spread",
+    "wideExit",
+    "arrayWide",
     *PATTERN_DATA,
     *THREAD_SLOTS,
     "thread",
@@ -537,12 +544,9 @@ def runtime(m):
         "floatResult",
         "encodeNumber",
         "concatSize",
-        "insertSize",
-        "removeEnd",
-        "removeSize",
-        "shrinkList",
+        "varargKind",
+        "concatMeta",
         "partType",
-        "unpack",
         "iterState",
         "subKind",
         "rxCompareLeft",
@@ -555,6 +559,7 @@ def runtime(m):
         "eqLeft",
         "eqRight",
         "unaryReceiver",
+        "sortObject",
         "rxOp",
         "rxMember",
         "rxNested",
@@ -689,6 +694,16 @@ def runtime(m):
     # Keep the new reference for the caller on a separate stack.
     refs, getref = register("result", PTR)
     cont = [
+        "copyTail",
+        "copyJoin",
+        "fmtClose",
+        "fmtStringValue",
+        "fmtClipped",
+        "fmtJoin",
+        "fmtQJoined",
+        "addressString",
+        "fmtDigits",
+        "fmtDecimal",
         "got",
         "let",
         "set",
@@ -1072,8 +1087,10 @@ def runtime(m):
     from coercion import conversions
     from loops import loops
     from meta import operators
+    from order_array import sort_types
     from words32 import wide
 
+    sort_types(m, register, promote)
     route = operators(m, register, promote, args)
     from nonfinite import nonfinite
 
@@ -1116,7 +1133,7 @@ def runtime(m):
     from tables import concatenate, enumerate_table, range_move, shift_sequence
 
     enumerate_table(m, register, promote)
-    range_move(m, register, promote)
+    range_move(m, register, promote, route)
 
     runs(m, register, promote)
     shift_sequence(m, register, promote)
@@ -1149,6 +1166,12 @@ def runtime(m):
         getarg,
         clear,
     )
+    from order_array import order_array
+
+    order_array(m, register, promote, route)
+    from formatting import formatting
+
+    formatting(m, register, promote)
     from meta import meta
 
     meta(m, register, promote, remove, pop, env, getenv, getcaller)
@@ -1165,6 +1188,12 @@ def runtime(m):
     patterns(m, register, promote, *register("text", [*BYTES, "close"]))
     r(["got", "nil", "basicDot", VAL], ["unsupported.index", 4])
     look(["got", PTR, "basicDot", VAL], ["basicName", 2, 4], [take])
+    from strings import wide_repetition
+
+    wide_repetition(m, register, promote)
+    from results import sparse_results
+
+    sparse_results(m, look, take, env, getenv, getcaller, register, remove, pop, promote)
     look(["got", VAL], ["post", 2])
     r(["post", STRING, [*BUILTINS, *PTR]], ["call", COUNT[1], 2, 3], [take])
     receiver, read_receiver = register("subject", [*STRING, *PTR])

@@ -239,7 +239,7 @@ def tables(m, look, take, register, get_target, target, promote, argc):
 
     # A non-nil append at the next consecutive integer extends a sequence.
     # Updating an existing field leaves its length and older entries intact.
-    r(["call", argc[2], VAL, PTR, "table.insert"], ["writeIndex", 3, "append", 4, "got", "nil"])
+
     r(
         ["writeIndex", VAL, [*keys, "append"], PTR],
         ["read", "?", "writeHead", 2, 3, 4, (4, target)],
@@ -274,7 +274,7 @@ def tables(m, look, take, register, get_target, target, promote, argc):
 
 def concatenate(m, register, promote):
     """Walk actual numeric keys, including ranges and separator values."""
-    from lex import SIGNED
+    from lex import SIGNED, SPELL
     from runtime import COUNT, STRING
 
     r = m.rule
@@ -285,6 +285,12 @@ def concatenate(m, register, promote):
     value, get_value = register("subject", [*STRING, *PTR])
     index, get_index = register("position", INT)
     step = rename(INT[:-1], INT[1:])
+    # Reuse the dense-join path until a table acquires a metatable.
+    # Otherwise ask the receiver for its length before indexing it.
+    redirect = m.projection(
+        [(["H", "read", PTR, "concatSize"], [(3, m.a.change({"concatSize": "concatMeta"}))])]
+    )
+    hooks = m.projection([(["H", "withMeta"], [(0, redirect)])])
     for n, args, rest in [
         (1, [PTR], [one, empty, 3]),
         (2, [text, PTR], [one, 3, 4]),
@@ -293,16 +299,46 @@ def concatenate(m, register, promote):
         r(
             ["call", COUNT[n], *args, "table.concat"],
             ["read", "?", "concatSize", *rest, (n + 2, ptr)],
-            after=get_ptr,
+            after=[*get_ptr, hooks],
         )
     r(["concatSize", "table", ENV, INT], ["concatRange", 4])
+    r(
+        ["concatMeta", "table", ENV, INT, INT, text, PTR],
+        [
+            "indexed",
+            "metaSlot",
+            "?",
+            "unaryMeta",
+            SPELL["__len"],
+            "?2",
+            "concatSize",
+            5,
+            6,
+            7,
+            (7, ptr),
+            (7, ptr),
+        ],
+        after=[*get_ptr, promote("?2"), *get_ptr],
+    )
+    for n in range(1, 5):
+        r(
+            [
+                "call",
+                COUNT[n],
+                *([VAL] * (n - 1)),
+                [g for g in VAL if g not in PTR],
+                "table.concat",
+            ],
+            ["raise", "tableExpected"],
+        )
+    r(["got", INT, "concatSize"], ["concatRange", 2])
     r(["call", COUNT[4], INT, INT, text, PTR, "table.concat"], ["concatRange", 3, 4, 5, 6])
     r(["concatRange", INT, INT], ["le", 2, (2, index), 3, "canConcat", "?", 3], after=get_index)
     r(["got", "false", "canConcat", INT, INT, text, PTR], ["got", empty])
     r(["got", "true", "canConcat"], ["partAdded", empty])
     r(
         ["partAdded", [*STRING, *PTR], INT, INT, text, PTR],
-        ["indexed", "?", "?2", "appendPart", 2, 3, 4, (4, index), 5, 6, (6, ptr)],
+        ["metaRead", "?", "?2", "appendPart", 2, 3, 4, (4, index), 5, 6, (6, ptr)],
         after=[*get_index, promote("?2"), *get_ptr],
     )
     from runtime import DATA
@@ -349,177 +385,181 @@ def shift_sequence(m, register, promote):
     next_index = rename(INT[:-1], INT[1:])
     prev_index = rename(INT[1:], INT[:-1])
     zero, one = INT[:2]
-    r(
-        ["call", COUNT[3], VAL, SIGNED, PTR, "table.insert"],
-        ["read", "?", "insertSize", 3, 4, 5, (5, ptr)],
-        after=get_ptr,
+    from lex import SPELL
+
+    move = reorder(m, *register("target", DATA), promote)
+    for n, c in enumerate(COUNT):
+        if n not in (2, 3):
+            r(["call", c, *([VAL] * n), "table.insert"], ["raise", "wrongInsert"])
+    r(["call", COUNT[2], VAL, PTR, "table.insert"], ["insertList", 3, "append", 4])
+    r(["call", COUNT[3], VAL, SIGNED, PTR, "table.insert"], ["insertList", 3, 4, 5])
+    for n in (2, 3):
+        r(
+            [
+                "call",
+                COUNT[n],
+                *([VAL] * (n - 1)),
+                [g for g in VAL if g not in PTR],
+                "table.insert",
+            ],
+            ["raise", "tableExpected"],
+        )
+    for n in (1, 2):
+        r(
+            [
+                "call",
+                COUNT[n],
+                *([VAL] * (n - 1)),
+                [g for g in VAL if g not in PTR],
+                "table.remove",
+            ],
+            ["raise", "tableExpected"],
+        )
+    at = [*SIGNED, "append"]
+    move(
+        ["insertList", VAL, at, PTR],
+        ["read", 4, "unaryReceiver", SPELL["__len"], 4, "insertSize", 2, 3, 4],
     )
-    r(
-        ["insertSize", "table", ENV, INT[:-1], VAL, INT[1:], PTR],
-        ["le", (4, next_index), "?", "insertOK", (4, next_index), 5, 6, (6, pos), 7],
-        after=get_pos,
+    move(
+        ["got", INT[:-1], "insertSize", VAL, "append", PTR],
+        ["metaWrite", 4, (2, next_index), 6, "received", COUNT[0]],
     )
-    r(["insertSize", "table", ENV, INT, VAL, SIGNED, PTR], ["raise", "nil"])
-    r(["got", "false", "insertOK", INT, VAL, INT, PTR], ["raise", "nil"])
+    move(
+        ["got", INT[:-1], "insertSize", VAL, INT[1:], PTR],
+        ["le", (2, next_index), 5, "insertOK", (2, next_index), 4, 5, 6],
+    )
+    r(["got", INT, "insertSize", VAL, SIGNED, PTR], ["raise", "boundsExpected"])
+    r(["got", PTR, "insertSize"], ["call", COUNT[1], 2, "math.tointeger", "insertLength"])
+    r(["got", INT, "insertLength"], ["got", 2, "insertSize"])
+    r(["got", PTR, "insertLength", VAL, "append", PTR], ["add", one, 2, "appendAt", 4, 6])
+    move(
+        ["got", [*SIGNED, *PTR], "appendAt", VAL, PTR], ["metaWrite", 4, 2, 5, "received", COUNT[0]]
+    )
+    r(["got", PTR, "insertLength"], ["unsupported.insertSize"])
+    r(["got", VAL, ["insertSize", "insertLength"], VAL, at, PTR], ["raise", "invalidLength"])
+    r(["got", "false", "insertOK", INT, VAL, INT, PTR], ["raise", "boundsExpected"])
     r(["got", "true", "insertOK"], ["moveRight"])
     r(
         ["moveRight", INT, VAL, INT],
         ["compare", "?", "?2", "shiftRight", 2, (2, pos), 3, 4, (4, pos)],
         after=[*get_pos, promote("?2"), *get_pos],
     )
-    r(["sameValue", "shiftRight", INT, VAL, INT, PTR], ["writeIndex", 4, 5, 6, "got", "nil"])
+    r(["sameValue", "shiftRight", INT, VAL, INT, PTR], ["metaWrite", 4, 5, 6, "received", COUNT[0]])
     r(
         ["different", "shiftRight", INT[1:], VAL, INT, PTR],
-        ["indexed", (3, prev_index), "?", "copiedRight", 3, 4, 5, 6, (6, ptr)],
+        ["metaRead", (3, prev_index), "?", "copiedRight", 3, 4, 5, 6, (6, ptr)],
         after=get_ptr,
     )
     r(
         ["got", VAL, "copiedRight", INT[1:], VAL, INT, PTR],
-        ["writeIndex", 2, 4, "?", "moveRight", (4, prev_index), 5, 6, 7, (7, ptr)],
+        ["metaWrite", 2, 4, "?", "moveRight", (4, prev_index), 5, 6, 7, (7, ptr)],
         after=get_ptr,
     )
 
-    r(["call", COUNT[1], PTR, "table.remove"], ["read", 3, "removeEnd", 3])
-    r(["removeEnd", "table", ENV, INT, PTR], ["removeAt", 4, 4, 5])
-    r(
-        ["call", COUNT[2], INT, PTR, "table.remove"],
-        ["read", "?", "removeSize", 3, 4, (4, ptr)],
-        after=get_ptr,
+    # Use the visible length and accessors on the receiver. The saved
+    # value stays on the stack, including across nested method calls.
+    r(["call", COUNT[1], PTR, "table.remove"], ["removeList", "nil", 3])
+    r(["call", COUNT[2], ["nil", *SIGNED], PTR, "table.remove"], ["removeList", 3, 4])
+    opt = ["nil", *SIGNED]
+    move(
+        ["removeList", opt, PTR],
+        ["read", 3, "unaryReceiver", SPELL["__len"], 3, "removeCount", 2, 3],
     )
-    r(["removeSize", "table", ENV, INT, INT, PTR], ["removeAt", 4, 5, 6])
-    r(["removeAt", zero, zero, PTR], ["indexed", zero, 4, "zeroRemove", 4])
-    r(
-        ["got", VAL, "zeroRemove", PTR],
-        ["writeIndex", "nil", zero, "?", "got", 2, (4, ptr)],
-        after=get_ptr,
+    r(["got", INT, "removeCount", "nil", PTR], ["removeStart", 2, 2, 5])
+    r(["got", zero, "removeCount", zero, PTR], ["removeStart", zero, zero, 5])
+    move(
+        ["got", INT[:-1], "removeCount", INT[1:], PTR],
+        ["le", (2, next_index), 4, "removeAllowed", 2, 4, 5],
     )
-    r(["removeAt", zero, one, PTR], ["got", "nil"])
-    r(
-        ["removeAt", INT[1:-1], INT[1:], PTR],
-        ["le", (2, next_index), "?", "removeOK", 2, 3, (3, pos), 4],
-        after=get_pos,
+    r(["got", INT, "removeCount", SIGNED, PTR], ["raise", "boundsExpected"])
+    r(["got", "false", "removeAllowed", INT, INT, PTR], ["raise", "boundsExpected"])
+    r(["got", "true", "removeAllowed"], ["removeStart"])
+    move(["removeStart", INT, INT, PTR], ["metaRead", 3, 4, "removed", 2, 3, 4])
+    frame = [VAL, INT, INT, PTR]
+    r(["got", VAL, "removed"], ["removeStep", 2])
+    move(["removeStep", *frame], ["lt", 3, 4, "removeMore", 2, 3, 4, 5])
+    move(["got", "false", "removeMore", *frame], ["metaWrite", "nil", 6, 7, "got", 4])
+    move(
+        ["got", "true", "removeMore", VAL, INT, INT[:-1], PTR],
+        ["metaRead", (6, next_index), 7, "copyLeft", 4, 5, 6, 7],
     )
-    r(["removeAt", INT, INT, PTR], ["raise", "nil"])
-    r(["got", "false", "removeOK", INT, INT, PTR], ["raise", "nil"])
-    r(
-        ["got", "true", "removeOK", INT[:-1], INT],
-        ["compare", (4, next_index), "?", "removable", 4, 5, (5, pos)],
-        after=get_pos,
+    move(
+        ["got", VAL, "copyLeft", VAL, INT, INT[:-1], PTR],
+        ["metaWrite", 2, 6, 7, "removeStep", 4, 5, (6, next_index), 7],
     )
-    r(["sameValue", "removable", INT, INT, PTR], ["got", "nil"])
-    r(
-        ["different", "removable", INT, INT, PTR],
-        ["indexed", "?", "?2", "removed", 3, 4, (4, pos), 5, (5, ptr)],
-        after=[*get_pos, promote("?2"), *get_ptr],
-    )
-    # Store the removed value below the loop's stack.
-    arg, get_arg = register("arg", VAL)
-    r(["got", VAL, "removed", INT, INT, PTR], ["startLeft", (2, arg), 4, 5, 6])
-    r(
-        ["startLeft", INT, INT],
-        ["compare", "?", "?2", "shiftLeft", 2, (2, pos), 3, (3, pos)],
-        after=[*get_pos, promote("?2"), *get_pos],
-    )
-    r(
-        ["different", "shiftLeft", INT, INT[:-1], PTR],
-        [
-            "indexed",
-            "?",
-            "?2",
-            "copiedLeft",
-            3,
-            4,
-            (4, {v: pos[w] for v, w in next_index.items()}),
-            5,
-            (5, ptr),
-        ],
-        after=[*get_pos, promote("?2"), *get_ptr],
-    )
-    r(
-        ["got", VAL, "copiedLeft", INT, INT[:-1], PTR],
-        ["writeIndex", 2, "?", "?2", "startLeft", 4, (5, next_index), (5, pos), 6, (6, ptr)],
-        after=[*get_pos, promote("?2"), *get_ptr],
-    )
-    r(
-        ["sameValue", "shiftLeft", INT, INT, PTR],
-        ["writeIndex", "nil", 4, 5, "read", 5, "shrinkList", 5],
-    )
-    r(
-        ["shrinkList", "table", ENV, INT[1:], PTR],
-        ["replace", "?", "table", 3, (4, prev_index), (5, ptr), "removedValue"],
-        after=get_ptr,
-    )
-    r(["removedValue"], ["got", "?"], after=get_arg)
+    r(["raise", VAL, "removeCount", opt, PTR], ["raise", 2])
+    r(["raise", VAL, "removed", INT, INT, PTR], ["raise", 2])
+    r(["raise", VAL, ["copyLeft", "removeStep"], *frame], ["raise", 2])
 
 
-def range_move(m, register, promote):
-    """Snapshot the source slice on the stack, then commit in index order.
-
-    This preserves values through overlaps, including moves between aliases.
-    Holes overwrite existing destination keys just like explicit nil writes.
+def range_move(m, register, promote, route):
+    """Interleave indexed accesses in the same direction as Lua's tmove.
+    Validate both endpoints before a user metamethod can see any copy.
     """
     from lex import SIGNED
     from runtime import COUNT
 
     r = m.rule
-    bus, get = register("subject", VAL)
-    two = [*get, promote("?2"), *get]
-    up = rename(SIGNED[:-1], SIGNED[1:])
-    down = rename(SIGNED[1:], SIGNED[:-1])
+    move = reorder(m, *register("target", DATA), promote)
+    num = [*SIGNED, *PTR]
+    zero, one = INT[:2]
+    frame = [PTR, num, num, num, PTR]  # dest, target, last, first, source
+    move(["call", COUNT[4], num, num, num, PTR, "table.move"], ["moveSlice", 6, 3, 4, 5, 6])
+    move(["call", COUNT[5], "nil", num, num, num, PTR, "table.move"], ["moveSlice", 7, 4, 5, 6, 7])
+    r(["call", COUNT[5], *frame, "table.move"], ["moveSlice", 3, 4, 5, 6, 7])
     r(
-        ["call", COUNT[4], SIGNED, SIGNED, SIGNED, PTR, "table.move"],
-        ["moveSlice", "?", 3, 4, 5, 6, (6, bus)],
-        after=get,
+        ["call", COUNT[5], [v for v in VAL if v not in ENV], num, num, num, PTR, "table.move"],
+        ["raise", "tableExpected"],
     )
-    r(
-        ["call", COUNT[5], PTR, SIGNED, SIGNED, SIGNED, PTR, "table.move"],
-        ["moveSlice", 3, 4, 5, 6, 7],
+    for n in (4, 5):
+        r(
+            ["call", COUNT[n], *([VAL] * (n - 1)), [g for g in VAL if g not in PTR], "table.move"],
+            ["raise", "tableExpected"],
+        )
+    move(["moveSlice", *frame], ["le", 4, 5, "sliceCheck", 2, 3, 4, 5, 6])
+    r(["got", "false", "sliceCheck", *frame], ["got", 4])
+    move(["got", "true", "sliceCheck", *frame], ["sub", 7, 6, "moveDelta", 4, 5, 6, 7, 8])
+    # last - first can be a wrapped 64-bit value here. With last >= first
+    # a non-positive signed count (delta+1) implies an unrepresentable size.
+    move(["got", num, "moveDelta", *frame], ["add", one, 2, "moveCount", 2, 4, 5, 6, 7, 8])
+    r(["got", num, "moveCount"], ["lt", 2, zero, "moveFits"])
+    r(["got", "false", "moveFits", num, *frame], ["raise", "tooManyMove"])
+    move(["got", "true", "moveFits", num, *frame], ["add", 4, 6, "moveBound", 5, 6, 7, 8, 9])
+    move(["got", num, "moveBound", *frame], ["lt", 5, 2, "moveWrap", 2, 4, 5, 6, 7, 8])
+    r(["got", "true", "moveWrap", num, *frame], ["raise", "moveWrapError"])
+    move(["got", "false", "moveWrap", num, *frame], ["le", 7, 6, "moveBeforeEnd", 4, 5, 6, 7, 8, 9])
+    move(
+        ["got", "true", "moveBeforeEnd", num, *frame],
+        ["lt", 6, 8, "moveAfterStart", 4, 5, 6, 7, 8, 9],
     )
-    r(
-        ["moveSlice", PTR, SIGNED, SIGNED, SIGNED, PTR],
-        ["le", "?", "?2", "sliceCheck", 2, 3, 4, (4, bus), 5, (5, bus), 6, "sliceEnd"],
-        after=two,
+    move(
+        ["got", "true", "moveAfterStart", num, *frame],
+        ["moveAlias", 9, 5, "moveEqual", 4, 5, 6, 7, 8, 9],
     )
-    r(
-        ["got", "false", "sliceCheck", PTR, SIGNED, SIGNED, SIGNED, PTR, "sliceEnd"],
-        ["got", 4],
+    r(["moveAlias", PTR, PTR], ["equal", 2, 3], after=[route])
+    move(
+        ["got", "false", ["moveBeforeEnd", "moveAfterStart", "moveEqual"], num, *frame],
+        ["moveForward", 8, 7, 6, 9, 5],
     )
-    r(["got", "true", "sliceCheck"], ["readSlice"])
-    r(
-        ["readSlice", PTR, SIGNED, SIGNED, SIGNED, PTR],
-        ["indexed", "?", "?2", "sliceCell", 2, 3, 4, (4, bus), 5, 6, (6, bus)],
-        after=two,
-    )
-    r(
-        ["got", VAL, "sliceCell", PTR, SIGNED, SIGNED, SIGNED, PTR],
-        ["saveSlice", (2, bus), 4, 5, 6, 7, 8, "moveField", "?"],
-        after=get,
-    )
-    r(
-        ["saveSlice", PTR, SIGNED, SIGNED, SIGNED],
-        ["compare", "?", "?2", "atStart", 2, 3, 4, (4, bus), 5, (5, bus)],
-        after=two,
-    )
-    r(
-        ["different", "atStart", PTR, SIGNED, SIGNED[1:], SIGNED, PTR],
-        ["readSlice", 3, 4, (5, down), 6, 7],
-    )
-    r(["sameValue", "atStart", PTR, SIGNED, SIGNED, SIGNED, PTR], ["commitSlice", 3, 4])
-    r(
-        ["commitSlice", PTR, SIGNED, "moveField", VAL],
-        ["writeField", "?", 2, 3, (5, bus)],
-        after=get,
-    )
-    r(
-        ["writeField", VAL, PTR, SIGNED, "sliceEnd"],
-        ["writeIndex", 2, "?", 3, "got", 3, (4, bus)],
-        after=get,
-    )
-    r(
-        ["writeField", VAL, PTR, SIGNED[:-1]],
-        ["writeIndex", 2, "?", 3, "commitSlice", 3, (4, up), (4, bus)],
-        after=get,
-    )
+    move(["got", "true", "moveEqual", num, *frame], ["moveBackward", 7, 8, 4, 9, 5])
+    state = [num, num, num, PTR, PTR]  # current, final, target, source, dest
+    for direction, op in [("Forward", "add"), ("Backward", "sub")]:
+
+        def mark(s, direction=direction):
+            return "move" + s + direction
+
+        move([mark(""), *state], ["metaRead", 2, 5, mark("Value"), 2, 3, 4, 5, 6])
+        move(
+            ["got", VAL, mark("Value"), *state],
+            ["metaWrite", 2, 6, 8, mark("Written"), 4, 5, 6, 7, 8],
+        )
+        move([mark("Written"), *state], ["compare", 2, 3, mark("Done"), 2, 3, 4, 5, 6])
+        r(["sameValue", mark("Done"), *state], ["got", 7])
+        r(["different", mark("Done"), num], [op, one, 3, mark("Shift")])
+        move(["got", num, mark("Shift"), num, num], [op, one, 5, mark("Step"), 2, 4])
+        move(["got", num, mark("Step"), num, num], [mark(""), 4, 5, 2])
+        r(["raise", VAL, [mark("Value"), mark("Written")], *state], ["raise", 2])
+    r(["raise", VAL, "moveEqual", num, *frame], ["raise", 2])
 
 
 def enumerate_table(m, register, promote):
@@ -527,11 +567,15 @@ def enumerate_table(m, register, promote):
     for each key may be yielded. Identify it by its unique predecessor,
     even if two writes stored the same value.
     """
-    from runtime import COUNT
+    from runtime import COUNT, RESULTS
 
     r = m.rule
     bus, get = register("subject", [*VAL, *NAMES, *FIELDS])
     r(["call", COUNT[1], PTR, "pairs"], ["received", COUNT[3], "nil", 3, "next"])
+    # As in a normal fixed-arity Lua call, surplus values from a
+    # final expression do not change the first two arguments.
+    for i, c in enumerate(RESULTS[3:], 3):
+        r(["call", c, *[VAL] * (i - 1), PTR, "next"], ["call", COUNT[2], i + 1, i + 2, "next"])
     r(["call", COUNT[1], PTR, "next"], ["read", 3, "pairHead", 3])
     r(["call", COUNT[2], "nil", PTR, "next"], ["read", 4, "pairHead", 4])
     r(["call", COUNT[2], VAL, PTR, "next"], ["indexed", 3, 4, "afterKey", 4])

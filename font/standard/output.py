@@ -129,7 +129,7 @@ def output(m, proj, copy, drop, register, promote):
     # strings at every operator. Numeric conversion is a font substitution.
     r(["print", PTR], ["read", 2, "printed", 2])
     r(
-        ["printed", "identityString", TYPES, INTEGERS, PTR],
+        ["printed", "identityString", VAL, INTEGERS, PTR],
         ["print", 3, char(":"), char(" "), "print", 4],
     )
     r(

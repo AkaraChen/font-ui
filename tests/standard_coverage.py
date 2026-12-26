@@ -21,7 +21,29 @@ from standard import FONT, ROOT, dump, sha, shape, wire
 # as regressions. They never receive credit for an expected interruption.
 # Remove an item from this set as soon as the real assertions succeed.
 OPEN_RANGES = [
-    ("library", "coroutine", 343, 351, 4, "attempt to yield inside a sort comparator"),
+    (
+        "library",
+        "strings",
+        207,
+        207,
+        1,
+        "reload the quoted string containing a newline",
+        [(204, 204), (207, 207)],
+    ),
+    ("library", "strings", 208, 209, 1, "reload adjacent decimal escapes and digits"),
+    ("library", "strings", 217, 217, 1, "decimal fixed precision round trip"),
+    (
+        "library",
+        "strings",
+        225,
+        243,
+        12,
+        "reload quoted values including floats and infinities",
+        [(14, 17), (225, 243)],
+    ),
+    ("library", "strings", 357, 357, 1, "alternate fixed precision form with explicit sign"),
+    ("library", "strings", 359, 359, 1, "general uppercase float conversion"),
+    ("library", "strings", 366, 367, 2, "exponent alignment and leading zeroes"),
     ("library", "gc", 12, 18, 4, "mode switching and returned previous mode"),
     *(
         ("library", "math", n, n, 1, "remainder with math.pi and an exact decimal divisor")
@@ -129,6 +151,221 @@ SYNTAX_RANGES = [
 ]
 
 RANGES = [
+    (
+        "library",
+        "strings",
+        255,
+        259,
+        3,
+        "fallback name and invalid tostring results",
+        [(14, 17), (252, 259)],
+    ),
+    ("library", "strings", 222, 223, 1, "quote a long string containing percent signs"),
+    (
+        "language",
+        "vararg",
+        114,
+        117,
+        3,
+        "thirty values including holes from a named argument table",
+        [(104, 117), (134, 134)],
+    ),
+    ("language", "vararg", 122, 124, 1, "expand ten thousand nil results after a prefix"),
+    ("library", "coroutine", 343, 351, 4, "attempt to yield inside a sort comparator"),
+    ("library", "sort", 50, 50, 1, "reject extra arguments to insert", [(10, 13), (50, 50)]),
+    ("library", "sort", 76, 85, 1, "unpack through the numeric type's length and index methods"),
+    (
+        "library",
+        "sort",
+        88,
+        114,
+        15,
+        "empty and huge return intervals, integer endpoints and holes",
+        [(6, 7), (10, 13), (47, 47), (88, 114)],
+    ),
+    (
+        "library",
+        "sort",
+        116,
+        120,
+        2,
+        "reject a noninteger length in insert",
+        [(10, 13), (116, 120)],
+    ),
+    ("library", "sort", 137, 137, 1, "reject an invalid source for move", [(10, 13), (137, 137)]),
+    *(
+        ("library", "sort", a, b, count, label, [(6, 7), (139, 142), (a, b)])
+        for a, b, count, label in [
+            (171, 173, 6, "copy the last three integer keys"),
+            (175, 177, 6, "copy the first three integer keys"),
+            (179, 180, 4, "copy to the upper signed limit"),
+            (182, 183, 4, "copy from the upper limit to the lower limit"),
+            (185, 186, 4, "copy from the lower limit to the upper limit"),
+            (188, 203, 22, "read and write methods, formatting and interrupted copy"),
+        ]
+    ),
+    (
+        "library",
+        "sort",
+        206,
+        223,
+        6,
+        "first reads and writes in huge, interrupted moves",
+        [(6, 7), (206, 223)],
+    ),
+    (
+        "library",
+        "sort",
+        225,
+        228,
+        4,
+        "reject overlong source spans",
+        [(6, 7), (10, 13), (225, 228)],
+    ),
+    ("library", "sort", 229, 231, 3, "reject destination overflow", [(6, 7), (10, 13), (229, 231)]),
+    (
+        "library",
+        "sort",
+        238,
+        242,
+        2,
+        "negative and excessive array lengths",
+        [(6, 6), (10, 13), (238, 242)],
+    ),
+    # Three checkerror calls. The additional assert calls in the comparator
+    # depend on the sorting algorithm. Pin our call count for regressions.
+    ("library", "sort", 245, 252, 9, "inconsistent order on three arrays", [(10, 13), (245, 252)]),
+    ("library", "sort", 255, 266, 11, "sort month names and verify each neighboring pair"),
+    ("library", "sort", 328, 328, 0, "bare table argument and empty sequence"),
+    (
+        "library",
+        "sort",
+        335,
+        337,
+        5,
+        "sort strings containing zero and high bytes",
+        [(255, 260), (335, 337)],
+    ),
+    *(
+        ("library", "strings", n, n, 1, topic)
+        for n, topic in [
+            (212, "empty format string"),
+            (215, "embedded zero bytes in format text"),
+            (245, "zero bytes in both format text and argument"),
+            (249, "nil and boolean string conversion"),
+        ]
+    ),
+    (
+        "language",
+        "vararg",
+        104,
+        120,
+        2,
+        "raw integer slots after mutating a named argument table",
+        [(104, 112), (119, 120), (134, 134)],
+    ),
+    (
+        "language",
+        "vararg",
+        126,
+        133,
+        4,
+        "reject a negative, overflowing or noninteger argument count",
+        [(122, 122), (126, 133)],
+    ),
+    (
+        "library",
+        "nextvar",
+        608,
+        637,
+        32,
+        "all array operations through a virtual table",
+        [(608, 637), (652, 652)],
+    ),
+    (
+        "library",
+        "nextvar",
+        639,
+        644,
+        33,
+        "new keys trigger exactly ten writes",
+        [(608, 628), (631, 631), (639, 644), (652, 652)],
+    ),
+    (
+        "library",
+        "nextvar",
+        647,
+        650,
+        1,
+        "join using computed indices and length",
+        [(608, 608), (631, 631), (647, 652)],
+    ),
+    ("library", "nextvar", 655, 662, 1, "insert wraps at the signed upper bound"),
+    (
+        "library",
+        "strings",
+        170,
+        176,
+        6,
+        "pointer formatting of values without identities, tables, functions and threads",
+    ),
+    (
+        "library",
+        "strings",
+        179,
+        185,
+        6,
+        "pointer equality and left and right justification",
+        [(170, 170), (179, 185)],
+    ),
+    *(
+        ("library", "strings", first, last, 1, what, [(161, 163), (first, last)])
+        for first, last, what in [
+            (187, 190, "two table identities"),
+            (192, 196, "interning equal short strings"),
+            (198, 201, "distinct long strings"),
+        ]
+    ),
+    ("library", "strings", 204, 205, 1, "quote, newline, backslash and high bytes"),
+    ("library", "strings", 206, 206, 1, "quote a zero byte at the end of a string"),
+    ("library", "strings", 210, 211, 1, "high bytes, characters and hex digits around zero bytes"),
+    ("library", "strings", 213, 214, 1, "alignment flags on repeated character conversions"),
+    (
+        "library",
+        "strings",
+        216,
+        216,
+        1,
+        "literal percent followed by a decimal and a zero padded field",
+    ),
+    ("library", "strings", 218, 218, 1, "long left aligned string field"),
+    ("library", "strings", 220, 221, 1, "truncate a long run of percent signs"),
+    (
+        "library",
+        "strings",
+        242,
+        242,
+        1,
+        "tables have no quoted literal form",
+        [(14, 17), (242, 242)],
+    ),
+    ("library", "strings", 246, 246, 1, "reject embedded zero with width", [(14, 17), (246, 246)]),
+    ("library", "strings", 250, 251, 2, "clip boolean string representations"),
+    ("library", "strings", 262, 266, 5, "signed padding and upper-case hexadecimal"),
+    ("library", "strings", 290, 313, 17, "format 32- and 64-bit limits, exact floats and shifts"),
+    ("library", "strings", 351, 356, 6, "alternate forms, alignment, sign and integer precision"),
+    ("library", "strings", 358, 358, 1, "left aligned character"),
+    ("library", "strings", 360, 361, 2, "zero and empty precision"),
+    (
+        "library",
+        "strings",
+        372,
+        391,
+        15,
+        "malformed and oversized conversions, argument and modifier errors",
+        [(14, 17), (372, 391)],
+    ),
+    ("library", "strings", 401, 403, 3, "empty tables and a separator containing a zero byte"),
     ("library", "errors", 645, 659, 4, "non-string error objects through pcall and xpcall"),
     ("library", "coroutine", 371, 380, 2, "resume and transform a table error through xpcall"),
     ("library", "coroutine", 74, 84, 21, "yield in a nested tail call and supply resume arguments"),
@@ -1120,7 +1357,7 @@ def run_probe(case):
     name, origin, src, count, topic = case
     (ROOT / "chunks" / (name + ".lua")).write_bytes(src)
     attempts = []
-    for fuel in (0, 8192, 16384, 32768, 65536):
+    for fuel in (0, 8192, 16384, 32768, 65536, 131072):
         data = wire(src, None, fuel) if fuel else src
         try:
             d = shape(data, lua_bytes=len(src))
