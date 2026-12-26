@@ -5,7 +5,7 @@ const cp = String.fromCharCode
 const more = Symbol('more')
 const advance = 1, stretch = 2
 
-export function decode(stream) {
+export function decode(stream, property) {
   let i = 0
   function read() {
     if (i === stream.length) throw more
@@ -33,6 +33,7 @@ export function decode(stream) {
             case 9: node.ink = read(); break
             case 10: node.key = cp(read()); break
             case 11: node.label = string(); break
+            case 13: case 14: property(node, read(), tag === 13 ? string() : read()); break
             default: node.children.push(box(tag))
           }
         }
@@ -64,7 +65,7 @@ export function decode(stream) {
 // An ink handle selects a list of native glyph placements in the same
 // font. The extent fields pin each edge to the near or far edge of the
 // measured span. Zero advance terminates the list.
-function placeInk(ctx, { ink, parameter, x, y, w, h }) {
+export function placeInk(ctx, { ink, parameter, x, y, w, h }) {
   const edge = (v, span) => v < 64 ? v : span - (v - 64)
   for (let i = 0; i < 128; i++) {
     const m = ctx.measureText(cp(0xe500 + i, 0xe600 + parameter, 0xe700 + ink))

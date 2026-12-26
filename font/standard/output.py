@@ -1,6 +1,7 @@
 """Traverse immutable layout records and emit a flat stream of glyphs.
 No arithmetic, bindings or instructions leave the font."""
 
+from controls import PROPERTIES
 from display import OUT, text_metrics
 from lex import CHAR, COLORS, KEY, KEYS, LIT, NUM, STYLES
 from machine import rename
@@ -59,6 +60,11 @@ def output(m, proj, copy, drop):
     r(["attr", KEY, "onClick"], [bit["onClick"], (2, keys)])
     r(["attr", VAL, "label"], [bit["label"], "print", 2, "break"])
     r(["break"], [bit["break"]])
+    for i, prop in enumerate(PROPERTIES):
+        if prop in ("outline", "shadow", "swatch", "stroke"):
+            r(["attr", COLORS, prop], [OUT[14], OUT[i], (2, fill)])
+            continue
+        r(["attr", VAL, prop], [OUT[13], OUT[i], "print", 2, "break"])
     # Delayed concatenation preserves left/right order without copying
     # strings at every operator. Numeric conversion is a font substitution.
     r(["print", PTR], ["read", 2, "printed", 2])

@@ -90,6 +90,9 @@ def display(a):
         repeat=1,
     )
     glyphs(a, add)
+    from strip import strip
+
+    strip(a, OUT, add)
 
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "shaper"))
@@ -106,13 +109,16 @@ def glyphs(a, add):
     # intrinsic COLR/CPAL. The host never selects a colour or a corner.
     def paint(cp, name, outline, color, advance=0):
         a.cmap[cp] = add(name, advance, outline)
-        a.colors[name] = ui.COLORS[color]
+        a.colors[name] = ui.COLORS["muted" if color == "mutedPaint" else color]
 
     for i, style in enumerate(STYLES):
         size, weight, color, _, tracking = ui.STYLES[style]
         for c in range(32, 127):
             glyph, width = ui.lettering(c, size, weight, tracking)
             paint(0xE000 + 128 * i + c, f"{style}.{c}", glyph, color, width)
+
+    for i, (name, color, outline) in enumerate(ui.symbols()):
+        paint(0xE4C0 + i, "icon." + name, outline, color, 256)
 
     # A second, much shorter native run requests one placement at a time.
     # Return a glyph address in the advance, and its four edge constraints
@@ -133,7 +139,7 @@ def glyphs(a, add):
     for i, color in enumerate(COLORS):
         row = []
         for j in range(5):
-            address = 1024 + 5 * i + j
+            address = 1152 + 5 * i + j
             if j == 0:
                 outline = ui.tile(unit, unit)
             else:

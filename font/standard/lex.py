@@ -4,6 +4,7 @@ the terminator. Keep literal bytes beside the program for later copying."""
 import itertools
 from string import ascii_letters, digits
 
+from controls import PROPERTIES
 from machine import bank, rename
 from ot import seq
 
@@ -17,9 +18,9 @@ CHAR = bank("char", 95)
 KEY = ["chr" + str(ord(c)) for c in KEYS]
 NUM = bank("num", 128)
 BUILTINS = ["Row", "Column", "Space", "Text", "Action", "tostring"]
-FIELDS = ["padding", "gap", "radius", "fill", "onClick", "label"]
-STYLES = ["body", "medium", "large", "small", "muted", "title"]
-COLORS = ["tint", "panel", "paper", "shade"]
+FIELDS = ["padding", "gap", "radius", "fill", "onClick", "label", *PROPERTIES]
+STYLES = ["body", "medium", "large", "small", "muted", "title", "brand", "inverse", "badge"]
+COLORS = ["tint", "panel", "paper", "shade", "ink", "border", "accent", "graphite", "silver", "mutedPaint"]
 WORDS = (
     ["local", "function", "return", "end", "global", "const", "if", "then", "else"]
     + BUILTINS
