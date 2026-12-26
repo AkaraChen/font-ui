@@ -79,6 +79,7 @@ def integral_float(m, register):
     # exact, even when they require more than 53 significant bits.
     for op in relations:
         r(["decimalHead", "decimalValue", Z, PTR, PTR, numbers, op], [op, 4, 6])
+        r(["decimalTail", "decimalValue", Z, PTR, Z, SIGNED, op], [op, 4, 6])
         r(["wordKind", "decimalValue", Z, numbers, "wideLhs", op], ["expandBits", 4, "wideLhs", op])
     r(["wordKind", "decimalValue", Z, numbers, "wideRhs", PTR, "mul"], ["mul", 4, 6, "asFloat"])
     r(["wordKind", "decimalValue", Z, numbers, "wideRhs", PTR, "sub"], ["sub", 4, 6, "asFloat"])

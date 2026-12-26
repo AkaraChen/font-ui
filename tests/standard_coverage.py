@@ -21,6 +21,30 @@ from standard import FONT, ROOT, dump, sha, shape, wire
 # as regressions. They never receive credit for an expected interruption.
 # Remove an item from this set as soon as the real assertions succeed.
 OPEN_RANGES = [
+    ("library", "literals", 11, 15, 2, "load a chunk with whitespace and a NUL in a string"),
+    ("library", "literals", 125, 130, 512, "identify letters and continuation bytes with load"),
+    (
+        "library",
+        "literals",
+        135,
+        144,
+        2,
+        "load generated 15001-byte names and capture both",
+        [(11, 11), (135, 144)],
+    ),
+    (
+        "library",
+        "literals",
+        167,
+        170,
+        2,
+        "compile and run a nested long-bracket literal",
+        [(161, 161), (167, 170)],
+    ),
+    ("library", "literals", 282, 295, 256, "generated four-byte strings in bracketed load inputs"),
+    ("library", "literals", 326, 328, 2, "string.format %q and load round trip"),
+    ("library", "literals", 336, 343, 3, "load diagnostics for malformed numerals"),
+    ("library", "math", 545, 545, 1, "signed scientific conversion to a large float"),
     ("language", "locals", 44, 48, 1, "local in a dynamically loaded chunk"),
     (
         "library",
@@ -93,6 +117,11 @@ OPEN_RANGES = [
     ("library", "math", 681, 681, 1, "logarithm change of base", [(23, 30), (72, 80), (681, 681)]),
 ]
 RANGES = [
+    ("library", "literals", 22, 22, 1, "match escaped control characters"),
+    ("library", "literals", 161, 164, 1, "find embedded quotes in long string"),
+    ("library", "literals", 172, 201, 3, "long string length and 40-byte prefix comparison"),
+    ("language", "math", 536, 536, 1, "wide integer subtraction and scaled fraction"),
+    ("library", "math", 538, 539, 1, "tonumber on a wide integer and a signed exponent"),
     ("language", "goto", 168, 193, 1, "jump across nested blocks and collect six closures"),
     ("language", "nextvar", 797, 798, 0, "empty ranges beyond both signed endpoints"),
     ("language", "nextvar", 719, 734, 12, "integer and floating bounds at either side of one"),
@@ -1081,6 +1110,48 @@ def observe(workers=1):
         spans = context[0] if context else [(first, last)]
         src = b"".join(excerpt(file, a, b) for a, b in spans)
         probe(file, first, {"category": category, "ranges": spans}, src, count, topic)
+    # Recover the exact load inputs from pinned byte spans. The two
+    # helpers prepend a literal "return ". Decode only the documented
+    # escapes in their quoted arguments. These probes test rejection,
+    # not load's runtime result or the formatting of its error message.
+    for n, cause in [
+        *((n, "string") for n in range(116, 123)),
+        (315, "number"),
+        (332, "string"),
+        (333, "escape"),
+        (341, "operand"),
+        (342, "number"),
+        (343, "number"),
+    ]:
+        raw = excerpt("literals", n, n)
+        begin, end = (b"[[", b"]]") if n == 122 else (b'"', b'"')
+        i = raw.index(begin) + len(begin)
+        j = raw.index(end, i)
+        payload = raw[i:j]
+        spans = [(n, n)]
+        parts = [[n, i, j]]
+        if n in (120, 121, 332, 333):
+            payload = payload.replace(rb"\n", b"\n").replace(rb"\\", b"\\")
+        if n <= 122 or n >= 341:
+            line = 83 if n <= 122 else 337
+            helper = excerpt("literals", line, line)
+            at = helper.index(b"return ")
+            payload = helper[at : at + 7] + payload
+            spans.insert(0, (line, line))
+            parts.insert(0, [line, at, at + 7])
+        probe(
+            "literals",
+            n,
+            {
+                "category": "reject",
+                "ranges": spans,
+                "source_spans": parts,
+                "diagnostics": ["syntax.error." + cause],
+            },
+            payload,
+            0,
+            "load payload rejected with " + cause + " diagnostic",
+        )
     # Lexical errors from the test helper's long bracket payloads.
     # Require an actual lexical diagnostic. A bare string statement
     # being rejected by the parser would give a false positive here.

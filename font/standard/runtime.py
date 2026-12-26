@@ -40,7 +40,7 @@ from lex import (
 from machine import bank, rename
 from patterns import ERRORS, PATTERN_DATA, patterns
 
-PTR = bank("p", 960)
+PTR = bank("p", 1024)
 ENV = ["nil", *PTR]
 PREC = {
     "bitOr": 1,
@@ -372,7 +372,7 @@ def runtime(m):
         (["H", p], [(0, a.context([(["H", tag], [(1, choose)])], visible=["H", t]))])
         for p, t in zip(PTR, tag)
     ]
-    address_group = 16
+    address_group = 48
     indirect = proj(
         [
             (["H", PTR[i : i + address_group]], [(0, proj(selectors[i : i + address_group], PTR))])
@@ -947,7 +947,9 @@ def runtime(m):
     shift_sequence(m, register, promote)
 
     concatenate(m, register, promote)
-    r(["got", INTEGERS, "multiplyLength", INTEGERS], ["mul", 2, 4])
+    r(["got", [*INTEGERS, *PTR], "byteCarry"], ["add", 2, INTEGERS[-1], "lastByte"])
+    r(["got", [*INTEGERS, *PTR], "lastByte"], ["add", 2, INTEGERS[1]])
+    r(["got", [*INTEGERS, *PTR], "multiplyLength", INTEGERS], ["mul", 2, 4])
     r(["got", PTR, "bareArg"], ["call", COUNT[1], 2])
     r(
         ["got", "nil", "lastIndex", INTEGERS[1:], PTR],

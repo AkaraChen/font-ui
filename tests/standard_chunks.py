@@ -394,6 +394,58 @@ def matrix():
     )
     check("fraction-extra", "assert(0.0000001>0 and 0<0.0000001 and 0.999999999>0.999)", 1)
     check("fraction-wrong-order", "assert(0.12301>=0.1231)", 0, status=FAILED)
+    check(
+        "scientific-integral-order",
+        "assert(1e4>1e3 and 1e3<1e4 and 1e3<=1e4 and 1e4>=1e3)",
+        1,
+        fuel=8192,
+    )
+    check("scientific-integral-wrong", "assert(1e4<1e3)", 0, status=FAILED)
+    for i, malformed in enumerate(
+        [
+            "3..9",
+            "2.0.",
+            ".2.3",
+            "1.200001.3",
+            "1e+abc",
+            "23e",
+            "0x",
+            "0x.Prof",
+            "0x2aP-",
+            "0xFez",
+            "2xyz",
+            "9_12",
+            "24.5e2.0",
+            "24.5e2x",
+            "1.and",
+        ]
+    ):
+        check(
+            "malformed-numeral-" + str(i),
+            f"if false then local x={malformed} end",
+            0,
+            "syntax.error.number",
+            REJECTED,
+        )
+    check(
+        "numeral-boundaries",
+        'local foo12e3=0xE+1 local p1="2.4.5" -- 1p-\nassert(foo12e3==15 and #p1==5 and .5==0.5 and 1.e2==100.0)',
+        1,
+        fuel=8192,
+    )
+    check("numeral-name", "local k23x0=0x7f local z_02=1e+2 assert(k23x0-z_02==27)", 1, fuel=8192)
+    # Cross the single-glyph counter boundary in both directions. Use
+    # raw literals so that the repetition fast path cannot answer these.
+    for n in (1279, 1280, 1281, 2560):
+        payload = "ac" * (n // 2) + "d" * (n % 2)
+        check(f"literal-size-{n}", f'assert(#"{payload}"=={n})', 1, fuel=32768)
+    check(
+        "literal-size-wrong",
+        'assert(string.len("' + "q" * 1280 + '")==1279)',
+        0,
+        status=FAILED,
+        fuel=32768,
+    )
     check("scientific-integral", "assert(1e4==10000 and 1e6+1==1000001)", 1, fuel=8192)
     check("ratio-compare", "assert(1/3==2/6 and 2/3~=1/3)", 1)
     check("wrong-ratio", "assert(1/3==1/2)", 0, status=FAILED)

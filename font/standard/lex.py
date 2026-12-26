@@ -492,6 +492,71 @@ def lex(a):
     # Isolate whole identifiers before forming keyword ligatures.
     first = [raw[c] for c in ascii_letters + "_"]
     nums = [raw[c] for c in digits]
+    # Keep the byte boundaries until we have validated the entire
+    # numeral. Spaces, comments and string bodies break the scan. A
+    # digit in an identifier is never the start of a number.
+    point = raw["."]
+
+    def scan(name, chars):
+        markers = bank("scan." + name, len(chars))
+        restore.update(rename(markers, chars))
+        return markers, [(0, a.change(rename(chars, markers)))]
+
+    restore = {}
+    hex_digits = [*nums, *(raw[c] for c in "abcdefABCDEF")]
+    x, e, p, sign = [[raw[c] for c in group] for group in ("xX", "eE", "pP", "+-")]
+    zero, start_zero = scan("zero", [nums[0]])
+    integer, decimal_digit = scan("integer", nums)
+    fraction, fractional_digit = scan("fraction", [point, *nums])
+    prefix, hex_prefix = scan("hex", x)
+    whole, hex_digit = scan("whole", hex_digits)
+    leading, hex_point = scan("point", [point])
+    suffix, hex_fraction = scan("suffix", [point, *hex_digits])
+    exponent, start_exp = scan("exponent", [*e, *p])
+    exp_sign, polarity = scan("sign", sign)
+    power, exp_digit = scan("power", nums)
+    decimal = [*zero, *integer]
+    mantissa = [*whole, *suffix]
+    pending = [*exponent, *exp_sign]
+    active = [*decimal, *fraction, *prefix, *leading, *mantissa, *pending, *power]
+    invalid = "badNumber"
+    adjacent = [*first, *nums, point]
+    once(
+        [
+            ([nums], [], [[*first, *nums]], []),
+            ([x], hex_prefix, [zero], []),
+            ([hex_digits], hex_digit, [[*prefix, *whole]], []),
+            ([point], hex_point, [prefix], []),
+            ([point], hex_fraction, [whole], []),
+            ([hex_digits], hex_fraction, [[*leading, *suffix]], []),
+            ([p], start_exp, [mantissa], []),
+            ([nums], decimal_digit, [decimal], []),
+            ([point], fractional_digit, [decimal], []),
+            ([nums], fractional_digit, [fraction], []),
+            ([e], start_exp, [[*decimal, *fraction]], []),
+            ([sign], polarity, [exponent], []),
+            ([nums], exp_digit, [[*pending, *power]], []),
+            ([adjacent], [(0, sub(adjacent, invalid))], [active], []),
+            ([point], [], [point], []),
+            ([point], fractional_digit, [], [nums]),
+            ([nums[0]], start_zero),
+            ([nums], decimal_digit),
+        ]
+    )
+    partial = [*prefix, *leading, *pending]
+    once(
+        [
+            ([prefix], [], [], [[*whole, *leading]]),
+            ([leading], [], [], [suffix]),
+            ([exponent], [], [], [exp_sign]),
+            ([pending], [], [], [power]),
+            ([partial], [(0, sub(partial, invalid))]),
+        ]
+    )
+    once(
+        [(["boot", invalid], [(0, sub("boot", "syntax.error.number"))])], visible=["boot", invalid]
+    )
+    change(restore)
     tail = bank("tail", len(first + nums))
     once([([first + nums], [(0, a.change(rename(first + nums, tail)))], [[*first, *tail]], [])])
     last = a.change({v: [v, "period"] for v in first + tail})
@@ -539,7 +604,9 @@ def lex(a):
     # A sign belongs to the exponent only with following digits.
     # Both exponent tokens and fractional groups are transient. Consume
     # the exponent bank before reusing those glyph IDs for fractions.
-    fractions = bank("fraction", 1000)
+    # All temporary groups have been lowered before the heap starts.
+    # The selection alphabet can therefore serve both passes.
+    fractions = bank("selected", 1000)
     es = [raw["e"], raw["E"]]
     once([([es], [(0, sub(es, "numericE"))], back, []) for back in [[nums], [raw["."], nums]]])
     a.join(

@@ -49,6 +49,10 @@ def library(m, register, text, read_text, promote):
     r(["countBytes", STRINGLIKE], ["print", 2, text["close"], "countNext", ZERO])
     r(["countNext"], ["countByte", "?"], after=read_text)
     r(["countByte", BYTES, UINT[:-1]], ["countNext", (3, inc)])
+    # At the boundary, defer a carry until the text port has drained.
+    # This leaves short lengths on their existing fast path. Multiple
+    # carries feed the same wide integer adder as Lua expressions.
+    r(["countByte", BYTES, UINT[-1]], ["countNext", ZERO, "byteCarry"])
     r(["countByte", "close", UINT], ["got", 3])
 
     # Length and extraction are separate walks. Normalize a relative
