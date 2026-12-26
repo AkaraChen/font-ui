@@ -39,9 +39,126 @@ def numbers(m, take, register, look, promote):
         register("target", PTR)[1],
     )
     look(["post", "decimalPart", PTR], ["decimalTailLiteral", 3], [take])
+    # Only a final group of zeroes is redundant. Intervening zeros
+    # determine the place value of all following groups.
+    look(["decimalTailLiteral", ZERO, PTR], ["zeroTail", 3], [take])
+    r(["zeroTail", "decimalPart", PTR], ["new", "longFraction", ZERO, 3, "got"])
+    r(["zeroTail", TOKENS, PTR], ["got", 3, "asFloat"])
     r(["decimalTailLiteral", UINT[:1000], PTR], ["new", "longFraction", 2, 3, "got"], [take])
     r(["classOf", "longFraction", UINT, PTR], ["got", "kind.number"])
     r(["numberType", "longFraction", UINT, PTR], ["got", "kind.float"])
+    # Read a hexadecimal significand and apply the net binary shift
+    # once. Even an exact integral result has Lua float subtype.
+    base = [*UINT, *PTR]
+    shift = ["binaryUp", "binaryDown"]
+    look(["post", "binaryPlaces", base], ["binaryOffset", 3], [take])
+    look(["binaryOffset", UINT, base], ["binarySuffix", (2, inverse), 3], [take])
+    look(["post", shift, base], ["binaryPower", 2, ZERO, 3], [take])
+    look(["binarySuffix", shift, SIGNED, base], ["binaryPower", 2, 3, 4], [take])
+    r(["binarySuffix", TOKENS, SIGNED, base], ["got", 3, "binaryScale", 4])
+    r(["binaryPower", UINT, "binaryUp", SIGNED, base], ["add", 2, 4, "binaryScale", 5], [take])
+    r(
+        ["binaryPower", UINT, "binaryDown", SIGNED, base],
+        ["add", (2, inverse), 4, "binaryScale", 5],
+        [take],
+    )
+    r(["got", SIGNED, "binaryScale", ZERO], ["got", ZERO, "asFloat"])
+    r(["got", ZERO, "binaryScale", base], ["got", 4, "asFloat"])
+    r(["got", UINT[1:53], "binaryScale", UINT], ["shl", 2, 4, "asFloat"])
+    r(["got", UINT[1:12], "binaryScale", PTR], ["shl", 2, 4, "asFloat"])
+    r(["got", UINT[1024:], "binaryScale", base], ["got", "positiveInfinity"])
+    r(["got", SIGNED[: len(UINT) - 1 - 1126], "binaryScale", base], ["got", ZERO, "asFloat"])
+    r(["got", UINT[53:], "binaryScale", UINT[1]], ["integerPower", 2, UINT[2], "asFloat"])
+    divisors = {VALUES[-n]: UINT[1 << n] for n in range(1, 11)}
+    r(["got", list(divisors), "binaryScale", UINT], ["divide", (2, divisors), 4, "asFloat"])
+    # A wide significand may still have an exact integral quotient.
+    # Inspect the low bit before shifting so non-integral results never
+    # silently round toward zero. Stop when precision is exhausted.
+    from words32 import D
+
+    bus, fetch_base = register("subject", base)
+    negatives = SIGNED[: -len(UINT)]
+    closer = {VALUES[-n]: VALUES[1 - n] for n in range(1, len(UINT))}
+    r(
+        ["got", negatives, "binaryScale", PTR],
+        ["expandBits", "?", "binaryHalve", 2, (4, bus)],
+        after=fetch_base,
+    )
+    r(
+        ["bits", D[::2], *[D] * 10, "binaryHalve", negatives],
+        ["bits", *range(2, 13), "shiftBits", UINT[1], "shr", "binaryAgain", (14, closer)],
+    )
+    sign_bus, get_sign = register("target", SIGNED)
+    r(
+        ["got", base, "binaryAgain", SIGNED],
+        ["got", "?", "binaryScale", 2, (4, sign_bus)],
+        after=get_sign,
+    )
+    # Keep odd non-integral significands in a normalized binary record.
+    # Significands have at most 52 bits, hence the retained scale range
+    # never crosses into subnormal values.
+    dyadic = "dyadic"
+    scales = [VALUES[-i] for i in range(1, 1023)]
+    integers = [*PTR, *SIGNED]
+    transfer, collect = register("subject", integers)
+    r(
+        ["got", scales, "binaryScale", UINT[2::2]],
+        ["got", (2, closer), "binaryScale", (4, dict(zip(UINT[::2], UINT)))],
+    )
+    r(
+        ["got", scales, "binaryScale", UINT[1::2]],
+        ["new", dyadic, "?", 2, "got", (4, transfer)],
+        after=collect,
+    )
+    r(
+        ["bits", D[1::2], *[D] * 10, "binaryHalve", scales],
+        ["packLong", *range(2, 13), "keepDyadic", 14],
+    )
+    r(["got", integers, "keepDyadic", scales], ["new", dyadic, 2, 4, "got"])
+    r(["numberType", dyadic, integers, scales], ["got", "kind.float"])
+    r(["classOf", dyadic, integers, scales], ["got", "kind.number"])
+    r(["mathDecimal", dyadic, integers, scales, "math.tointeger"], ["got", "nil"])
+    r(["negNumber", dyadic, integers, scales], ["sub", 3, ZERO, "keepDyadic", 4])
+    # Unlike a general ratio, the odd coefficient and its scale form
+    # a unique pair. No cross product can overflow during comparison.
+    r(
+        ["classify", dyadic, integers, scales, PTR, PTR],
+        ["read", "?", "ratioRight", 3, 4, (6, transfer)],
+        after=collect,
+    )
+    r(
+        ["ratioRight", dyadic, integers, scales, integers, scales],
+        ["compare", 3, "?", "matchScale", 4, (5, transfer), 6],
+        after=collect,
+    )
+    r(["sameValue", "matchScale", scales, scales], ["compare", 3, 4])
+    r(["different", "matchScale", scales, scales], ["different"])
+    # Align a small integer with the fractional bits. The largest
+    # supported sum fits in exactly 53 significant bits.
+    align = scales[:41]
+    for op in ["add", "sub"]:
+        r(
+            ["decimalOp", dyadic, integers, align, SIGNED, op],
+            [
+                "shl",
+                "?",
+                "?2",
+                "alignedBinary",
+                3,
+                (4, {g: transfer[inverse[g]] for g in align}),
+                4,
+                (5, transfer),
+                op,
+            ],
+            after=[*collect, promote("?2"), *collect],
+        )
+        r(
+            ["got", integers, "alignedBinary", integers, align, op],
+            [op, "?", 2, (4, transfer), "keepDyadic", 5],
+            after=collect,
+        )
+    r(["got", [*SIGNED, *PTR], "binaryScale", base], ["binaryPrecision", 2, 4])
+    r(["post", "hexPrecision", base], ["binaryPrecision", 3])
     for mode in ("scaleUp", "scaleDown"):
         look(["post", mode, UINT], ["exponent", ZERO, 3, mode], [take])
         r(["post", mode, PTR], ["read", 3, "floatingBase", mode], [take])
@@ -352,6 +469,22 @@ def numbers(m, take, register, look, promote):
         [(3, value), "add", 4, (5, inverse), "normalizeDecimal", "?"],
         after=get_value,
     )
+    # Integer remainder already has the divisor's sign. When the
+    # whole part divides exactly and the fraction points the other
+    # way, start from one divisor and borrow a unit to normalize.
+    nonzero = [*UINT[1:], *negative]
+    r(
+        ["decimalLeftOp", "decimalValue", nonzero, SIGNED, nonzero, "mod"],
+        [(3, value), "mod", "?2", 4, "fractionRem", "?", (5, value), 5],
+        after=[*get_value, promote("?2"), *get_value],
+    )
+    for left, right in [(negative, UINT[1:]), (UINT[1:], negative)]:
+        r(
+            ["got", ZERO, "fractionRem", left, right],
+            ["got", "?", "normalizeDecimal", 4, (5, value)],
+            after=get_value,
+        )
+    r(["got", SIGNED, "fractionRem", nonzero, nonzero], ["got", 2, "normalizeDecimal", 4])
     for sign, whole in [(1, UINT[1:]), (-1, negative)]:
         borrow = {VALUES[-sign * i]: VALUES[sign * (1000 - i)] for i in range(1, 1000)}
         adjust = {VALUES[sign * i]: VALUES[sign * (i - 1)] for i in range(1, len(UINT))}
@@ -423,13 +556,13 @@ def numbers(m, take, register, look, promote):
     for truth, j in [("true", 6), ("false", 5)]:
         r(["got", truth, "choose", COUNT, comparable, comparable], ["call", 4, j])
 
-    save, fetch = register("limit", SIGNED)
+    save, fetch = register("limit", [*SIGNED, *PTR])
     r(
-        ["got", SIGNED, "otherProduct", SIGNED, SIGNED],
+        ["got", [*SIGNED, *PTR], "otherProduct", SIGNED, SIGNED],
         [(2, save), "mul", 4, 5, "compareProduct", "?"],
         after=fetch,
     )
-    r(["got", SIGNED, "compareProduct", SIGNED], ["compare", 2, 4])
+    r(["got", [*SIGNED, *PTR], "compareProduct", [*SIGNED, *PTR]], ["compare", 2, 4])
     # Work with magnitudes. For opposite signs a non-zero remainder
     # requires the next lower quotient. Lua's remainder follows the divisor.
     r(["call", COUNT[2], ZERO, SIGNED, "math.fmod"], ["raise", "zeroDivideError"])
@@ -503,13 +636,15 @@ def numbers(m, take, register, look, promote):
     r(["got", UINT, "numerator", UINT], ["add", 2, 4, "saveFraction"])
     r(["got", UINT, "saveFraction", UINT, "up"], ["new", "ratio", 2, 4, "got"])
     r(["got", UINT, "saveFraction", UINT, "down"], ["new", "ratio", (2, inverse), 4, "got"])
+    r(["negNumber", "ratio", SIGNED, UINT], ["new", "ratio", (3, inverse), 4, "got"])
     r(["classOf", "ratio", SIGNED, UINT], ["got", "kind.number"])
     r(["numberType", "ratio", SIGNED, UINT], ["got", "kind.float"])
-    r(
-        ["decimalOp", "ratio", SIGNED, UINT, SIGNED, "add"],
-        ["mul", "?", "?2", "addNumerator", 3, 4, (4, save), (5, save)],
-        after=[*fetch, promote("?2"), *fetch],
-    )
+    for side in ("decimalOp", "decimalLeftOp"):
+        r(
+            [side, "ratio", SIGNED, UINT, SIGNED, "add"],
+            ["mul", "?", "?2", "addNumerator", 3, 4, (4, save), (5, save)],
+            after=[*fetch, promote("?2"), *fetch],
+        )
     r(["got", SIGNED, "addNumerator", SIGNED], ["add", 2, 4, "fractionSum"])
     r(["got", SIGNED, "fractionSum", UINT], ["new", "ratio", 2, 4, "got"])
     r(["divided", ZERO, UINT, UINT, "mod", ["up", "down"], signs], ["got", ZERO])
@@ -523,6 +658,10 @@ def numbers(m, take, register, look, promote):
     # while all significant bits fit. Powers of two require only a shift
     # and are exact all the way up to the signed magnitude limit.
     numbers = [*SIGNED, *PTR]
+    r(["power", PTR, PTR], ["read", "?", "powerBase", 2, (3, ptr)], after=get_ptr)
+    r(["powerBase", "decimalValue", ZERO, UINT[2], PTR], ["expandBits", 5, "binaryLargeExponent"])
+    r(["bits", *[D] * 10, D[8:16], "binaryLargeExponent"], ["got", ZERO, "asFloat"])
+    r(["bits", *[D] * 10, D[:8], "binaryLargeExponent"], ["got", "positiveInfinity"])
     r(["power", negative, SIGNED], ["integerPower", (2, inverse), 3, "reciprocal"])
     r(["got", SIGNED, "reciprocal"], ["divide", 2, UINT[1]])
     r(["power", UINT, SIGNED], ["integerPower", 2, 3, "asFloat"])
@@ -537,6 +676,11 @@ def numbers(m, take, register, look, promote):
         ],
         ["new", "decimalValue", ZERO, UINT[1], "got"],
     )
+    r(
+        ["integerPower", UINT[11:1075], UINT[2], "reciprocal"],
+        ["got", (2, inverse), "binaryScale", UINT[1]],
+    )
+    r(["integerPower", UINT[1075:], UINT[2], "reciprocal"], ["got", ZERO, "asFloat"])
     r(["integerPower", ZERO, SIGNED], ["got", UINT[1]])
     for e in range(1, 11):
         exponents = UINT[1 : 62 // e + 1]

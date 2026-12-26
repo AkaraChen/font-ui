@@ -307,6 +307,10 @@ TOKENS = [
     "decimalPart",
     "scaleUp",
     "scaleDown",
+    "binaryPlaces",
+    "binaryUp",
+    "hexPrecision",
+    "binaryDown",
     "widePart",
     "hexNumber",
     "hexLong",
@@ -571,6 +575,59 @@ def lex(a):
     once(
         [(["boot", invalid], [(0, sub("boot", "syntax.error.number"))])], visible=["boot", invalid]
     )
+    # Keep a binary exponent separate from any hexadecimal fraction.
+    # The integer reader consumes the concatenated nibbles. Carry the
+    # position of the point in bits, independent of the explicit p/P.
+    places = [*leading, suffix[0]]
+    rest = suffix[1:]
+    # A reverse pass discards the zero suffix before counting
+    # significant places. Preserve one digit in a bare 0x.0.
+    from ot import words
+
+    tail_mark, trim = "endHex", "hexZero"
+    once([([rest], [], [], [rest]), ([rest], [(0, a.change({g: [g, tail_mark] for g in rest}))])])
+    zero_digit = rest[0]
+    cov = a.cover([zero_digit])
+    a.lookup(
+        8,
+        [words(1, 14, 0, 1, 14 + len(cov), 1, a.gid(trim)) + cov + a.cover([trim, tail_mark])],
+        repeat=1,
+    )
+    once([([trim], [(0, sub(trim, zero_digit))], [leading], [])])
+    change({tail_mark: [], trim: []})
+    once(
+        [
+            ([rest], [], [], [rest]),
+            *[
+                (
+                    [rest],
+                    [
+                        (
+                            0,
+                            a.change(
+                                {g: [restore[g], "binaryPlaces", INTEGERS[4 * n]] for g in rest}
+                            ),
+                        )
+                    ],
+                    [*[rest] * (n - 1), places],
+                    [],
+                )
+                for n in range(1, 14)
+            ],
+            ([rest], [(0, a.change({g: [restore[g], "hexPrecision", INTEGERS[0]] for g in rest}))]),
+            ([places], [], [], [rest]),
+            ([places], [(0, sub(places, ["binaryPlaces", INTEGERS[0]]))]),
+        ]
+    )
+    restore.update({g: [] for g in places})
+    a.join(
+        {
+            (g, s): mode
+            for g in exponent[2:]
+            for s, mode in zip(exp_sign, ("binaryUp", "binaryDown"))
+        }
+    )
+    restore.update(dict.fromkeys(exponent[2:], "binaryUp"))
     change(restore)
     tail = bank("tail", len(first + nums))
     once([([first + nums], [(0, a.change(rename(first + nums, tail)))], [[*first, *tail]], [])])
@@ -605,6 +662,10 @@ def lex(a):
         ]
     )
     once([([nibble[0]], [(0, sub(nibble[0], "trimHex"))], [["hexStart", "trimHex"]], [nibble])])
+    float_suffix = ["binaryUp", "binaryDown", "binaryPlaces"]
+    once(
+        [([float_suffix], [(0, sub(float_suffix, "hexPrecision"))], ["period", *[nibble] * 14], [])]
+    )
     # Lua reads an integer hexadecimal mantissa modulo 2^64. Only
     # discard leading nibbles when at least sixteen follow them.
     once([([nibble], [(0, sub(nibble, "trimHex"))], [], [nibble] * 16)])
@@ -733,6 +794,25 @@ def lex(a):
         | {raw[c]: v for c, v in SYMS.items()}
         | rename(nums, NUM[:10])
     )
+    # Exponents that no longer fit one immediate are at least 1280.
+    # This exceeds the binary64 range even after 52 point bits.
+    once(
+        [
+            (
+                [INTEGERS],
+                [(0, sub(INTEGERS, "hugeExponent"))],
+                [["binaryUp", "binaryDown"]],
+                ["widePart"],
+            ),
+            (
+                ["widePart", INTEGERS],
+                [(1, sub(INTEGERS, "discardExponent")), (0, sub("widePart", "discardExponent"))],
+                [["hugeExponent", "discardExponent"]],
+                [],
+            ),
+        ]
+    )
+    change({"hugeExponent": INTEGERS[-1], "discardExponent": []})
     # Spelling cannot be observed without iteration or computed keys.
     # Discard the private copies in that case, before the two cursor walks.
     dynamic = [

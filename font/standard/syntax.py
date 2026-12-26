@@ -342,7 +342,19 @@ def syntax(m, look, take, remove, ops):
     look(["checkedCall"], ["tailExpr"])
     r(["tailExpr", TOKENS], ["tailLiteral", 2])
     look(
-        ["tailLiteral", ["decimalPart", "widePart", "scaleUp", "scaleDown"]],
+        [
+            "tailLiteral",
+            [
+                "decimalPart",
+                "widePart",
+                "scaleUp",
+                "scaleDown",
+                "binaryPlaces",
+                "binaryUp",
+                "binaryDown",
+                "hexPrecision",
+            ],
+        ],
         ["fractionDigits"],
         [take],
     )

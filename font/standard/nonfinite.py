@@ -16,6 +16,7 @@ def nonfinite(m, register):
         "scientific",
         "longFraction",
         "ratio",
+        "dyadic",
         "wideNumber",
         "longBits",
     ]

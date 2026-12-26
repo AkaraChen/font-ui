@@ -161,6 +161,7 @@ DATA = [
     "logicalValue",
     *RESULTS,
     *OP,
+    "dyadic",
     "longFraction",
     "ratio",
 ]
@@ -484,6 +485,8 @@ def runtime(m):
         "fractionOther",
         "shorterRight",
         "ratioRight",
+        "powerBase",
+        "roundMagnitude",
         "floatingBase",
         "floatResult",
         "encodeNumber",

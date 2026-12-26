@@ -21,6 +21,10 @@ from standard import FONT, ROOT, dump, sha, shape, wire
 # as regressions. They never receive credit for an expected interruption.
 # Remove an item from this set as soon as the real assertions succeed.
 OPEN_RANGES = [
+    *(
+        ("library", "math", n, n, 1, "remainder with math.pi and an exact decimal divisor")
+        for n in (575, 576)
+    ),
     ("library", "literals", 11, 15, 2, "load a chunk with whitespace and a NUL in a string"),
     ("library", "literals", 125, 130, 512, "identify letters and continuation bytes with load"),
     (
@@ -117,6 +121,83 @@ OPEN_RANGES = [
     ("library", "math", 681, 681, 1, "logarithm change of base", [(23, 30), (72, 80), (681, 681)]),
 ]
 RANGES = [
+    *(
+        (
+            "library",
+            "math",
+            n,
+            n,
+            1,
+            "convert a signed hexadecimal string at integer width",
+            [(14, 16), (n, n)],
+        )
+        for n in (418, 419)
+    ),
+    ("library", "math", 442, 442, 1, "maximum exact 13-nibble significand and a trailing zero"),
+    *(
+        (
+            "library",
+            "math",
+            n,
+            n,
+            1,
+            "round a hexadecimal significand beyond the immediate accumulator",
+        )
+        for n in range(443, 446)
+    ),
+    *(
+        ("library", "math", n, n, 1, "long runs of hexadecimal zeros and the binary exponent")
+        for n in (446, 447, 448, 449, 450, 451, 453, 454)
+    ),
+    ("language", "math", 511, 511, 1, "zero hexadecimal significands with both exponent signs"),
+    *(
+        ("library", "math", n, n, 1, "signed hexadecimal fractions passed to tonumber")
+        for n in (523, 524, 525)
+    ),
+    (
+        "language",
+        "math",
+        526,
+        526,
+        1,
+        "compare an exact binary fraction with a coerced subtraction",
+    ),
+    ("language", "math", 527, 527, 1, "convert a hexadecimal fraction during addition"),
+    (
+        "language",
+        "math",
+        528,
+        528,
+        1,
+        "case-insensitive hexadecimal point and positive binary exponent",
+    ),
+    ("language", "math", 529, 529, 1, "negative binary exponent with integral result"),
+    ("language", "math", 530, 530, 1, "coerce both leading-point and trailing-point strings"),
+    ("language", "math", 531, 531, 1, "wide hexadecimal mantissas in different normalizations"),
+    *(
+        (
+            "language",
+            "math",
+            n,
+            n,
+            1,
+            "remainder with type and sign checked by eqT",
+            [(84, 86), (n, n)],
+        )
+        for n in range(559, 575)
+    ),
+    *(
+        (
+            "library",
+            "math",
+            n,
+            n,
+            1,
+            "check absolute value or rounding at an integer endpoint",
+            [(14, 14), (84, 86), (n, n)],
+        )
+        for n in (675, 676, 677, 719, 721)
+    ),
     ("library", "literals", 22, 22, 1, "match escaped control characters"),
     ("library", "literals", 161, 164, 1, "find embedded quotes in long string"),
     ("library", "literals", 172, 201, 3, "long string length and 40-byte prefix comparison"),

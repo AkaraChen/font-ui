@@ -475,6 +475,74 @@ def matrix():
         8,
         fuel=16384,
     )
+    # The source lexer and the string conversion routine enter the
+    # same binary scaling path from different byte streams.
+    for index, src in enumerate(
+        [
+            'assert(math.type(0x10)=="integer" and math.type(0x10.)=="float" and math.type(0x10p0)=="float")',
+            "assert(0x.1==1/16 and 0x0.eP+4 == 14)",
+            "assert(0xe+1==15 and 0xep+1==28 and 0Xe.0P0+1==15)",
+            "assert(0x8p-03==1 and -0x.9p+4^2==-81)",
+            "assert(0x2.5==37/16 and 0x2.5p4==37 and 0x2.5p3==18.5)",
+            "assert(0x7.P-1==3.5 and 0x.2p1==0.25 and 0xFFp1==510)",
+            "assert(0x1p20==1048576 and 0x1p-1+0x1P-1==1)",
+            "assert(0x1P-9==0x.008 and 0x1P-5==0x.08)",
+            "assert(0x1.000000000000000000p0==1.0 and 0x.000000000000000000p-77==0.0)",
+            "assert(0x1p1280==math.huge and 0x1p-1280==0.0)",
+            "assert(tonumber('0x1p40000')==math.huge and tonumber('-0x1p40000')==-math.huge)",
+            "assert(tonumber('0x1p-40000')==0 and tonumber('0x1p40000z')==nil)",
+            "assert(tonumber('0x0.00000000000000000000p40000')==0)",
+            "assert(0x.ffffffffff==1-'0x.0000000001' and 0x1.00000001==1+'0x.00000001')",
+            "assert(0x.ffffffff~=1-'0x.00000002')",
+            "assert(0x.00000001==0x.00000002p-1 and -0x.00000001 ~= 0x.00000001)",
+            "assert(math.type(0x.00000001)=='float' and math.tointeger(0x.00000001)==nil)",
+            "assert(tonumber('0x1.A'..'P-1')==26/32 and tonumber('-0x1.8P+1')==-3)",
+            "assert(tonumber('0x1p0',16)==nil and tonumber('1.0',16)==nil and tonumber('1p2',16)==nil)",
+            "assert(tonumber('0x10000000000000001')==1 and 0x10000000000000000==0)",
+            "assert(tonumber('0x10000000000000000')==0)",
+            # Ties round to even. A nonzero trailing bit must change the decision.
+            "assert(tonumber('0x1000000000000080.0')==0x1000000000000000)",
+            "assert(tonumber('0x1000000000000081.0')==0x1000000000000100)",
+            "assert(tonumber('0xFFFFFFFFFFFFFF.0')==0x100000000000000)",
+            "assert(tonumber('0x1FFFFFFFFFFFFFF.0')==0x200000000000000)",
+            "assert(tonumber('0x3'..string.rep('0',200)..'1')==1)",
+            "assert(tonumber('0x1'..string.rep('0',30)..'p-120')==1)",
+            "assert(tonumber('0x123456789abcde.0X')==nil)",
+            "assert(-37/16==-(37/16) and 170/16==10+10/16 and 10/16+10==170/16)",
+            "assert(4.25%4==0.25 and -4.25%4==3.75 and 4.25%-4==-3.75 and -4.25%-4==-0.25)",
+            "assert(5.25%-4==-2.75 and -5.25%4==2.75)",
+        ]
+    ):
+        check(f"hex-scale-{index}", src, 1, fuel=16384)
+    for index, bad in enumerate(["0x1.P+", "0x.p+1", "0x1.2.3", "0x1..1", "0x."]):
+        check(
+            f"hex-malformed-{index}",
+            f"if false then v={bad} end",
+            0,
+            "syntax.error.number",
+            REJECTED,
+        )
+    for index, bad in enumerate(["0x1.p", "0x.1e+1", "0x.", "0x1.1.1", "0x1.p+-2", "0x1p1 w"]):
+        check(f"hex-string-invalid-{index}", f"assert(not tonumber('{bad}'))", 1, fuel=8192)
+    check(
+        "hex-tie-wrong",
+        "assert(tonumber('0x1000000000000080.0')==0x1000000000000100)",
+        0,
+        status=FAILED,
+        fuel=16384,
+    )
+    check("hex-shift-wrong", "assert(0x4p-2==4)", 0, status=FAILED)
+    check("hex-conversion-wrong", "assert(tonumber('-0x1.8P+1')~=-3)", 0, status=FAILED, fuel=8192)
+    check("dyadic-wrong", "assert(0x.ffffffff==1-'0x.00000002')", 0, status=FAILED, fuel=8192)
+    # A significand outside the supported bound must never wrap like
+    # a hexadecimal integer. Keep these separate from official passes.
+    for index, expr in enumerate(
+        ["0x10000000000000000p0", "0x11111111111111.0", "0x.0000000000000000001p1"]
+    ):
+        trace = check(
+            f"hex-precision-{index}", f"assert({expr}~=0)", 0, status=INCOMPLETE, fuel=8192
+        )
+        assert any(g == "binaryPrecision" for _, g, _ in trace["glyphs"])
     # The scanner discards exactly one initial newline and normalizes
     # interior line endings for each delimiter depth. A repeated LF or
     # CR is two breaks. Opposite pairs consume just one logical line.
