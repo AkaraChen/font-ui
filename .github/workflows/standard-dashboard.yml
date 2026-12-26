@@ -62,8 +62,10 @@ jobs:
           node tests/standard-dashboard-probe.mjs
           ENGINE=chromium,chrome,software,firefox node tests/standard-dashboard-paint.mjs
           ENGINE=chromium MOBILE=1 SHOTS=test-results/paint/mobile node tests/standard-dashboard-paint.mjs
-      - name: Check native WebKit on macOS
-        run: ENGINE=webkit node tests/standard-dashboard-paint.mjs
+      - name: Check WebKit startup and isolated revenue card on macOS
+        run: |
+          python standard/dashboard/serve.py &
+          node tests/standard-dashboard-webkit.mjs http://127.0.0.1:8192/
       - uses: actions/upload-artifact@v4
         if: always()
         with:

@@ -53,7 +53,9 @@ HTML 自带一个可读的文本节点。网络请求开始前就能显示状态
 
 换行、回车、制表、纵向制表和换页按顺序一对一传成 U+01A0–01A4，避免 HTML 分行。保留空格，用 `white-space:pre` 和 `text-rendering:geometricPrecision`。首个查找删除预算字符 U+01B0 和 U+E813。GSUB 计算产生的许多字形共享一个源簇，Range 无法直接逐一访问。[字体](../font/standard/native.py)让前缀的每个原字符轮流取走一个输出标记，保留各自的簇和独立推进量。容量不足时可增加前缀直至 4096 格，缺首尾标记或精度异常会拒绝整帧。实际可用长度仍受浏览器排版预算限制。
 
-若探测原文的首格为零，使用第二种逐码传输重试。将可打印 ASCII 的码值统一加 512，字体 cmap 直接映射回相同字形，控制符和事件保持原样，预算尾部缩为 2048 格。此举避免 WebKit 对标点和空格的分段。宿主不分析任何关键字或字面量。
+若探测原文的首格为零，使用第二种逐码传输重试。将可打印 ASCII 的码值统一加 512，字体 cmap 直接映射回相同字形，控制符和事件保持原样。此举避免 WebKit 对标点和空格的分段。宿主不分析任何关键字或字面量。
+
+逐码传输从 64 格起读，尾部保留 256 格预算。读满后前缀翻倍，核验首格并从原位置继续。普通 HarfBuzz 独立检查增长前后的每组输出。此路径中一次模块回读超过一秒时，加载器在格子之间交还主线程，用同一节点显示本条记录实际读回的字节数。该时间只决定何时显示进度。读取结束仍须验证末格，未完成时没有可交互目标。最终排版和点击时的新查询仍是同步的。
 
 用 U+E811 探测私用区请求，避免与拉丁字符分属不同的排版段。完整曲线表有 2574 个字节，一次读取在 Chromium 上会截断。U+F380 加页号向同一张表请求小段。外观先送 U+E580 加参数，再送 U+E700 加颜色序号，返回四条边、三字节地址和固定尺寸标志。相对远边的约束以 64 为起点。
 
@@ -106,10 +108,14 @@ node tests/standard-dashboard-startup.mjs http://127.0.0.1:8192/
 node tests/standard-dashboard-probe.mjs
 ENGINE=chromium,software,firefox node tests/standard-dashboard-paint.mjs
 MOBILE=1 ENGINE=chromium SHOTS=test-results/paint/mobile node tests/standard-dashboard-paint.mjs
+node tests/standard-dashboard-webkit.mjs http://127.0.0.1:8192/
+ENGINE=webkit SHOTS=test-results/full-webkit node tests/standard-dashboard-paint.mjs
 ```
 
 [首载测试](../tests/standard-dashboard-startup.mjs)记录 393×852、DPR 3、弱网、刷新、故障注入和重试。结果在验收目录的 startup 子目录。[绘制测试](../tests/standard-dashboard-paint.mjs)在 1447×838、DPR 2 折叠侧栏并进入 Acme Inc.，检查图标、标题、标签、数值、快捷行、图表和点击后金额区变化，原图与指标放在 test-results/paint 下。[小样](../tests/standard-dashboard-probe.mjs)分离垂直定位、遮挡与源文分段。
 
-已在 Linux 和 macOS 的 Chromium、Firefox 实测。Linux WebKit 27.2 的 WPE 和 GTK 在小样里忽略纵向偏移，建议改用 Chromium 或 Firefox。手机为触摸与 DPR 模拟。未验证实体手机、系统 Safari、系统缩放与辅助技术。可见内容是私用区排版串，原生复制和读屏无法直接还原语义。此路径要求支持 Range、自定义字体、GSUB、GDEF、GPOS 和 COLR/CPAL。字体加载失败时无备用渲染器。冷启和换源会逐个运行 98 个 Lua 模块，首次激活多项仍会停顿。加载后断网可继续操作，离线刷新需另行提供静态文件。
+完整 Dashboard 已在 Linux 和 macOS 的 Chromium、Firefox 实测。WebKit 27.2 不在完整通过范围内。macOS 上长串逐格读取非常慢，使用 320 格和 2048 个预算字符的版本在 1385 秒内只完成 19/98 个模块。[macOS WebKit 检查](../tests/standard-dashboard-webkit.mjs)验证完整应用至少读完第一个模块，再用同一入口单独挂载原有收入卡和月份回调，断网点击并断言金额区像素变化。这个检查不代表全页通过。上述最后一条命令另跑全页断言。Linux WebKit 27.2 的 WPE 和 GTK 在小样里忽略纵向偏移，WPE 中收入卡各行叠在一处。建议使用 Chromium 或 Firefox。
+
+手机为触摸与 DPR 模拟。未验证实体手机、系统 Safari、系统缩放与辅助技术。可见内容是私用区排版串，原生复制和读屏无法直接还原语义。此路径要求支持 Range、自定义字体、GSUB、GDEF、GPOS 和 COLR/CPAL。字体加载失败时无备用渲染器。冷启和换源会逐个运行 98 个 Lua 模块，首次激活多项仍会停顿。加载后断网可继续操作，离线刷新需另行提供静态文件。
 
 保留标准 Lua 子集的词法、数值和调用边界。原始单文件 Dashboard 仍需要旧实现。新应用有独立的模块堆，通过显示记录和状态频道组合。坐标范围为 [−8, 8184) CSS px。单次投影至多 128 行，窗口上限 127，单项度量 0–1023，排名量 0–4095，整除结果限四位，事件键限大小写字母和数字。

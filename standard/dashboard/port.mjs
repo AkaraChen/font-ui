@@ -16,7 +16,7 @@ export function wire(source, events = '') {
     }).join('') +
     '\u0100' +
     events +
-    (latin ? pad.slice(0, 2048) : pad)
+    (latin ? pad.slice(0, 256) : pad)
   )
 }
 
@@ -32,11 +32,22 @@ function width(i, j) {
 // These substitutions may share one cluster. Prefix one independent cell
 // per output byte instead of trying to split ligatures with a DOM Range.
 // Keep Latin and private-use probes in the script run of their payload.
-export function measure(input, count = input.startsWith('\ue800') ? 130 : 320) {
-  const cell = input.startsWith('\ue800') ? '\ue811' : '\u01b2'
-  node.data = cell.repeat(count) + input
+function* read(input, count, incremental) {
+  const control = input.startsWith('\ue800')
+  const cell = control ? '\ue811' : '\u01b2'
+  count ??= control ? 130 : latin ? 64 : 320
+  let run = cell.repeat(count) + input
+  node.data = run
   const result = []
-  for (let i = 0; i < count; i++) {
+  let start = incremental && performance.now()
+  for (let i = 0; ; i++) {
+    if (i === count) {
+      if (count === 4096) throw Error('Unterminated OpenType record')
+      count = Math.min(4096, count * 2)
+      run = cell.repeat(count) + input
+      node.data = run
+      if (width(0, 1) !== 129) throw Error('Incomplete extended OpenType record')
+    }
     const raw = width(i, i + 1)
     const n = Math.round(raw)
     if (Math.abs(n - raw) > 0.125) throw Error('Imprecise OpenType record at ' + i + ' (width ' + raw + ')')
@@ -48,9 +59,27 @@ export function measure(input, count = input.startsWith('\ue800') ? 130 : 320) {
       throw error
     }
     result.push(n - 1)
+    // Some engines re-shape the entire source for every single Range.
+    // The caller restores visible text before returning to the event loop.
+    if (incremental && performance.now() - start >= 1000) {
+      yield result.length
+      node.data = run
+      start = performance.now()
+    }
   }
-  if (count < 4096) return measure(input, Math.min(4096, count * 2))
-  throw Error('Unterminated OpenType record')
+}
+
+export function measure(input, count) {
+  return read(input, count, false).next().value
+}
+
+export async function readSource(source, progress) {
+  const reader = read(wire(source), undefined, latin && progress)
+  for (;;) {
+    const { done, value } = reader.next()
+    if (done) return value
+    await progress(value)
+  }
 }
 
 // Only immutable measurements of display glyphs and magnitudes are cached.

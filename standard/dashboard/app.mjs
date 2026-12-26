@@ -193,6 +193,12 @@ export async function start(program, probe, status) {
     mount.className = ''
   }
   await show('Checking font layout…')
+  let slow = false
+  function note(bytes) {
+    if (bytes) slow = true
+    const detail = bytes ? '\nReading record · ' + bytes + ' bytes' : ''
+    return slow ? detail + '\n\nText layout is slow here. For faster interaction, open in Chrome or Firefox.' : ''
+  }
   try {
     let test
     try {
@@ -200,17 +206,19 @@ export async function start(program, probe, status) {
     } catch (e) {
       if (!e.cause?.emptyPrefix) throw e
       useLatinTransport()
-      test = await load(probe)
+      test = await load(probe, async (_, __, bytes) => {
+        if (bytes) await show('Checking font layout…' + note(bytes))
+      })
     }
     flow(test.project(test.initial), size())
   } catch (e) {
     throw Error('Font layout check failed. ' + e.message + '\nTry a current Chrome or Firefox.')
   }
   let last = -Infinity
-  const progress = async (done, total) => {
+  const progress = async (done, total, bytes) => {
     if (done !== total && performance.now() - last < 150) return
     const action = done === total ? 'Laying out the page…' : 'Preparing the page…'
-    await show(action + '\n' + done + ' / ' + total + ' modules complete')
+    await show(action + '\n' + done + ' / ' + total + ' modules complete' + note(bytes))
     last = performance.now()
   }
   try {
