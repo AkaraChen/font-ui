@@ -1,31 +1,11 @@
 import assert from 'node:assert/strict'
 import { chromium, firefox, webkit } from 'playwright'
-import { createServer } from 'node:http'
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { mkdirSync, writeFileSync } from 'node:fs'
 import { PNG } from 'pngjs'
 import { instrument } from './standard-dashboard-audit.mjs'
+import { dashboardSite } from './standard-dashboard-site.mjs'
 
-const server = createServer((req, res) => {
-  const name = new URL(req.url, 'http://localhost').pathname.slice(1) || 'index.html'
-  if (!/^[\w.-]+\.(html|txt|mjs|lua|ttf)$/.test(name)) return res.writeHead(404).end()
-  res.setHeader(
-    'content-type',
-    name.endsWith('html')
-      ? 'text/html'
-      : name.endsWith('.mjs')
-        ? 'text/javascript'
-        : name.endsWith('.ttf')
-          ? 'font/ttf'
-          : 'text/plain'
-  )
-  try {
-    res.end(readFileSync('dist/standard-dashboard/' + name))
-  } catch {
-    res.writeHead(404).end()
-  }
-})
-if (!process.argv[2]) await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
-const url = process.argv[2] || 'http://127.0.0.1:' + server.address().port + '/'
+const url = await dashboardSite(process.argv[2])
 const dir = process.env.SHOTS || 'test-results/paint'
 mkdirSync(dir, { recursive: true })
 const mobile = !!process.env.MOBILE
@@ -215,7 +195,6 @@ async function exercise(name, type) {
 const engines = { chromium, webkit, firefox, software: chromium, chrome: chromium }
 const jobs = (process.env.ENGINE || 'chromium,webkit,firefox').split(',')
 const results = await Promise.allSettled(jobs.map((name) => exercise(name, engines[name])))
-server.close()
 for (const result of results)
   if (result.status === 'rejected') {
     console.error(result.reason)
