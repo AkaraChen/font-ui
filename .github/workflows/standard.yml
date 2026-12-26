@@ -1,0 +1,45 @@
+name: Standard OpenType
+on: pull_request
+permissions:
+  contents: read
+jobs:
+  standard:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Build without an application or suite
+        run: |
+          python -m pip install -r requirements.txt
+          python font/standard/build.py
+          sha256sum dist/standard/Standard.ttf > dist/standard.sha256
+          bash standard/build.sh
+          sha256sum --check dist/standard.sha256
+      - name: Compare raw OT glyphs and record the first unsupported all.lua token
+        run: |
+          curl -fsSL https://www.lua.org/tests/lua-5.5.1-tests.tar.gz -o dist/tests.tar.gz
+          echo "da07b543872dc0bb2ff12aabd0c248578d78df3eb6b67efdc537a46d455c7f31  dist/tests.tar.gz" | sha256sum --check
+          mkdir -p dist/complete/suite
+          tar xf dist/tests.tar.gz --strip-components=1 -C dist/complete/suite
+          python tests/standard.py
+      - name: Touch the real offline surface without WebAssembly
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+          node tests/standard.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: standard-opentype
+          path: |
+            dist/standard/
+            test-results/standard/
+          retention-days: 7

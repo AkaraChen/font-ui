@@ -1,0 +1,165 @@
+"""Small GSUB assembler. All distances in lookup headers are 16-bit.
+Share identical headers, use ExtensionSubst for the bodies and keep the
+ordered actions of each contextual rule (including repeated calls).
+"""
+
+from itertools import accumulate
+from struct import pack
+
+from fontTools.otlLib.builder import buildMarkGlyphSetsDef
+from fontTools.ttLib import newTable
+from fontTools.ttLib.tables import otTables as ot
+from fontTools.ttLib.tables.DefaultTable import DefaultTable
+
+
+def words(*items):
+    return pack(f">{len(items)}H", *items)
+
+
+def offsets(base, parts):
+    return words(*list(accumulate(map(len, parts), initial=base))[:-1]) + b"".join(parts)
+
+
+def seq(x):
+    return [x] if isinstance(x, str) else x
+
+
+class Assembler:
+    def __init__(self):
+        self.ids = {}
+        self.parts = {}
+        self.headers = {}
+        self.entries = []
+        self.filters = {}
+        self.passes = []
+        self.cmap = {}
+        self.metrics = {}
+
+    def gid(self, name):
+        return self.ids.setdefault(name, len(self.ids))
+
+    def cover(self, names):
+        ids = sorted(set(map(self.gid, seq(names))))
+        assert ids
+        runs = []
+        for i, g in enumerate(ids):
+            if runs and g == runs[-1][1] + 1:
+                runs[-1][1] = g
+            else:
+                runs.append([g, g, i])
+        if len(runs) * 3 < len(ids):
+            return words(2, len(runs), *(n for r in runs for n in r))
+        return words(1, len(ids), *ids)
+
+    def lookup(self, kind, parts, visible=None, repeat=0):
+        indices = tuple(self.parts.setdefault((kind, p), len(self.parts)) for p in parts)
+        flag = (
+            None
+            if visible is None
+            else self.filters.setdefault(frozenset(visible), len(self.filters))
+        )
+        header = flag, indices
+        if not repeat and header in self.headers:
+            return self.headers[header]
+        index = self.headers[header] = len(self.entries)
+        self.entries.extend([header] * max(1, repeat))
+        self.passes.extend(range(index, index + repeat))
+        return index
+
+    def change(self, mapping, **opts):
+        keys = sorted(mapping, key=self.gid)
+        rows = [list(map(self.gid, seq(mapping[k]))) for k in keys]
+        if all(len(row) == 1 for row in rows):
+            part = words(2, 6 + 2 * len(rows), len(rows), *(r[0] for r in rows))
+            return self.lookup(1, [part + self.cover(keys)], **opts)
+        part = offsets(6 + 2 * len(keys), [words(len(r), *r) for r in rows])
+        return self.lookup(
+            2, [words(1, 6 + len(part), len(rows)) + part + self.cover(keys)], **opts
+        )
+
+    def join(self, mapping):
+        groups = {}
+        for (first, *rest), out in sorted(mapping.items(), key=lambda p: -len(p[0])):
+            groups.setdefault(first, []).append(
+                words(self.gid(out), len(rest) + 1, *map(self.gid, rest))
+            )
+        keys = sorted(groups, key=self.gid)
+        tables = [words(len(groups[k])) + offsets(2 + 2 * len(groups[k]), groups[k]) for k in keys]
+        part = offsets(6 + 2 * len(keys), tables)
+        self.lookup(4, [words(1, 6 + len(part), len(keys)) + part + self.cover(keys)], repeat=1)
+
+    def context(self, rules, **opts):
+        # Format 3. Sequence indices refer to the current (edited) sequence.
+        tables = []
+        for inputs, actions, *context in rules:
+            back, ahead = context or ([], [])
+            sets = list(map(self.cover, [*back, *inputs, *ahead]))
+            pos = iter(accumulate(map(len, sets), initial=10 + 2 * len(sets) + 4 * len(actions)))
+            head = []
+            for group in (back, inputs, ahead):
+                head.extend([len(group), *(next(pos) for _ in group)])
+            tables.append(
+                words(3, *head, len(actions), *(v for a in actions for v in a)) + b"".join(sets)
+            )
+        return self.lookup(6, tables, **opts)
+
+    def install(self, font):
+        font["GDEF"] = newTable("GDEF")
+        gdef = font["GDEF"].table = ot.GDEF()
+        gdef.Version = 0x00010002
+        gdef.GlyphClassDef = ot.GlyphClassDef()
+        gdef.GlyphClassDef.classDefs = {
+            g: 3 for g in self.ids if g != ".notdef" and g not in self.metrics
+        }
+        gdef.MarkGlyphSetsDef = buildMarkGlyphSetsDef(self.filters, self.ids)
+        # Each top-level pass has a distinct lookup index, even if it shares
+        # storage. HarfBuzz deduplicates feature lookups by index.
+        headers = sorted(self.headers, key=lambda h: len(h[1]))
+        start = 2 + 2 * len(self.entries)
+        at = {}
+        for h in headers:
+            at[h] = start
+            start += 6 + 2 * len(h[1]) + 2 * (h[0] is not None)
+        parts = list(self.parts)
+        order = list(dict.fromkeys(i for _, indices in headers for i in indices))
+        ext = {i: start + 8 * j for j, i in enumerate(order)}
+        start += 8 * len(parts)
+        blocks = [words(len(self.entries), *(at[h] for h in self.entries))]
+        for h in headers:
+            flag, indices = h
+            blocks.append(
+                words(
+                    7,
+                    16 if flag is not None else 0,
+                    len(indices),
+                    *(ext[i] - at[h] for i in indices),
+                )
+            )
+            if flag is not None:
+                blocks.append(words(flag))
+        for i in order:
+            kind, data = parts[i]
+            blocks.append(pack(">HHI", 1, kind, start - ext[i]))
+            start += len(data)
+        script = words(1) + b"DFLT" + words(8, 4, 0, 0, 0xFFFF, 1, 0)
+        features = words(1) + b"calt" + words(8, 0, len(self.passes), *self.passes)
+        font["GSUB"] = DefaultTable("GSUB")
+        font["GSUB"].data = (
+            words(1, 0, 10, 10 + len(script), 10 + len(script) + len(features))
+            + script
+            + features
+            + b"".join(blocks)
+            + b"".join(parts[i][1] for i in order)
+        )
+        print(
+            len(self.ids),
+            "glyphs",
+            len(self.entries),
+            "lookups",
+            len(self.parts),
+            "subtables",
+            len(self.filters),
+            "mark sets",
+            len(font["GSUB"].data),
+            "bytes GSUB",
+        )

@@ -1,0 +1,57 @@
+"""Build only from the instruction set and the shared Geist outlines."""
+
+from pathlib import Path
+
+from display import display
+from fontTools.fontBuilder import FontBuilder
+from fontTools.pens.ttGlyphPen import TTGlyphPen
+from lex import lex
+from machine import Machine
+from ot import Assembler
+from runtime import runtime
+
+
+def build():
+    a = Assembler()
+    a.gid(".notdef")
+    lex(a)
+    m = Machine(a)
+    runtime(m)
+    a.change({"init": m.start}, repeat=1)
+    m.run()
+    display(a)
+    for g in a.cmap.values():
+        a.gid(g)
+    fb = FontBuilder(1024, isTTF=True)
+    fb.setupGlyphOrder(list(a.ids))
+    fb.setupCharacterMap(a.cmap)
+    empty = TTGlyphPen(None).glyph()
+    fb.setupGlyf({g: a.ink.get(g, empty) for g in a.ids})
+    fb.setupHorizontalMetrics(
+        {g: (a.metrics.get(g, 0), getattr(fb.font["glyf"][g], "xMin", 0)) for g in a.ids}
+    )
+    fb.setupHorizontalHeader(ascent=800, descent=-224)
+    fb.setupNameTable(
+        {
+            "familyName": "Standard Lua UI",
+            "styleName": "Regular",
+            "psName": "StandardLuaUI",
+            "fullName": "Standard Lua UI",
+            "licenseDescription": "SIL Open Font License 1.1",
+        }
+    )
+    fb.setupOS2(sTypoAscender=800, sTypoDescender=-224, usWinAscent=800, usWinDescent=224)
+    fb.setupPost()
+    palette = list(dict.fromkeys(a.colors.values()))
+    fb.setupCPAL([[tuple(v / 255 for v in bytes.fromhex(c[1:])) + (1.0,) for c in palette]])
+    fb.setupCOLR({g: [(g, palette.index(c))] for g, c in a.colors.items()}, version=0)
+    a.install(fb.font)
+    fb.font["head"].created = fb.font["head"].modified = 3800000000
+    fb.font.recalcTimestamp = False
+    out = Path("dist/standard")
+    out.mkdir(parents=True, exist_ok=True)
+    fb.save(out / "Standard.ttf")
+
+
+if __name__ == "__main__":
+    build()
