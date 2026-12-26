@@ -366,11 +366,31 @@ def runtime(m):
     selected = bank("selected", len(tag))
     m.hide(selected)
     choose = ch(tag, selected)
-    # All addresses perform the same substitution. The mark filtering
-    # set alone selects the visible cell, so they share a single subtable.
+    # The most recent write is the only live tag for an address.
+    # A filter exposes one page. Tag order is arbitrary after replacement,
+    # so test up to three other live tags before the requested column.
+    # Only the filter varies between pages. The column selector is
+    # temporary and must restore H even for a missing reference.
+    width = 4
+    heads = bank("addressColumn", width)
+    select_column = [a.change({"H": h}) for h in heads]
+    reset_column = const(heads, "H")
+    find = []
+    for j, h in enumerate(heads):
+        match = tag[j::width]
+        other = [t for i, t in enumerate(tag) if i % width != j]
+        for k in range(width):
+            find.append(([h, *[other] * k, match], [(k + 1, choose), (0, reset_column)]))
+        find.append(([h], [(0, reset_column)]))
+    shared = a.classified(find)
+    assert shared
+    pages = [
+        a.lookup(6, [shared], visible=[*heads, *tag[i : i + width]])
+        for i in range(0, len(tag), width)
+    ]
     selectors = [
-        (["H", p], [(0, a.context([(["H", tag], [(1, choose)])], visible=["H", t]))])
-        for p, t in zip(PTR, tag)
+        (["H", p], [(0, select_column[i % width]), (0, pages[i // width])])
+        for i, p in enumerate(PTR)
     ]
     address_group = 48
     indirect = proj(

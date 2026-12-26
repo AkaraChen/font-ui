@@ -435,6 +435,46 @@ def matrix():
         fuel=8192,
     )
     check("numeral-name", "local k23x0=0x7f local z_02=1e+2 assert(k23x0-z_02==27)", 1, fuel=8192)
+    # Shift the physical order of the four-cell filter groups by
+    # overwriting table fields, closure captures and cyclic references.
+    check(
+        "page-field-replacement",
+        """
+        local t = {}
+        for i = 1,16 do t[i] = {x=i} end
+        for j = 1,4 do
+          for i = 16,1,-1 do t[i].x = t[i].x + j end
+        end
+        for i = 1,16 do assert(t[i].x == i+10) end
+        """,
+        16,
+        fuel=32768,
+    )
+    check(
+        "page-upvalues",
+        """
+        local function f(n) return function(m) n=n+m return n end end
+        local a,b,c,d = f(10),f(20),f(30),f(40)
+        for i=1,6 do
+          assert(b(3)==20+3*i and a(-2)==10-i*2 and d(1)==40+i and c(-1)==30-i)
+        end
+        """,
+        6,
+        fuel=16384,
+    )
+    check(
+        "page-cycle",
+        """
+        local a,b,c,d = {},{},{},{}
+        a[1]=b b[1]=c c[1]=d d[1]=a
+        for i=1,8 do
+          c.x,a.x,d.x,b.x=i+1,i+2,i+3,i+4
+          assert(c[1].x==i+3 and b[1].x==i+1 and a[1].x==i+4 and d[1].x==i+2)
+        end
+        """,
+        8,
+        fuel=16384,
+    )
     # The scanner discards exactly one initial newline and normalizes
     # interior line endings for each delimiter depth. A repeated LF or
     # CR is two breaks. Opposite pairs consume just one logical line.
