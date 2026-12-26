@@ -24,6 +24,7 @@ from lex import (
     PC,
     REPEAT,
     SINGLE,
+    SPELL,
     STYLES,
     TOKENS,
     UNTIL,
@@ -35,6 +36,7 @@ def syntax(m, look, take, remove, ops):
     r = m.rule
     names = [
         *NAMES,
+        *SPELL.values(),
         "_VERSION",
         "_G",
         "_ENV",
@@ -88,7 +90,8 @@ def syntax(m, look, take, remove, ops):
     # even across a nested function body or an unselected conditional.
     mutable = {n: "mutable." + n for n in names}
     fixed = {n: "fixed." + n for n in names}
-    bindings = [*mutable.values(), *fixed.values()]
+    policies = ["noGlobals", "readOnlyGlobals", "anyGlobals"]
+    bindings = [*mutable.values(), *fixed.values(), *policies]
     pending.extend(bindings)
     look(["validate"], ["checkStmt"])
     r(["checkStmt", closing, bindings], ["checkStmt", 2])
@@ -123,7 +126,15 @@ def syntax(m, look, take, remove, ops):
     r(["checkStmt", "break", bindings, "inLoop"], ["validate", 3, 4], [take])
     r(["checkStmt", "break", "inLoop"], ["validate", "inLoop"], [take])
     r(["checkStmt", "break", "main"], ["syntax.error.break"])
-    look(["checkStmt", "global"], ["checkLocal"], [take])
+    look(["checkStmt", "global"], ["globalPolicy"], [take])
+    r(["globalPolicy", "mul"], ["validate", "anyGlobals"], [take])
+    r(["globalPolicy", "attrClose"], ["syntax.error.attribute"])
+    r(["globalPolicy", SPELL["none"]], ["validate", "noGlobals"], [take])
+    look(["globalPolicy", names], ["globalAnnotation", 2], [take])
+    r(["globalAnnotation", "attrClose"], ["syntax.error.attribute"])
+    r(["globalAnnotation", TOKENS, names], ["optionalInit", 2, (3, mutable)])
+    r(["globalPolicy", TOKENS], ["checkLocal", 2])
+    r(["constName", "mul"], ["validate", "readOnlyGlobals"], [take])
     look(["checkStmt", "local"], ["checkLocal"], [take])
     look(["checkLocal", "lt"], ["prefixAttr"], [take])
     look(["prefixAttr", "const"], ["prefixClose"], [take])
@@ -157,9 +168,28 @@ def syntax(m, look, take, remove, ops):
     r(["returnEnd", names], ["syntax.error.return"])
     look(["checkStmt", names], ["checkTarget", 2], [take])
     invalid = m.a.change({"checkName": "syntax.error.const"})
-    for n in NAMES + ["self", "n", "_VERSION", "_G", "_ENV"]:
-        probe = m.projection([(["H", "checkName", fixed[n]], [(1, invalid)])], visible=[mutable[n]])
+    denied = m.a.change({"checkName": "syntax.error.global"})
+    # Policies are defaults. They must not hide a local declared before
+    # global none, and global * can reopen a nested scope.
+    denyRead = m.a.change({"tailExpr": "syntax.error.global"})
+    policy = m.projection(
+        [
+            (["H", "checkName", ["noGlobals", "readOnlyGlobals"]], [(1, denied)]),
+            (["H", "tailExpr", "noGlobals"], [(1, denyRead)]),
+        ],
+        visible=policies,
+    )
+    for n in NAMES + list(SPELL.values()) + ["self", "n", "_VERSION", "_G", "_ENV", *BUILTINS]:
+        probe = m.projection(
+            [
+                (["H", "checkName", fixed[n]], [(1, invalid)]),
+                (["H", ["checkName", "tailExpr"], [mutable[n], fixed[n]]], []),
+                (["H", ["checkName", "tailExpr"]], [(0, policy)]),
+            ]
+        )
         r(["checkTarget", ["eq", "comma"], n], ["checkName", 2], after=[probe])
+        if n != "_ENV":
+            look(["operand", n], ["tailExpr"], [take], after=[probe])
     r(["checkTarget", TOKENS, names], ["checkName", 2])
     r(["checkName", "eq"], ["checkExpr", "initializer"], [take])
     look(["checkName", "comma"], ["nextTarget"], [take])

@@ -405,29 +405,32 @@ return function() return Text(tostring(n)) end""",
     mismatch = suite.replace(b'"Lua 5.5"', b'"Lua 5.4"', 1)
     assert sum(a != b for a, b in zip(suite, mismatch, strict=True)) == 1
     other = shape(mismatch)
-    for name, data, result, decision, pos, line, prefix in [
+    for name, data, result, decision in [
         (
             "all",
             suite,
             entry,
             ["compare.unequal.false", "if0.false.skip", "if1.false.skip", "if2.false.else"],
-            1380,
-            61,
-            b"math",
         ),
-        ("mismatch", mismatch, other, ["compare.unequal.true", "if0.true.then"], 187, 12, b"io"),
+        ("mismatch", mismatch, other, ["compare.unequal.true", "if0.true.then"]),
     ]:
         assert result["trace"] == decision and result["status"] == "incomplete"
-        assert result["next"] == ["src.dot", pos, line]
-        assert data[pos - len(prefix) : pos + 1] == prefix + b"."
         names = [g for _, g, _ in result["glyphs"]]
-        assert names[names.index("cursor") - 1].startswith("src.id")
-        at = names.index("unsupported.index")
-        assert names[at : at + 3] == [
-            "unsupported.index",
-            "nil",
-            "firstValue" if name == "all" else "lvalue",
-        ]
+        before = names[: names.index("cursor")]
+        if name == "all":
+            # The module itself resolved. The nil callee is still pending.
+            # The cursor has consumed ')' and now points to the next statement.
+            assert result["next"] == ["src.name.print", 1396, 62]
+            assert data[1376:1401] == b"math.randomseed()\n  print"
+            assert before[-2:] == ["src.lp", "src.rp"]
+            at = names.index("stopped")
+            assert names[at + 1 : at + 5] == ["call", "argc0", "nil", "firstValue"]
+        else:
+            assert result["next"] == ["src.dot", 187, 12]
+            assert data[185:188] == b"io."
+            assert before[-1].startswith("src.id")
+            at = names.index("unsupported.index")
+            assert names[at : at + 3] == ["unsupported.index", "nil", "lvalue"]
         expected_log = b"\n\tStarting Tests\n" if name == "all" else b""
         assert bytes.fromhex(result["stdout_hex"]) == expected_log
         assert names.count("constGlobals") == 1

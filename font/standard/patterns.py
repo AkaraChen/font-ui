@@ -37,6 +37,8 @@ QUANT = ["rxOnce", "rxMaybe", "rxMany", "rxFew", "rxFence"]
 SPECIAL = ["rxAny", "rxEnd", *TESTS]
 CAPTURES = ["rxOpen", "rxClose", "rxPosition"]
 ERRORS = {
+    "charRangeError": "value out of range",
+    "repSizeError": "resulting string too large",
     "rxBracketError": "malformed pattern (missing ']')",
     "rxPercentError": "malformed pattern (ends with '%')",
     "rxBalanceError": "malformed pattern (missing arguments to '%b')",

@@ -57,6 +57,34 @@ def library(m, register, text, read_text, promote):
     source, read_source = register("slice", [*BYTES, "close"])
     shifted = {v: SIGNED[i + 1] if i < len(SIGNED) - 1 else v for i, v in enumerate(SIGNED)}
     fixed = {v: v for v in SIGNED}
+    # Clamp full-width integer positions before normalizing relative
+    # indices. The high word of a long integer includes its sign bit.
+    slices = ["string.sub", "string.byte"]
+    r(
+        ["call", argc[3], PTR, [*SIGNED, *PTR], STRINGLIKE, slices],
+        ["read", 3, "rangeBound", "boundEnd", 4, 5, 6],
+    )
+    r(
+        ["call", argc[3], SIGNED, PTR, STRINGLIKE, slices],
+        ["read", "?", "rangeBound", "boundStart", 3, (4, subject), 5, 6],
+        after=read_subject,
+    )
+    r(["call", argc[2], PTR, STRINGLIKE, slices], ["read", 3, "rangeBound", "boundOnly", 4, 5])
+    r(["rangeBound", "longBits", PTR, [*PTR, *SIGNED]], ["read", 3, "boundHigh"])
+    r(["rangeBound", "longBits", UINT, [*PTR, *SIGNED]], ["clamped", UINT[-1]])
+    r(["rangeBound", "wideNumber", PTR, PTR], ["clamped", UINT[-1]])
+    r(["boundHigh", "wideNumber", PTR, PTR], ["unpackWord", 3, 4, "boundDigits"])
+    limb = UINT[:64]
+    for sign, bound in [(limb[:8], UINT[-1]), (limb[8:16], SIGNED[0])]:
+        r(["digits", *[limb] * 4, sign, ZERO, "boundDigits"], ["clamped", bound])
+    r(["clamped", SIGNED, "boundEnd"], ["call", argc[3], 2])
+    r(["clamped", SIGNED, "boundOnly"], ["call", argc[2], 2])
+    signed, fetch = register("limit", SIGNED)
+    r(
+        ["clamped", SIGNED, "boundStart", SIGNED],
+        ["call", argc[3], (2, signed), 4, "?"],
+        after=fetch,
+    )
     for op in ("string.sub", "string.byte"):
         r(["call", argc[3], SIGNED, SIGNED, STRINGLIKE, op], ["range", 3, 4, 5, op])
     r(["call", argc[2], SIGNED, STRINGLIKE, "string.sub"], ["range", UINT[-1], 3, 4, "string.sub"])
@@ -130,6 +158,14 @@ def library(m, register, text, read_text, promote):
                     "charsDone",
                 ],
             )
+    r(["call", argc[1], [*neg, *UINT[256:]], "string.char"], ["raise", "charRangeError"])
+    r(["call", argc[1], PTR, "string.char"], ["read", 3, "wideChar"])
+    r(["wideChar", ["longBits", "wideNumber"], DATA, DATA], ["raise", "charRangeError"])
+    r(["call", argc[2], PTR, STRINGLIKE, "string.rep"], ["read", 3, "wideRep"])
+    r(["call", argc[3], STRINGLIKE, PTR, STRINGLIKE, "string.rep"], ["read", 4, "wideRep"])
+    r(["wideRep", "longBits", PTR, DATA], ["read", 3, "boundHigh", "repWide"])
+    r(["clamped", neg, "repWide"], ["got", EMPTY])
+    r(["clamped", UINT, "repWide"], ["raise", "repSizeError"])
     r(["moreChars", STRINGLIKE, "charsDone"], ["got", 2])
     r(["moreChars", STRINGLIKE, SINGLE], ["new", "pair", 2, 3, "moreChars"])
 

@@ -169,8 +169,11 @@ def output(m, proj, copy, drop, register, promote):
             [(2, {g: [char(c) for c in spelling] for g, spelling in zip(items, spellings)})],
         )
     # A separate cursor walks the literal's glyphs in the original code.
+    r(["print", "utf8Pattern"], [text[BYTES[b]] for b in b"[\x00-\x7f\xc2-\xfd][\x80-\xbf]*"])
     static = {
-        g: [char(c) for c in name] for name, g in KEY_STRINGS.items() if g not in lex.IDENTIFIERS
+        g: [char(c) for c in name.removeprefix("name.")]
+        for name, g in KEY_STRINGS.items()
+        if g not in lex.IDENTIFIERS
     }
     r(["print", list(static)], [(2, static)])
     stored = {t: "src." + t for t in LIT} | {t: "spell." + t for t in lex.IDENTIFIERS}

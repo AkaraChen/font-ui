@@ -64,6 +64,9 @@ BUILTINS = [
     "table.pack",
     "table.concat",
     "rawget",
+    "require",
+    "debug.getmetatable",
+    "debug.setmetatable",
     "select",
     "getmetatable",
     "setmetatable",
@@ -108,6 +111,29 @@ BUILTINS = [
     "math.type",
     "math.tointeger",
 ]
+# First-class global functions and module members use ordinary lexical
+# bindings. Keep the callable and the identifier in distinct alphabets.
+BASE = [s for s in BUILTINS if "." not in s and s[0].islower()]
+MEMBERS = [s for s in BUILTINS if "." in s]
+LIBRARIES = list(dict.fromkeys(s.split(".")[0] for s in MEMBERS))
+SPELL = {
+    s: "name." + s
+    for s in (
+        *BASE,
+        *LIBRARIES,
+        *(s.split(".")[1] for s in MEMBERS),
+        "maxinteger",
+        "mininteger",
+        "none",
+        "charpattern",
+        "__band",
+        "__bor",
+        "__bxor",
+        "__shl",
+        "__shr",
+        "__bnot",
+    )
+}
 METHODS = {"method." + s: s for s in BUILTINS if s.startswith("string.")}
 CONSTANTS = ["true", "false", "nil"]
 FIELDS = ["padding", "gap", "radius", "fill", "onClick", "label"]
@@ -206,6 +232,7 @@ SYMS = dict(
     )
 )
 TOKENS = [
+    *SPELL.values(),
     *LABELS,
     *JUMPS,
     "jumpOut",
@@ -485,7 +512,7 @@ def lex(a):
     )
     change({"exp." + str(n): ["scaleUp", INTEGERS[n]] for n in range(100)})
     a.join({(raw["<"], *symbol("close"), raw[">"]): "attrClose"})
-    a.join({word(s): s for s in WORDS})
+    a.join({word(s): s for s in WORDS} | {word(s): g for s, g in SPELL.items() if s not in BASE})
     change({g: ["name", t] for g, t in zip(first, tail)})
     a.join(
         {
@@ -619,24 +646,89 @@ def lex(a):
     a.join({tuple(bits[int(c)] for c in format(i, "06b")): v for i, v in enumerate(INTEGERS[:64])})
     # Normalize the declaration sugar, then number definitions by source
     # order. A filtered innermost-pair pass identifies matching ends.
-    names = [*NAMES, "_VERSION", "_G"]
-    a.join({("local", "function", n): "define" + n for n in names})
+    # A direct call can keep the compact primitive token if its name
+    # never occurs in a binding position. Otherwise all uses, including
+    # earlier closures, must go through the ordinary environment chain.
+    once(
+        [
+            (
+                [BASE],
+                [(0, a.change({s: SPELL[s] for s in BASE}))],
+                [["local", "global", "function", "dot", "colon", "for", "comma", "gt"]],
+                [],
+            ),
+            (
+                [BASE],
+                [(0, a.change({s: SPELL[s] for s in BASE}))],
+                [],
+                [["comma", "eq", "lt", "rp", "in"]],
+            ),
+            ([MEMBERS], [], ["lp"], ["comma"]),
+            (
+                [MEMBERS],
+                [(0, a.change({s: "mutable." + s for s in MEMBERS}))],
+                [],
+                [["eq", "comma"]],
+            ),
+        ],
+        visible=TOKENS,
+    )
+
+    def indirect(direct, triggers):
+        # Broadcast a single flag from the start mark. Never inspect a
+        # literal, comment, or another spelling to determine a value.
+        once(
+            [(["boot", triggers], [(0, sub("boot", ["boot", "expandNames"]))])],
+            visible=["boot", *triggers],
+        )
+        once(
+            [
+                (
+                    [list(direct)],
+                    [(0, a.change({k: [*seq(v), "expandNames"] for k, v in direct.items()}))],
+                    ["expandNames"],
+                    [],
+                )
+            ],
+            visible=["expandNames", *direct],
+        )
+        change({"expandNames": []})
+
+    for s in BASE:
+        indirect({s: SPELL[s]}, [SPELL[s]])
+    # Keep module reads compact only when the table cannot be aliased.
+    members = {s: [SPELL[s.split(".")[0]], "dot", SPELL[s.split(".")[1]]] for s in MEMBERS}
+    mutable = {"mutable." + k: v for k, v in members.items()}
+    indirect(
+        members,
+        [*(SPELL[s] for s in LIBRARIES), *mutable, "require", SPELL["require"], "_G", "_ENV"],
+    )
+    change(mutable)
+    names = [*NAMES, *SPELL.values(), "_VERSION", "_G", "self", "n"]
+    a.join(
+        {("local", "function", n): "define" + n for n in names}
+        | {("global", "function", n): "globalFunction" + n for n in names}
+    )
     # Declare the cell first. The closure must capture its own name.
-    change({"define" + n: ["local", n, "semi", n, "eq", "function"] for n in names})
+    change(
+        {"define" + n: ["local", n, "semi", n, "eq", "function"] for n in names}
+        | {"globalFunction" + n: ["global", n, "semi", n, "eq", "function"] for n in names}
+    )
     # Method declarations desugar to field assignments. Only the colon
     # form introduces self. Leave the body and its environment untouched.
     once(
         [
             (
-                ["function", names, sep, names, "lp"],
+                ["function", names, *(["dot", names] * depth), sep, names, "lp"],
                 [
-                    (4, sub("lp", ["eq", "function", "lp", *extra])),
-                    (2, sub(sep, "dot")),
+                    (4 + 2 * depth, sub("lp", ["eq", "function", "lp", *extra])),
+                    (2 + 2 * depth, sub(sep, "dot")),
                     (0, sub("function", [])),
                 ],
                 [],
                 ahead,
             )
+            for depth in range(5)
             for sep, ahead, extra in [
                 ("dot", [], []),
                 ("colon", ["rp"], ["self"]),

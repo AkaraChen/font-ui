@@ -293,6 +293,51 @@ def numbers(m, take, register, look, promote):
         )
         r([op, PTR, SIGNED], ["read", 2, "decimalOp", 3, op])
         r(["decimalOp", "decimalValue", ZERO, SIGNED, SIGNED, op], [op, 4, 5, "asFloat"])
+    # Fractions carry their own sign. When an integer crosses zero
+    # borrow a unit to keep both limbs of a decimal pointing the same way.
+    for state in ("decimalOp", "decimalLeftOp"):
+        r(
+            [state, "decimalValue", SIGNED, SIGNED, SIGNED, "add"],
+            [(3, value), "add", 4, 5, "normalizeDecimal", "?"],
+            after=get_value,
+        )
+    r(
+        ["decimalOp", "decimalValue", SIGNED, SIGNED, SIGNED, "sub"],
+        [
+            (3, {x: value[y] for x, y in inverse.items()}),
+            "add",
+            (4, inverse),
+            5,
+            "normalizeDecimal",
+            "?",
+        ],
+        after=get_value,
+    )
+    r(
+        ["decimalLeftOp", "decimalValue", SIGNED, SIGNED, SIGNED, "sub"],
+        [(3, value), "add", 4, (5, inverse), "normalizeDecimal", "?"],
+        after=get_value,
+    )
+    for sign, whole in [(1, UINT[1:]), (-1, negative)]:
+        borrow = {VALUES[-sign * i]: VALUES[sign * (1000 - i)] for i in range(1, 1000)}
+        adjust = {VALUES[sign * i]: VALUES[sign * (i - 1)] for i in range(1, len(UINT))}
+        r(
+            ["got", whole, "normalizeDecimal", list(borrow)],
+            [
+                "new",
+                "decimalValue",
+                "?",
+                (2, adjust),
+                (4, {k: value[v] for k, v in borrow.items()}),
+                "got",
+            ],
+            after=get_value,
+        )
+    r(
+        ["got", SIGNED, "normalizeDecimal", SIGNED],
+        ["new", "decimalValue", "?", 2, (4, value), "got"],
+        after=get_value,
+    )
     r(["got", PTR, "asFloat"], ["got", 2])
     r(["got", SIGNED, "asFloat"], ["new", "decimalValue", ZERO, 2, "got"])
     r(["call", COUNT[1], SIGNED, "math.abs"], ["got", (3, absolute)])

@@ -16,6 +16,48 @@ from standard import FONT, ROOT, dump, sha, shape, wire
 # exactly that many successful calls. Additional ranges deliberately cover
 # families that the current machine cannot finish. No driver rewriting.
 RANGES = [
+    # These continuous prefixes preserve declarations and repeated tests
+    # already checked in isolation. Counts refer to assertion executions.
+    ("library", "attrib", 4, 11, 4, "preloaded library identity", [(4, 8), (11, 11)]),
+    ("library", "bwcoercion", 1, 78, 0, "complete string metatable installer (no assertions)"),
+    (
+        "library",
+        "strings",
+        4,
+        122,
+        86,
+        "string operations with integer limits, error handlers and repetitions",
+    ),
+    ("library", "bitwise", 8, 12, 2, "sign-bit shift and integer representation"),
+    ("library", "bitwise", 60, 63, 4, "full-width out-of-range shift counts"),
+    (
+        "language",
+        "calls",
+        4,
+        78,
+        15,
+        "aliased builtins, calls, recursion, methods and argument adjustment",
+    ),
+    (
+        "language",
+        "constructs",
+        4,
+        59,
+        24,
+        "control flow, precedence, signed fractions and short circuit",
+    ),
+    (
+        "language",
+        "vararg",
+        4,
+        53,
+        32,
+        "tail results through assert, next, unpack and method arguments",
+    ),
+    ("language", "goto", 313, 318, 2, "an inner global shadows an outer local"),
+    ("language", "goto", 336, 344, 3, "recursive global function and local restoration"),
+    ("language", "goto", 376, 384, 2, "reopen a read-only global scope"),
+    ("language", "goto", 415, 438, 5, "parallel global initialization and _ENV identity"),
     ("library", "tpack", 24, 25, 1, "native field sizes", [(4, 6), (13, 20), (24, 25)]),
     *(
         ("library", "tpack", n, n, 1, "integer pack/unpack boundaries", [(4, 6), (n, n)])
@@ -420,6 +462,30 @@ def observe():
             0,
             "captured constant",
         )
+    for first, last, payload, diagnostic in [
+        (306, 306, b"global none; X = 1", "global"),
+        (307, 307, b"global none; function XX() end", "global"),
+        (310, 310, b"global X<close>", "attribute"),
+        (311, 311, b"global <close> *", "attribute"),
+        (325, 326, None, "global"),
+        (352, 353, None, "const"),
+        (357, 360, None, "const"),
+        (364, 366, None, "global"),
+        (370, 373, None, "global"),
+    ]:
+        raw = excerpt("goto", first, last)
+        origin = {"category": "reject", "diagnostics": ["syntax.error." + diagnostic]}
+        if payload:
+            at = raw.index(payload)
+            origin.update(lines=[first, last], byte_range_in_line=[at, at + len(payload)])
+            raw = raw[at : at + len(payload)]
+        else:
+            origin.update(ranges=[(first, last)])
+            if b"]]" in raw:
+                end = raw.index(b"]]")
+                origin["byte_range_in_ranges"] = [0, end]
+                raw = raw[:end]
+        probe("goto", first, origin, raw, 0, "global declarations and scope policies")
     for file, n, s, topic in INVALID:
         raw = excerpt(file, n, n)
         i = raw.index(s)

@@ -11,7 +11,7 @@ from ot import Assembler
 from runtime import runtime
 
 
-def build(*, passes=192, out=Path("dist/standard")):
+def build(*, passes=256, out=Path("dist/standard")):
     a = Assembler()
     a.gid(".notdef")
     lex(a)

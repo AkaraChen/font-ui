@@ -6,6 +6,7 @@ The heap is a list of tagged triples. References are shared by closures.
 import itertools
 
 from lex import (
+    BASE,
     BUILTINS,
     BYTES,
     COLORS,
@@ -29,6 +30,7 @@ from lex import (
     SIGNED,
     SINGLE,
     SOURCE,
+    SPELL,
     STYLES,
     TOKENS,
     TYPES,
@@ -64,6 +66,7 @@ PREC = {
 OP = list(PREC)
 NAMES = [
     *NAMES,
+    *SPELL.values(),
     "_VERSION",
     "_G",
     "_ENV",
@@ -88,6 +91,7 @@ STRING = [
     *STYLES,
     *COLORS,
     "luaVersion",
+    "utf8Pattern",
 ]
 VAL = [*PTR, *CONSTANTS, *STRING, *SIGNED, *BUILTINS, "mainThread"]
 FALSY = ["false", "nil"]
@@ -107,6 +111,7 @@ DATA = [
     *FUN,
     *FIELDS,
     "metaSlot",
+    "globalRef",
     "closure",
     "pair",
     "table",
@@ -273,11 +278,11 @@ def runtime(m):
     )
     advance = proj([(["H", PC], [(1, advance_op)])])
 
-    def look(lhs, rhs, before=()):
+    def look(lhs, rhs, before=(), after=()):
         if before == [take]:
-            r(lhs, [rhs[0], "?", *rhs[1:]], [advance], [fetch])
+            r(lhs, [rhs[0], "?", *rhs[1:]], [advance], [fetch, *after])
         else:
-            r(lhs, [rhs[0], "?", *rhs[1:]], before, [peek, fetch])
+            r(lhs, [rhs[0], "?", *rhs[1:]], before, [peek, fetch, *after])
 
     # The environment register points to a linked list of lexical bindings.
     # Hidden argument and caller stacks use the same read port.
@@ -380,6 +385,12 @@ def runtime(m):
         "classify",
         "otherType",
         "array",
+        "metaReceiver",
+        "rangeBound",
+        "wideShift",
+        "wideChar",
+        "wideRep",
+        "boundHigh",
         "entry",
         "pairHead",
         "pairCell",
@@ -486,6 +497,9 @@ def runtime(m):
         "upperTriple",
         "endPart",
         "globals",
+        "globalList",
+        "moduleList",
+        "moduleReady",
         "freeze",
         "parkFrame",
         "delimiterUnit",
@@ -520,6 +534,7 @@ def runtime(m):
         after=register("resultName", NAMES)[1],
     )
     r(["assignNext", "assigned"], ["stmt"])
+    r(["stmt", "moreGlobals"], ["globalResults"])
     look(["stmt"], ["statement"])
     from labels import JUMPS, LABELS
 
@@ -534,17 +549,35 @@ def runtime(m):
     # File chunks may declare a default policy and explicit writable
     # globals. This experiment starts with an empty global name space.
     look(["statement", "global"], ["globalDecl"], [take])
+    r(["globalDecl", "mul"], ["stmt"], [take])
+    r(["globalDecl", SPELL["none"]], ["stmt"], [take])
     look(["globalDecl", "lt"], ["attribute"], [take])
     look(["attribute", "const"], ["bracket"], [take])
     look(["bracket", "gt"], ["defaultGlobal"], [take])
     m.hide("constGlobals")
     r(["defaultGlobal", "mul"], ["constGlobals", "stmt"], [take])
-    look(["globalDecl", NAMES], ["globalInit", 2], [take])
-    r(["globalInit", "eq", NAMES], ["expr", "let", 3], [take])
-    r(["globalInit", TOKENS, NAMES], ["binding", "?", "nil", 3, "globalNext"], after=getenv)
-    look(["globalNext"], ["globalSep"])
-    look(["globalSep", "comma"], ["globalDecl"], [take])
-    r(["globalSep", TOKENS], ["stmt"])
+    look(["defaultGlobal", NAMES], ["globalInit", 2, "globalTargets"], [take])
+    look(["globalDecl", NAMES], ["globalInit", 2, "globalTargets"], [take])
+    look(["globalInit", "lt"], ["globalAttribute"], [take])
+    look(["globalAttribute", "const"], ["globalClose"], [take])
+    look(["globalClose", "gt"], ["globalInit"], [take])
+    # Explicit globals are lexical aliases to _ENV fields. Evaluate the
+    # entire RHS in the previous scope before installing the aliases.
+    look(["globalInit", "comma"], ["globalMore"], [take])
+    look(["globalMore", NAMES], ["globalInit", 2], [take])
+    r(["globalInit", "eq"], ["expr", "tripleInit"], [take])
+    r(["globalInit", TOKENS], ["declareGlobals"])
+    r(["declareGlobals", NAMES], ["binding", "?", "globalRef", 2, "declareGlobals"], after=getenv)
+    r(["declareGlobals", "globalTargets"], ["stmt"])
+    r(["binding", ENV, "globalRef", NAMES], ["new", 2, 3, 4, "bind"])
+    r(["globalResults", VAL], ["globalValue", "?", 2], after=register("resultName", NAMES)[1])
+    global_slot, global_read = register("lookupKey", NAMES)
+    r(
+        ["globalValue", NAMES, VAL],
+        ["binding", "?2", "globalRef", 2, (2, global_slot), "set", 3, "?", "moreGlobals"],
+        after=[*global_read, promote("?2"), *getenv],
+    )
+    r(["globalResults", "endResults", "globalTargets"], ["stmt"])
     look(["statement", "local"], ["localName"], [take])
     look(["localName", "lt"], ["prefixLocal"], [take])
     look(["prefixLocal", "const"], ["prefixLocalClose"], [take])
@@ -593,12 +626,25 @@ def runtime(m):
     r(["envRead", ENV], [(2, env), "find", 2])
     r(["find", PTR], ["read", 2, "found", 2])
     # Resolve the built-in only after trying all lexical bindings.
+    from modules import modules
+
+    modules(m, register)
     r(["find", "nil", "load", "_VERSION"], ["got", "luaVersion"])
+    builtin = {SPELL[s]: s for s in BASE}
+    r(["defaultValue", list(builtin)], ["got", (2, builtin)])
     global_key, read_key = register("globalKey", NAMES)
     global_address, read_address = register("target", PTR)
     global_pointer, get_globals = register("globalPointer", PTR)
+    from lex import LIBRARIES
+
+    defaults = [*builtin, *(SPELL[s] for s in LIBRARIES)]
+    r(["find", "nil", "load", defaults], ["checkGlobal", "?", 4], after=get_globals)
+    r(["checkGlobal", "?", defaults], ["defaultValue", 3])
+    r(["checkGlobal", PTR, defaults], ["globals", 2, "globalRead", 3])
+    r(["seekEntry", "nil", defaults, "globalLoaded"], ["defaultValue", 3])
     r(["find", "nil", "load", ["_G", "_ENV"]], ["globals", "?"], after=get_globals)
-    r(["globals", "?"], ["new", "table", "nil", NUM[0], "globals"])
+    r(["globals", "?"], ["new", "luaVersion", "_VERSION", "nil", "globalList"])
+    r(["globalList", PTR], ["new", "table", 2, NUM[0], "globals"])
     r(
         ["globals", PTR, "globalRead", NAMES],
         [(2, global_pointer), "indexed", "?", 2, (4, global_key), "globalLoaded"],
@@ -616,7 +662,9 @@ def runtime(m):
     for n in NAMES:
         r(["found", ENV, VAL, n, PTR, "load", n], ["got", 3])
         r(["found", ENV, VAL, n, PTR, "set", VAL, n], ["update", 2, 5, 7, n])
-    r(["found", ENV, VAL, NAMES, PTR], ["find", 2])
+        r(["found", ENV, "globalRef", n, PTR, "load", n], ["find", "nil", "load", n])
+        r(["found", ENV, "globalRef", n, PTR, "set", VAL, n], ["find", "nil", "set", 7, n])
+    r(["found", ENV, [*VAL, "globalRef"], NAMES, PTR], ["find", 2])
     target, get_target = register("target", PTR)
     r(
         ["update", ENV, PTR, VAL, NAMES],
@@ -771,9 +819,15 @@ def runtime(m):
         r(["argEnd", "rp", VAL, c], ["call", n, 3], [take])
     r(["call", COUNT[0], "Space"], ["new", "Space", "nil", "nil", "got"])
     r(["call", COUNT[1], NUM, "Space"], ["new", "Space", 3, "nil", "got"])
-    for i in range(2, len(COUNT)):
-        r(["call", COUNT[i], *([VAL] * i), "assert"], ["call", COUNT[1], 2 + i, "assert"])
     m.hide("assert.pass")
+    for i in range(2, len(COUNT)):
+        tail = [VAL] * (i - 1)
+        r(
+            ["call", COUNT[i], *tail, TRUTHY, "assert"],
+            ["assert.pass", "received", COUNT[i], *range(3, i + 3)],
+        )
+        r(["call", COUNT[i], *tail, FALSY, "assert", "protected"], ["raise", 1 + i, "protected"])
+        r(["call", COUNT[i], *tail, FALSY, "assert"], ["assert.fail", 2 + i])
     r(["call", COUNT[1], TRUTHY, "assert"], ["assert.pass", "got", 3])
     r(["call", COUNT[1], FALSY, "assert"], ["assert.fail", 3])
     r(["call", COUNT[1], [*CONSTANTS, *coercible], "tostring"], ["new", "string", 3, "nil", "got"])

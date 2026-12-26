@@ -98,6 +98,9 @@ def loops(m, look, take, jump, remove, env, getenv, register, promote):
     look(["valueName", NAMES], ["loopIn", 2], [take])
     look(["loopIn", "in"], ["iterator"], [take])
     modes = ["ipairs", "pairs"]
+    r(["iterator", NAMES], ["load", 2, "loopFunction"], [take])
+    look(["got", modes, "loopFunction"], ["openIterator", 2])
+    look(["got", "next", "loopFunction"], ["nextSequence"])
     look(["iterator", modes], ["openIterator", 2], [take])
     look(["iterator", "next"], ["nextSequence"], [take])
     r(["nextSequence", "comma"], ["expr", "iteratorSource", "pairs"], [take])

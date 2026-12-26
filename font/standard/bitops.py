@@ -122,7 +122,11 @@ def bitops(m, register):
     # Right shifts are logical and fill with zero, even for negative values.
     negative = SIGNED[: -len(U)]
     dec = rename(U[1:], U[:-1])
+    # All integers which require a wide record have magnitude >= 64.
+    # A shift by that magnitude always empties a 64-bit word.
+    r(["wideShift", ["wideNumber", "longBits"], DATA, DATA], ["got", Z])
     for op, inverse in [("shr", "shl"), ("shl", "shr")]:
+        r([op, PTR, numbers], ["read", 2, "wideShift"])
         r([op, negative, PTR], [inverse, (2, {VALUES[-i]: U[i] for i in range(1, len(U))}), 3])
         r([op, U[64:], PTR], ["got", Z])
         r([op, Z, PTR], ["got", 3])

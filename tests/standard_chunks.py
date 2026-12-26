@@ -9,6 +9,7 @@ import uharfbuzz as hb
 from standard import ALL, FONT, ROOT, dump, sha, shape, wire
 
 FILES = {
+    "bwcoercion": "e74cea2bb42125daca7f5536df31bb2684b74ffcbeb3b1198e31cc257aa659f6",
     "tpack": "43984831af8269b9f9c1be90d39880863b395e835bf094e5dc5be2025674a246",
     "sort": "283f72b600acda62016689c92a694f2b91c1fc49dbcba377a9a5ed78b2784dc3",
     "pm": "f1413157b8dc0979f9cda8b2551cc9a953a719e5b14d2b84f375462e56355dc5",
@@ -517,6 +518,82 @@ assert(not a[6])""",
     check("fncases-9", "local a,b=table.unpack({3}) assert(a==3 and b==nil)", 1)
     check("fncases-10", 'assert(string.rep("ab",3)=="ababab") assert(#string.rep("abc",4)==12)', 2)
     check("global-table", "assert(rawset(_G,'a',5)==_G and rawget(_G,'a')==5)", 1)
+    # These are controls, separate from the verbatim library source in
+    # the ledger. A failure must be observable after installing the hooks.
+    script = excerpt("bwcoercion", 1, 78)
+    assert script == ALL.with_name("bwcoercion.lua").read_bytes()
+    for name, expr in [
+        ("and", '("3" & "6")==2'),
+        ("or", '("1" | 4)==5'),
+        ("xor", '("7" ~ "6")==1'),
+        ("left", '("2" << "3")==16'),
+        ("right", '("8" >> 2)==2'),
+        ("not", '~"3" == -4'),
+        ("wrong", '("1" | "1")==3'),
+    ]:
+        src = b"local check=assert\n" + script + b"check(" + expr.encode() + b")"
+        check(
+            "string-bit-" + name,
+            src,
+            int(name != "wrong"),
+            status=FAILED if name == "wrong" else RETURNED,
+        )
+    for name, src, count in [
+        ("computed-library", 'assert(require("ma".."th")==math)', 1),
+        (
+            "mutable-library",
+            'local s=require"string";local f=s.len; s.len=function(x) return 7 end assert(string.len("a")==7) assert(f("ab")==2)',
+            2,
+        ),
+        (
+            "hidden-library",
+            "local string={len=function(x)return 10 end}; assert(string.len(1)==10)",
+            1,
+        ),
+        (
+            "hidden-builtin",
+            'do local type=function(x) return x end assert(type(3)==3) end assert(type(3)=="number")',
+            2,
+        ),
+        (
+            "library-cache",
+            'local debugTable=require"debug";debug=nil;assert(require"debug"==debugTable and debug==nil)',
+            1,
+        ),
+        (
+            "module-method",
+            'local debug=require"debug"; local t=setmetatable({},{__metatable=7}); assert(debug.getmetatable(t).__metatable==7)',
+            1,
+        ),
+        (
+            "string-meta",
+            'local x=getmetatable(""); assert(x==getmetatable("abc") and x.__index==string)',
+            1,
+        ),
+        ("parallel-fields", "local a,b={x=4},{y=6}; a.x,b.y=b.y,a.x assert(a.x==6 and b.y==4)", 1),
+        (
+            "extra-results",
+            "local function f() return 1,nil,3 end local a,b,c,d=pcall(f) assert(a and b==1 and c==nil and d==3)",
+            1,
+        ),
+        ("module-wrong", 'assert(require"table"==string)', 0),
+        (
+            "char-error-wrong",
+            'local ok,msg=pcall(string.char,256) assert(not ok and string.find(msg,"negative"))',
+            0,
+        ),
+    ]:
+        check(name, src, count, status=RETURNED if count else FAILED, fuel=8192)
+    check(
+        "undeclared-read",
+        "global none if false then local z=Y end",
+        0,
+        "syntax.error.global",
+        REJECTED,
+    )
+    check(
+        "undeclared-write", "global none if false then Y=2 end", 0, "syntax.error.global", REJECTED
+    )
     check("pattern-control", "assert(string.match('ab--ab','a.-b')=='ab--ab')", 0, status=FAILED)
     check("pattern-generated", "local p='%d'..'+' assert(string.match('ab63cd',p)=='63')", 1)
     check(

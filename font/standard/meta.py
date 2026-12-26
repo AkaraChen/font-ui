@@ -19,7 +19,6 @@ def meta(m, register):
     r(["got", "nil", "protect", ENV, PTR], ["installMeta", 4, 5])
     r(["got", VAL, "protect", ENV, PTR], ["raise", "nil"])
     r(["installMeta", ENV, PTR], ["writeIndex", 2, "metaSlot", 3, "got", 3])
-    r(["call", COUNT[1], PTR, "getmetatable"], ["indexed", "metaSlot", 3, "visibleMeta"])
     r(["call", COUNT[1], [*SIGNED, *CONSTANTS], "getmetatable"], ["got", "nil"])
     r(["got", "nil", "visibleMeta"], ["got", "nil"])
     r(["got", PTR, "visibleMeta"], ["indexed", "__metatable", 2, "getProtected", 2])

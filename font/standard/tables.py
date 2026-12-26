@@ -3,14 +3,14 @@ the table header at its original address. All aliases observe the new head.
 """
 
 from lex import INTEGERS as INT
-from lex import TOKENS
+from lex import METHODS, TOKENS
 from machine import rename
 from runtime import ENV, FIELDS, KEY_STRINGS, NAMES, OP, PTR, STRING, VAL
 
 
 def tables(m, look, take, register, get_target, target, promote, argc):
     r = m.rule
-    terminators = [t for t in TOKENS if t not in OP]
+    terminators = [t for t in TOKENS if t not in (*OP, "lp", "dot", "ls", "colon", *METHODS)]
     kinds = ["table", "Column", "Row"]
     keys = [*VAL, *NAMES, *FIELDS, "metaSlot"]
     successor = rename(INT[:-1], INT[1:])
@@ -48,6 +48,20 @@ def tables(m, look, take, register, get_target, target, promote, argc):
     r(["post", "ls", PTR], ["expr", "index", 3], [take])
     r(["post", "rs", VAL, "index", PTR], ["indexed", 3, 5], [take])
     look(["indexed", keys, PTR, "lvalue"], ["destination", 2, 3])
+    # Preserve both table identities and both keys before evaluating
+    # either initializer. Writes commit from right to left.
+    r(["destination", "comma", keys, PTR], ["expr", "secondDestination", 3, 4], [take])
+    look(["indexed", keys, PTR, "secondDestination"], ["secondField", 2, 3])
+    r(["secondField", ["ls", "dot"], keys, PTR], ["indexed", 3, 4, "secondDestination"])
+    r(["secondField", "eq", keys, PTR], ["expr", "rightFirst", 3, 4], [take])
+    r(["post", "comma", VAL, "rightFirst"], ["expr", "rightLast", 3], [take])
+    saved, fetch = register("target", VAL)
+    r(
+        ["post", terminators, VAL, "rightLast", VAL, keys, PTR, keys, PTR],
+        ["writeIndex", 3, (5, saved), 6, 7, "writeIndex", "?", 8, 9, "stmt"],
+        after=fetch,
+    )
+    r(["destination", ["lp", "lb", "colon", *STRING], keys, PTR], ["indexed", 3, 4, "ignore"])
     r(["destination", "eq", keys, PTR], ["expr", "writeValue", 3, 4], [take])
     r(["destination", ["ls", "dot"], keys, PTR], ["indexed", 3, 4, "nestedTarget"])
     r(["post", terminators, VAL, "writeValue", keys, PTR], ["writeIndex", 3, 5, 6, "stmt"])
