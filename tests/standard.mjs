@@ -49,8 +49,8 @@ await page.addInitScript(() => {
     }
   }
 })
-async function settled(n) {
-  await page.waitForFunction(count => received.length >= count, n, { timeout: 30000 })
+async function settled(n, timeout = 30000) {
+  await page.waitForFunction(count => received.length >= count, n, { timeout })
   return page.evaluate(() => new Promise(resolve => requestAnimationFrame(() =>
     requestAnimationFrame(() => resolve({ ...received.at(-1), now: performance.now() })))))
 }
@@ -200,7 +200,18 @@ try {
   const beforeBurst = await count()
   const start = Date.now()
   for (const key of 'ABA'.repeat(3)) await page.touchscreen.tap(150,key==='A'?46:130)
-  results.burst = { ...await settled(beforeBurst+9), elapsed: Date.now()-start }
+  // The worker shapes nine independent programs in series. Check every
+  // completed frame and retain its timing, including on slower CI hosts.
+  results.burst = { ...await settled(beforeBurst+9, 60000), elapsed: Date.now()-start }
+  const burst = await page.evaluate(n => received.slice(n).map(({ at, targets }) =>
+    ({ at, labels: targets.map(t => t.label) })), beforeBurst)
+  let a = 2, b = 5
+  assert.deepEqual(burst.map(frame => frame.labels), [...'ABA'.repeat(3)].map(key => {
+    if (key === 'A') a++
+    else b += 5
+    return ['Stars ' + a, 'Votes ' + b]
+  }))
+  results.burst.frames = burst
   assert.deepEqual(labels(results.burst),['Stars 8','Votes 20'])
   compare('burst',await trace())
   for(const name of ['rename','stride','swap','same','callback','parallel','equivalent','keys',
