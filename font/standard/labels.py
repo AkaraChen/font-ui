@@ -1,8 +1,8 @@
 """Resolve jumps without exposing source positions to the transport.
 
 Each name gets its own projection. Only declarations, scope boundaries and
-labels of that spelling can change the legality of a jump. Unresolved
-cases outside this grammar keep a distinct token for the validator.
+labels of that spelling can change the legality of a jump. The validator
+checks forward targets in source order, preserving shadowed labels.
 """
 
 from machine import bank, rename
@@ -39,6 +39,7 @@ def resolve(a, names, tokens, once, change, sub):
     )
     local = a.change(rename(branch, JUMPS))
     leave = a.change({go: ["jumpOut", dst] for go, dst in zip(branch, JUMPS)})
+    forward = a.change({go: ["forwardGoto", dst] for go, dst in zip(branch, JUMPS)})
     invalid = sub([*branch, *LABELS, *last], "badLabel")
     # Backtrack sequences are nearest-first. Identical spellings in an
     # outer block already in scope are not valid new label declarations.
@@ -89,13 +90,11 @@ def resolve(a, names, tokens, once, change, sub):
                 tests.append(([mark], [(0, invalid)], ["blockDo", dest], []))
             tests.extend(
                 [
-                    ([go], [(0, local)], [], [dest]),
+                    ([go], [(0, forward)], [], [dest]),
                     ([go], [(0, local)], [dest], []),
-                    ([go], [(0, leave)], [], ["endDo", dest]),
+                    ([go], [(0, forward)], [], ["endDo", dest]),
                     ([go], [(0, leave)], ["then", dest], []),
                     ([go], [(0, leave)], ["thenElse", dest], []),
-                    ([go], [(0, invalid)], [], ["blockDo", dest]),
-                    ([go], [(0, invalid)], ["endDo", dest], []),
                 ]
             )
         for n in range(1, 5):
@@ -104,7 +103,7 @@ def resolve(a, names, tokens, once, change, sub):
                 [
                     ([go], [(0, rewind[False, n])], [*decls, label], []),
                     ([go], [(0, invalid)], [], [*decls, label]),
-                    ([go], [(0, local)], [], [*decls, end]),
+                    ([go], [(0, forward)], [], [*decls, end]),
                     ([go], [(0, invalid)], [], ["endDo", *decls, label]),
                 ]
             )
@@ -112,7 +111,7 @@ def resolve(a, names, tokens, once, change, sub):
                 tests.append(([go], [(0, rewind[True, n])], [opening, *decls, label], []))
         for decl in ["local", "global"]:
             tests.extend(
-                [([go], [(0, invalid)], [], [decl, label]), ([go], [(0, local)], [], [decl, end])]
+                [([go], [(0, invalid)], [], [decl, label]), ([go], [(0, forward)], [], [decl, end])]
             )
         probe = a.context(tests, visible=visible)
         checks.extend([([g], [(0, probe)]) for g in (go, label, end)])
@@ -123,9 +122,87 @@ def resolve(a, names, tokens, once, change, sub):
     )
     change(
         rename(last, LABELS)
-        | dict.fromkeys(branch, "unresolvedGoto")
+        | {g: ["forwardGoto", j] for g, j in zip(branch, JUMPS)}
         | rename(fn, FUN)
         | rename(finish, END)
         | rename(hidden, internal)
         | {single: "local"}
     )
+
+
+def forward_jumps(m, look, take, remove, jump, env, getenv):
+    """Check a nonlocal forward edge using the same scope walk as execution.
+
+    The first pass saves the cursor just after the operand. The validator
+    resumes there and still checks every statement bypassed at runtime.
+    A sibling arm is never an enclosing block, even if it has a label
+    with the same spelling as a subsequent outer declaration.
+    """
+    from lex import (
+        ELSE,
+        END,
+        FI,
+        FOR,
+        FUN,
+        IF,
+        LOOP,
+        NEXT,
+        PC,
+        REPEAT,
+        SIGNED,
+        TOKENS,
+        UNTIL,
+        WHILE,
+    )
+    from runtime import ENV, NAMES, PTR, VAL
+
+    r = m.rule
+    m.hide("jumpOrigin")
+    save = m.projection([(["H", PC], [(1, m.a.change({PC: ["jumpOrigin", PC]}))])])
+    restore = m.projection([(["H", "jumpOrigin"], [(1, m.a.change({"jumpOrigin": PC}))])])
+    for state, mode in [("checkStmt", "checkJump"), ("statement", "takeJump")]:
+        look([state, "forwardGoto"], [mode], [take])
+        r([mode, JUMPS], ["searchJump", 2, mode], [take], [save] if mode == "checkJump" else [])
+    look(["searchJump", JUMPS], ["jumpToken", 2])
+    for branch, label in zip(JUMPS, LABELS):
+        r(["jumpToken", label, branch], ["reachJump"], [take])
+    r(["reachJump", "checkJump"], ["validate"], after=[remove, restore])
+    r(["reachJump", "takeJump"], ["stmt"])
+    # Do not enter intervening functions, loops or conditionals.
+    for starts, stops in [(IF, FI), (LOOP, NEXT), (FUN, END), (REPEAT, UNTIL)]:
+        for start, skip in zip(starts, jump(stops)):
+            r(["jumpToken", start], ["searchJump"], after=[remove, skip])
+    for alt, skip in zip(ELSE, jump(FI)):
+        r(["jumpToken", alt], ["leaveJump"], after=[remove, skip])
+    r(["jumpToken", ["endDo", *FI, *NEXT, *UNTIL]], ["leaveJump"], [take])
+    r(["jumpToken", [*END, "eof"]], ["syntax.error.label"])
+    r(["jumpToken", "blockDo"], ["skipDo", "outerDo"], [take])
+    look(["skipDo"], ["skipDoToken"])
+    r(["skipDoToken", "blockDo"], ["skipDo", "innerDo"], [take])
+    r(["skipDoToken", "endDo", "innerDo"], ["skipDo"], [take])
+    r(["skipDoToken", "endDo", "outerDo"], ["searchJump"], [take])
+    r(["skipDoToken", "eof"], ["syntax.error.label"])
+    r(["skipDoToken", TOKENS], ["skipDo"], [take])
+    # Crossing a declaration in this block restricts the target to a
+    # final label. Restore the ordinary rule when leaving that block.
+    decls = ["local", "global"]
+    r(["jumpToken", decls, JUMPS, "crossedLocal"], ["searchJump", 3, 4], [take])
+    r(["jumpToken", decls, JUMPS], ["searchJump", 3, "crossedLocal"], [take])
+    look(["reachJump", "crossedLocal"], ["finalToken"])
+    look(["finalLabel"], ["finalToken"])
+    r(["finalToken", ["semi", *LABELS]], ["finalLabel"], [take])
+    r(["finalToken", ["eof", "endDo", *FI, *ELSE, *END, *NEXT]], ["reachJump"])
+    r(["finalToken", TOKENS], ["syntax.error.label"])
+    r(["leaveJump", JUMPS, "crossedLocal"], ["leaveJump", 2])
+    r(["jumpToken", TOKENS], ["searchJump"], [take])
+    r(["leaveJump", JUMPS, "checkJump"], ["searchJump", 2, 3])
+    r(["leaveJump", JUMPS, "takeJump", "block", ENV], ["jumpRestore", "?", 2, 5], after=getenv)
+    r(["jumpRestore", ENV, JUMPS, ENV], ["jumpResume", 3, (4, env)])
+    for name, tail in [
+        ("again", [WHILE]),
+        ("retry", [REPEAT]),
+        ("advance", [SIGNED, SIGNED, SIGNED, NAMES, FOR]),
+        ("stepIndex", [VAL, PTR, NAMES, NAMES, FOR, ["ipairs", "pairs", "gmatchLoop"]]),
+    ]:
+        r(["jumpResume", JUMPS, name, *tail], ["searchJump", 2, "takeJump"])
+    r(["jumpResume", JUMPS], ["searchJump", 2, "takeJump"])

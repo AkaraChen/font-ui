@@ -864,6 +864,72 @@ assert(not a[6])""",
     check("fncases-8", 'local _,d,m=table.unpack({"1/2",700,520}) assert(d==700 and m==520)', 1)
     check("fncases-9", "local a,b=table.unpack({3}) assert(a==3 and b==nil)", 1)
     check("fncases-10", 'assert(string.rep("ab",3)=="ababab") assert(#string.rep("abc",4)==12)', 2)
+    # Check skipped statements as well as the chosen jump target.
+    for name, src in [
+        (
+            "jump-sibling",
+            "local n=0 if true then goto Ok else ::Ok:: n=1 end n=3 ::Ok:: assert(n==0)",
+        ),
+        (
+            "jump-nested",
+            "local function f(n) if n==1 then goto x elseif n==2 then goto x ::x:: return 99 end ::x:: return 12 end assert(f(1)==12 and f(2)==99)",
+        ),
+        (
+            "jump-inner-exit",
+            "local n=3 do if n==3 then goto out end n=0 end n=2 ::out:: assert(n==3)",
+        ),
+        (
+            "jump-conditional-label",
+            "local n=9 if true then goto skip end if true then ::skip:: n=1 end ::skip:: assert(n==9)",
+        ),
+        (
+            "jump-while",
+            "local x=3 while x>0 do if x==1 then goto finish end x=x-1 end ::finish:: assert(x==1)",
+        ),
+        (
+            "jump-numeric",
+            "local x=0 for k=1,5 do if k==3 then goto done end x=x+k end ::done:: assert(x==3)",
+        ),
+        ("jump-do-private", 'goto L do ::L:: error("no") end ::L:: assert(true)'),
+        ("jump-outer-function", "goto L function g() ::L:: end assert(false) ::L:: assert(true)"),
+        (
+            "jump-repeat",
+            "local i=0 repeat local q=2 if q==2 then goto done end until false ::done:: assert(i==0)",
+        ),
+        ("jump-do-end", "local i=0 do goto end1 do local y=0 end ::end1:: i=i+2 end assert(i==2)"),
+        (
+            "jump-pairs",
+            "local n=0 for k,v in pairs({a=1}) do if v==1 then goto ok end n=8 end ::ok:: assert(n==0)",
+        ),
+    ]:
+        check(name, src, 1)
+    for name, src in [
+        ("jump-absent-dead", "if false then goto Missing end assert(true)"),
+        ("jump-absent", "goto Missing"),
+        ("jump-sibling-private", "if true then goto L else ::L:: print(123) end"),
+        (
+            "jump-jumps-over-local",
+            "do local x=9 if x==9 then goto L end local x=7 ::L:: assert(x==7) end",
+        ),
+        (
+            "jump-local-function",
+            "local x=7 if true then goto L end local function g() ::L:: end x=0 ::L:: assert(x==7)",
+        ),
+        (
+            "jump-hidden-declaration",
+            "if false then goto x local x=5 ::x:: print(x) end assert(true)",
+        ),
+        ("jump-active-local", "goto L local x=4 ::L:: assert(false)"),
+    ]:
+        check(name, src, 0, "syntax.error.label", REJECTED)
+    check("jump-tail-label", "goto label local x=9 ::label::", 0)
+    check(
+        "jump-wrong-destination",
+        "local x=0 if true then goto L else ::L:: x=1 end x=7 ::L:: assert(x==7)",
+        0,
+        status=FAILED,
+    )
+    check("jump-skipped-operand", "goto L local x = 1+ ::L::", 0, "syntax.error.operand", REJECTED)
     check("global-table", "assert(rawset(_G,'a',5)==_G and rawget(_G,'a')==5)", 1, fuel=8192)
     check(
         "env-numeric",

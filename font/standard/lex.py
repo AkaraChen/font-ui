@@ -266,7 +266,7 @@ TOKENS = [
     *JUMPS,
     "jumpOut",
     "jumpLocal",
-    "unresolvedGoto",
+    "forwardGoto",
     *NAMES,
     *FUN,
     *END,

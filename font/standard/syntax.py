@@ -293,6 +293,7 @@ def syntax(m, look, take, remove, ops):
             "operand",
             [
                 *then,
+                *LABELS,
                 *closing,
                 "rp",
                 "rb",

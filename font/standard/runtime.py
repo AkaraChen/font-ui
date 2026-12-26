@@ -40,7 +40,7 @@ from lex import (
 from machine import bank, rename
 from patterns import ERRORS, PATTERN_DATA, patterns
 
-PTR = bank("p", 896)
+PTR = bank("p", 960)
 ENV = ["nil", *PTR]
 PREC = {
     "bitOr": 1,
@@ -585,7 +585,9 @@ def runtime(m):
     assignment_continuations(m, COUNT, look, register, promote)
     r(["stmt", "moreGlobals"], ["globalResults"])
     look(["stmt"], ["statement"])
-    from labels import JUMPS, LABELS
+    from labels import JUMPS, LABELS, forward_jumps
+
+    forward_jumps(m, look, take, remove, jump, env, getenv)
 
     r(["statement", LABELS], ["stmt"], [take])
     r(["statement", "jumpOut", "block", ENV], ["leave", "?", 4], [take], getenv)
@@ -724,7 +726,22 @@ def runtime(m):
     r(["defaultValue", list(builtin)], ["got", (2, builtin)])
     global_key, read_key = register("globalKey", NAMES)
     global_address, read_address = register("target", PTR)
-    global_pointer, get_globals = register("globalPointer", PTR)
+    # The global pointer is a single registry slot. Reuse its address
+    # alphabet so that increasing heap size does not duplicate this bank.
+    global_mark = "rootSlot"
+    m.hide(global_mark)
+    registry = ["library." + p for p in PTR]
+    global_pointer = {p: [global_mark, mark] for p, mark in zip(PTR, registry)}
+    get_root = a.context(
+        [
+            (
+                [global_mark, registry],
+                [(1, ch(registry, ["bus." + p for p in PTR])), (0, const([global_mark], []))],
+            )
+        ],
+        visible=[global_mark, *registry],
+    )
+    get_globals = [proj([(["H", global_mark], [(1, get_root)])]), copy, drop]
     from lex import LIBRARIES
 
     defaults = [*builtin, *(SPELL[s] for s in LIBRARIES)]
@@ -767,10 +784,10 @@ def runtime(m):
     reserve = proj([(["H", free[0]], [(1, a.change({free[0]: free[len(fields) + 1]}))])])
     r(
         ["startEnvironment"],
-        [*initial, "hasEnvironment", global_pointer[PTR[0]], "let", PTR[0], "_ENV"],
+        [*initial, "hasEnvironment", *global_pointer[PTR[0]], "let", PTR[0], "_ENV"],
         before=[reserve],
     )
-    r(["startGlobals"], [*initial, global_pointer[PTR[0]], "stmt"], before=[reserve])
+    r(["startGlobals"], [*initial, *global_pointer[PTR[0]], "stmt"], before=[reserve])
     # Overrides precede this immutable suffix, so an interned key can
     # index it directly. Computed keys and next still walk the real chain.
     r(["entry", PTR, "baseSlot", PTR, "_G"], ["got", 2])

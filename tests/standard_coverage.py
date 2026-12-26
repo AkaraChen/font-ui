@@ -70,7 +70,6 @@ OPEN_RANGES = [
     ("library", "pm", 213, 221, 2, "runtime loading from a replacement"),
     ("library", "pm", 262, 272, 4, "large repetitions and backtracking"),
     ("library", "pm", 422, 449, 206, "identity and reuse after substitution"),
-    ("language", "goto", 232, 260, 5, "labels shadowing function-level destinations"),
     (
         "library",
         "math",
@@ -458,6 +457,16 @@ RANGES = [
     ("language", "closure", 196, 223, 10, "different captures after forward and backward jumps"),
     ("language", "math", 138, 139, 2, "multiplication wraparound", [(14, 14), (138, 139)]),
     ("language", "math", 172, 182, 10, "floor division at integer bounds", [(14, 14), (172, 182)]),
+    ("language", "goto", 232, 260, 5, "labels shadowing function-level destinations"),
+    (
+        "language",
+        "goto",
+        89,
+        96,
+        2,
+        "loop exit and repeated labels, retaining the initialization of x",
+        [(53, 60), (82, 104)],
+    ),
     ("language", "goto", 124, 137, 3, "backward jump creates a fresh local"),
     ("language", "goto", 140, 154, 1, "two labels inside a conditional"),
     ("language", "goto", 156, 162, 0, "jump over a block of infinite loops"),
@@ -1049,6 +1058,14 @@ def observe():
         excerpt("goto", 33, 35),
         0,
         "leaving a block cannot enter a local's scope",
+    )
+    probe(
+        "goto",
+        45,
+        {"category": "reject", "ranges": [(45, 49)], "diagnostics": ["syntax.error.label"]},
+        excerpt("goto", 45, 49),
+        0,
+        "forward edge enters a local used by until",
     )
     for first, last in [(248, 254), (258, 259)]:
         probe(
