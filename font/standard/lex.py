@@ -423,6 +423,7 @@ def lex(a):
         quoted[escaped_line] = BYTES[10]
         quoted.update(rename(letters, CHAR + [BYTES[9], BYTES[11], BYTES[12]] + BYTES[128:]))
     bracket_levels = range(5)
+    long_lines = {}
     # Bounded long brackets. While inside, quotes and comment starts
     # are ordinary bytes. Delimiters with different levels cannot close it.
     for depth in bracket_levels:
@@ -430,6 +431,8 @@ def lex(a):
         for comment in (True, False):
             tag = f"long{depth}.{int(comment)}"
             letters = quote_bytes(chars) if not comment else [tag + "Body"] * len(chars)
+            if not comment:
+                long_lines[tag] = (letters[CHARS.index("\n")], letters[CHARS.index("\r")])
             group = [tag, *letters]
 
             def delimiter(seq, last):
@@ -465,9 +468,12 @@ def lex(a):
         [(["boot", "unterminated"], [(0, sub("boot", "syntax.error.string"))])],
         visible=["boot", "unterminated"],
     )
-    for n in bracket_levels:
-        long_break = [f"long{n}.0.{i}" for i in [95, 96]]
-        once([([long_break], [(0, sub(long_break, "longTrim"))], [f"long{n}.0"], [])])
+    # Use the actual scratch glyphs for each bracket level. A CR/LF
+    # pair in either order is one newline, while two identical breaks
+    # count twice. Only the first newline at the opener disappears.
+    a.join({pair: lf for lf, cr in long_lines.values() for pair in [(cr, lf), (lf, cr)]})
+    change({cr: lf for lf, cr in long_lines.values()})
+    once([([lf], [(0, sub(lf, "longTrim"))], [tag], []) for tag, (lf, _) in long_lines.items()])
     change(quoted)
     change({"longTrim": []})
 

@@ -435,6 +435,16 @@ def matrix():
         fuel=8192,
     )
     check("numeral-name", "local k23x0=0x7f local z_02=1e+2 assert(k23x0-z_02==27)", 1, fuel=8192)
+    # The scanner discards exactly one initial newline and normalizes
+    # interior line endings for each delimiter depth. A repeated LF or
+    # CR is two breaks. Opposite pairs consume just one logical line.
+    for depth in range(5):
+        edge = "=" * depth
+        for line, nl in enumerate(("\n", "\r", "\r\n", "\n\r")):
+            literal = "[" + edge + "[" + nl + nl + "a" + nl + "b]" + edge + "]"
+            check(f"bracket-newline-{depth}-{line}", "assert(" + literal + '=="\\na\\nb")', 1)
+    check("bracket-newline-wrong", 'assert([=[\r\n\na]=]=="a")', 0, status=FAILED)
+    check("bracket-content-start", 'assert([==[ x\n]==]==" x\\n")', 1)
     # Cross the single-glyph counter boundary in both directions. Use
     # raw literals so that the repetition fast path cannot answer these.
     for n in (1279, 1280, 1281, 2560):
