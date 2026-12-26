@@ -1,0 +1,8 @@
+<form cols="24" pad="20">
+  <input id="name" label="Display name" value="Ada Chen"/>
+  <input id="email" label="Email address" hint="you@example.com"/>
+  <radio id="personal" group="plan" label="Personal" checked="true"/>
+  <radio id="team" group="plan" label="Team"/>
+  <check id="news" label="Send me product updates" checked="true"/>
+  <button id="save" label="Save changes"/>
+</form>

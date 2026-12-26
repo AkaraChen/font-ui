@@ -1,5 +1,79 @@
 # font-ui
 
-A UI framework built out of a font: components are glyphs shaped by OpenType features, and the markup is an HTML-shaped DSL that maps directly onto them.
+把 [profile.ui](web/profile.ui) 编译成一段带控制符的文本，交给 **Portable UI** 排版。浏览器中只有一个可见文本节点，macOS 中只有一个 `NSTextView`。输入框、按钮、勾选、焦点、选区和错误反馈由同一字体生成。
 
-Work in progress. See the group chat for the current plan.
+## 先试表单
+
+仓库已包含字体成品。根目录运行 `npm start`，打开 [本地演示](http://127.0.0.1:8123/)。静态目录仅为 `web/`，需要 Python 3，页面没有运行时包依赖。
+
+1. 留空邮箱并按 Save changes，查看输入框、错误行和右侧的 `error`。填好邮箱，按 Enter 提交。演示只做本地校验，不传输表单。
+2. 点击 Team，按方向键、Tab、空格。观察 `focus` 和 `checked` 的变化。展开「查看字符流与命中范围」。
+3. 切到「纯文本」会卸载整个组件，保留相同的字符串、字体、字号和变体设置。「禁用字体」显示原始字符。调节字号、格数、留白，比较同一段文字的排版。
+
+## 接入
+
+**Web** 引入 [font-ui.css](web/font-ui.css) 和 [font-ui.js](web/font-ui.js)，保留相邻的 `codec.js` 和 `fonts/` 目录。下面以复选为例，完整事件处理见 [demo.js](web/demo.js)。
+
+```html
+<link rel="stylesheet" href="./font-ui.css">
+<font-ui></font-ui>
+<script type="module">
+  import './font-ui.js'
+  import { parse } from './codec.js'
+  const view = document.querySelector('font-ui')
+  let state = '<form><check id="news" label="Product updates"/></form>'
+  view.dsl = state
+  view.addEventListener('ui-action', ({ detail: event }) => {
+    const form = parse(state)
+    if (event.action === 'change') {
+      form.firstElementChild.setAttribute('checked', String(event.checked))
+    }
+    if (event.action === 'focus') form.setAttribute('focus', event.id)
+    if (event.action === 'blur') form.removeAttribute('focus')
+    state = new XMLSerializer().serializeToString(form)
+    view.dsl = state
+  })
+</script>
+```
+
+**Swift** 在装有 Xcode Command Line Tools 的 macOS 上，从仓库根目录运行以下命令。
+
+```sh
+swiftc swift/*.swift -o /tmp/font-ui
+/tmp/font-ui
+```
+
+[Codec.swift](swift/Codec.swift) 只用 Foundation 解析同一个 XML、编码文本、记录 UTF-16 范围。[main.swift](swift/main.swift) 给当前进程注册 [TTF](web/fonts/PortableUI.ttf)，设置整段字体和特性，通过 TextKit 的字形索引找到字段。点击复选、单选、提交或输入框会更新 XML 并重排。示例中的输入框只展示焦点，提交只演示邮箱校验。文本编辑、输入法和逐字段辅助功能由 Web 示例演示。
+
+macOS 还可运行 `swiftc -D VERIFY swift/*.swift tests/Native.swift -o /tmp/verify && /tmp/verify`。它在真实文本视图中合成点击并将原始 PNG 写到当前目录。[TextKit 工作流](.github/workflows/textkit.yml) 在 macOS 上运行相同检查。
+
+## 构建和复现
+
+测试环境为 Python 3.13、Node.js 24、Swift 6.1.2。Linux Swift 需要与工具链兼容的 FoundationXML 和 libxml2。Python 依赖使用含 RAQM 的 Pillow wheel。
+
+```sh
+python3 -m venv .venv
+. .venv/bin/activate
+python3 -m pip install -r requirements.txt
+npm ci
+npx playwright install --only-shell chromium
+npm run build
+git diff --exit-code -- web/fonts/PortableUI.ttf web/fonts/PortableUI.woff2
+npm test
+python3 tests/shape.py
+# 安装 Swift 后增加独立解析与跨端一致性测试
+npm run test:swift
+```
+
+- [纯文本测试](tests/plain.mjs) 直接排控制字符，测三组字号与留白的宽度，并在按钮内扫描填色连续性。
+- [浏览器测试](tests/browser.mjs) 比对三种模式，检查点击、键盘、选区、IME 事件、校验、焦点、转义、触控滚动和缩放。生成 `test-results/` 下的原始截图和 JSON。
+- [独立排版测试](tests/shape.py) 用 HarfBuzz 对比 TTF 和解压后的 WOFF2，检查字形、推进量与命中范围。用 RAQM 和 FreeType 直接排同一段文本，输出 `independent.png` 和逐字形 `shaping.json`。
+- `npm run test:swift` 把 Swift 的输出送入上述独立测试，随后对照浏览器与 Swift 的文本、留白和全部字段区间。在 Linux 上运行此命令只验证 Foundation 路径。
+
+## 字体与边界
+
+[DSL、字符表和命中示例](docs/protocol.md) · [字形与构建源码](font/build.py) · [OpenType 特性](font/rules.fea) · [原生 TTF](web/fonts/PortableUI.ttf) · [同源 WOFF2](web/fonts/PortableUI.woff2)
+
+Portable UI 的控件轮廓、度量、状态和替换规则在本仓库生成。基础字母来自 Google Fonts 的 [Geist](https://github.com/google/fonts/tree/main/ofl/geist) 和 [Geist Mono](https://github.com/google/fonts/tree/main/ofl/geistmono)，原始变量字体以简化文件名存于 `font/sources/`。两份源字体、Portable UI 字体源码和产物遵循 [SIL OFL 1.1](web/fonts/OFL.txt)。分发字体请保留版权和许可文本。此说明仅涵盖字体。
+
+Day 1 目标为浅色背景、单行字段、从左至右的拉丁文案。输入值另支持基本汉字，借用系统全宽字形。需要支持 COLR v0、可变 TrueType 和上下文替换的文本引擎。未覆盖的字符在视觉层显示问号。完整原值保留在 DSL 中。

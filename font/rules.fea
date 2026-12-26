@@ -1,0 +1,14 @@
+languagesystem DFLT dflt;
+languagesystem latn dflt;
+
+feature calt {
+  sub [title @title] @text' by @title;
+  sub [warning @warning] @text' by @warning;
+  sub [action @action] @text' by @action;
+  sub [actionFocus @actionFocus] @text' by @actionFocus;
+  sub [entry entry.resume @entry] @input' by @entry;
+  sub [hint hint.resume @hint] @input' by @hint;
+  sub [active active.resume @active] @input' by @active;
+  sub [invalid invalid.resume @invalid] @input' by @invalid;
+  sub [invalidFocus invalidFocus.resume @invalidFocus] @input' by @invalidFocus;
+} calt;

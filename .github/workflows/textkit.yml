@@ -1,0 +1,28 @@
+name: TextKit
+on:
+  pull_request:
+    paths:
+      - 'swift/**'
+      - 'web/fonts/PortableUI.ttf'
+      - 'web/profile.ui'
+      - 'tests/Native.swift'
+      - '.github/workflows/textkit.yml'
+permissions:
+  contents: read
+jobs:
+  smoke:
+    runs-on: macos-15
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          swiftc --version
+          swiftc -D VERIFY swift/*.swift tests/Native.swift -o /tmp/profile
+          /tmp/profile
+      - uses: actions/upload-artifact@v4
+        with:
+          name: textkit
+          path: '*.png'
+          retention-days: 7
