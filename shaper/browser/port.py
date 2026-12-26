@@ -21,6 +21,12 @@ target.write_text(
         wasm_runtime_set_exception(module, "unsupported native signature");
 """
     + src[end:]
+    + """
+// Share the actual instruction limit HarfBuzz set for this invocation.
+int font_instruction_limit(const WASMExecEnv *env) {
+    return env->instructions_to_execute;
+}
+"""
 )
 
 # Emscripten's munmap needs the original allocation, so Linux's optional
@@ -30,3 +36,16 @@ header = '#include "platform_api_vmcore.h"'
 mapping.write_text(
     mapping.read_text().replace(header, header + "\n#undef MADV_HUGEPAGE")
 )
+
+# Use the interpreter's decoder, before it rewrites local accesses etc.
+# The browser backend only needs instruction boundaries, never immediates.
+loader = Path(sys.argv[1]) / "core/iwasm/interpreter/wasm_loader.c"
+src = loader.read_text()
+needle = """    PUSH_CSP(LABEL_TYPE_FUNCTION, func_block_type, p);
+
+    while (p < p_end) {
+        opcode = *p++;"""
+assert src.count(needle) == 1
+loader.write_text(src.replace(needle, needle + """
+        extern void meter_opcode(const uint8 *, bool);
+        meter_opcode(p - 1, p - 1 == func->code);"""))

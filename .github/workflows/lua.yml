@@ -115,6 +115,7 @@ jobs:
           npm ci
           npx playwright install --with-deps chromium
           node tests/shaper-browser.mjs
+          node tests/shaper-meter.mjs
           node tests/dashboard.mjs
           node tests/shaper-commands.mjs
           node tests/visitors.mjs

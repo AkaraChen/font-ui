@@ -11,6 +11,7 @@ bash shaper/browser/build.sh
 npm ci
 npx playwright install chromium
 node tests/shaper-browser.mjs
+node tests/shaper-meter.mjs
 node tests/dashboard.mjs
 node tests/shaper-commands.mjs
 node tests/visitors.mjs
@@ -52,6 +53,19 @@ python3 -m http.server 8195 --bind 127.0.0.1 --directory dist/browser
 - 行数据的 `title`、`kind`、`status`、`target`、`limit`、`reviewer` 分别给出标题、类型、状态、目标、上限和审核人。表宽低于 800 像素时每条记录自动分行，表尾也显示选中数。空表隐藏选择框。行选择框的字形簇包含 44 × 44 像素的同色衬底，文字与行间分隔线不触发选择。窄屏表头的操作文字也可点击。
 - [实页回归](../tests/documents.mjs)从截图识别方框，检查鼠标、触摸、键盘、连点、重排、空表和同名数据。逐次与独立 HarfBuzz 对照，从可见字形读取数量和选择框状态。截图与记录见 `test-results/shaper/documents/`。[独立 Worker 回归](../tests/shaper-text.mjs)还在私有输出面上验证同一套交互与原生文字调用。
 
+### 复测勾选延迟
+
+分别构建 4bcaef8 和当前版本的静态目录，在同一台机器的两个端口托管。用当前版本的[测量脚本](../tests/selection-latency.mjs)和独立排版器运行两次。
+
+```sh
+PREVIEW=http://127.0.0.1:8194/ OUT=test-results/before node tests/selection-latency.mjs
+PREVIEW=http://127.0.0.1:8195/ BASE=test-results/before OUT=test-results/after node tests/selection-latency.mjs
+```
+
+两份 `perf.json` 单列首屏。加载后断网，保留 90 天图表和十行表格。1440 宽用鼠标，320 宽用触摸，各两轮单选、增选、全选、清空。另测三组全选后鼠标连点第一、第二、第一行，窄屏保留原生滚动条并展开侧栏。脚本核对每次命中、排版顺序与最终选择，在计时结束后逐次对照独立 HarfBuzz。指定 `BASE` 还会逐张比较视口截图的 SHA-256。
+
+从首个 click 或 touchstart 的事件时间戳起算。`commit` 截止到收到最终画面已提交的消息，`twoFrames` 再等两次 requestAnimationFrame，作为画面可见时间的估计。`hitToCommit` 从首次命中消息计到最终提交。`shape` 取自排版 Worker 的原始计时，包含字体加载到 HarfBuzz、执行和结果序列化。`roundTrip` 还计入两端消息传递。连点按整组三次的耗时统计，准备动作单列。
+
 ### 换页面和数据
 
 修改 [dashboard.lua](../shaper/browser/site/dashboard.lua) 的 metrics 数组即可改数量、排序和文案。粘贴改好的程序，或替换 dist/browser/dashboard.lua 后刷新。运行新程序会清空事件。在同一程序内调整窗口大小和切换侧栏会保留事件。也可以替换为以下完整程序。
@@ -87,8 +101,16 @@ end
 - [构建](../shaper/browser/build.sh)直接复制 wide/complete/experiment.ttf。两种浏览器回归都核对下载的字体与套件普通版逐字节相同。引擎单独编译为 engine.wasm，包含 HarfBuzz 和 WAMR。只有 TTF 内含 Lua。此页面需要专用的浏览器内排版器，普通 CSS 字体加载不会调用它。
 - [交互 Worker](../shaper/browser/site/worker.mjs)把原文与行地址注释送入[排版 Worker](../shaper/browser/site/shaper.mjs)。[排版入口](../shaper/browser/display.cc)以原 TTF 新建 face，将完整 UTF-8 输入交给 `hb_shape_full`，只允许 wasm。HarfBuzz 从表内加载并调用 shape。禁表对照仅将该 face 的 Wasm 表读取替换成空表，仍调用同一个 API。每次排版后释放 face，避免程序之间共用虚拟机状态。
 - 页面按行发出 A、B、C。宽度改变时重送相同输入。在等待排版时，点击与键盘输入只按顺序记录行地址。每次成功返回后，将下一条地址追加到刚确认的历史。失败时丢弃该次失败操作和后续排队输入，恢复到上一次成功的状态。切换程序前移除旧按钮。ASCII 与长度限制见下文。
-- [构建副本](../shaper/browser/port.py)使用 WAMR 32 位 C 解释器和 Emscripten 的 WASI 类型声明。WebAssembly 对间接调用做签名校验，通用寄存器桥在浏览器触发签名不匹配。[调用桥](../shaper/browser/dispatch.h)按 HarfBuzz 导入区分空返回值和 i32 返回值。另关闭 Linux 的大页对齐，避免 Emscripten 拒绝分段 munmap 导致连续两次排版后内存耗尽。保留软件边界检查和指令计量。排版 Worker 初始 192 MiB，上限 384 MiB。单次请求含加载限时 15 秒，超时终止 Worker。此页不挂载官方测试文件或导入系统命令。
+- [构建副本](../shaper/browser/port.py)使用 WAMR 32 位 C 解释器和 Emscripten 的 WASI 类型声明。WebAssembly 对间接调用做签名校验，通用寄存器桥在浏览器触发签名不匹配。[调用桥](../shaper/browser/dispatch.h)按 HarfBuzz 导入区分空返回值和 i32 返回值。另关闭 Linux 的大页对齐，避免 Emscripten 拒绝分段 munmap 导致连续两次排版后内存耗尽。保留软件边界检查和指令计量。排版引擎自身的线性内存初始 192 MiB，上限 384 MiB。单次请求含加载限时 15 秒，超时终止 Worker。此页不挂载官方测试文件或导入系统命令。
 - [浏览器回归](../tests/shaper-browser.mjs)按响应字节比对套件 TTF，加载后断网。从截图蓝色区域取偏心点，覆盖改源码、改宽度、点间隙、Tab、空格、回车、禁表和错误恢复。截取实际 Worker 输入、输出，再启动独立 Linux HarfBuzz 逐项核对 GID、簇、推进量与偏移。另由测试端暂扣一次真实 Worker 响应，检查快速连点、重排期间的键盘输入、回调失败恢复和换程序。每批的 `*-trace.json` 记录响应放行前的命中、放行后完整请求序列及返回字形，编号 `.glyphs` 文件为独立排版结果。输出在 `test-results/shaper/browser/`，可指定 `PREVIEW` 为带末尾斜杠的静态预览地址。
+
+### 浏览器如何执行字体模块
+
+[浏览器构建](../shaper/browser/build.sh)仅在引擎链接时接入[指令计量](../shaper/browser/meter.cc)和[执行桥](../shaper/browser/native.cc)。同一 Worker 串行排版。HarfBuzz 仍从当前 face 读取 Wasm 表，调用 WAMR 验证模块、建立实例、分配句柄、限制内存和宿主工作量。执行桥只处理新实例首次调用且无附加特性的 `shape`，浏览器无法编译或实例化时走原计量解释器。已开始执行的失败请求不会切换引擎再跑一遍。
+
+- 在 WAMR 就地改写前保存表字节。利用其验证器给出的指令边界，在函数入口、控制转移及分支目标处按直线段预扣原始指令数。额度直接取自 HarfBuzz 设置的 WAMR 计数器。余额小于零立即触发 Wasm 陷阱。原模块和计量后模块都通过浏览器验证，新增计数全局变量的索引在原模块的范围之外。按段预扣与解释器内部改写后的逐条扣减有差异，临界输入的中止位置可能不同。
+- 仅复用表字节和内存页数相同的已编译通用模块。每次新建独立的浏览器 Wasm 实例与固定线性内存，大小等于 WAMR 为该字体分配的范围。当前普通版额外保留 2001 页地址空间，约 125 MiB，包含 HarfBuzz 交换区。两个内存之间只按 ABI 复制经范围检查的记录。导入仍调用 HarfBuzz，Lua 源码、闭包、事件、布局和画面都在每次排版时重新求值。
+- [执行对照](../tests/shaper-meter.mjs)检查实际指令限额、独立内存、无限循环中止、恢复、禁表和强制解释器回退。原版 Lua 套件仍使用独立 Linux HarfBuzz 和 WAMR 解释器。
 
 ## 复现当前的分段执行
 
