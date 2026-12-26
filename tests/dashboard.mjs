@@ -62,12 +62,13 @@ async function check(name, events, columns, expected, code = source, disable = f
   } else {
     assert.equal(await page.textContent('#notice'), '')
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width)
-    const cards = boxes.slice(2)
+    const cards = boxes.slice(2, -3)
+    assert.deepEqual(boxes.slice(-3).map(b => b.key), ['n', 't', 'w'])
     assert.equal(cards.length, expected.length)
     assert.equal(cards.filter(b => b.y === cards[0].y).length, columns)
     for (const [i, box] of boxes.entries()) {
       assert.ok(box.label && box.x >= 0 && box.x + box.width <= width)
-      if (i >= 2) {
+      if (cards.includes(box)) {
         assert.ok(box.width >= 230 && box.height >= 170)
         assert.ok(box.label.includes(expected[i - 2]))
       }

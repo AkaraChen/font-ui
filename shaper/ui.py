@@ -1,4 +1,4 @@
-"""Generic Geist sizes, icons and solid tiles for the in-font layout library."""
+"""Geist sizes, icons, solid tiles and sloped edges for the in-font layout library."""
 
 from functools import lru_cache
 from math import atan2, cos, pi, sin
@@ -22,6 +22,8 @@ COLORS = dict(
     border="#e3e3e5",
     shade="#f4f4f5",
     accent="#acacb0",
+    graphite="#474750",
+    silver="#acb3be",
 )
 # size, weight, color, line height, tracking (px)
 STYLES = dict(
@@ -76,6 +78,23 @@ def corner(radius, index):
     pen = TTGlyphPen(None)
     start = index * pi / 2
     contour(pen, [(0, 0), *arc(0, 0, radius, start, start + pi / 2)])
+    return pen.glyph()
+
+
+def edge(width, rise, stroke):
+    """A chord with round caps, or the triangle immediately below it."""
+    pen = TTGlyphPen(None)
+    if stroke:
+        angle = atan2(-rise, width) + pi / 2
+        contour(
+            pen,
+            arc(0, 0, 0.72, angle, angle + pi)
+            + arc(width, -rise, 0.72, angle + pi, angle + 2 * pi),
+        )
+    else:
+        # A pixel of overlap with the solid tiles below fractional endpoints.
+        bottom = max(0, -rise) + 1
+        contour(pen, [(0, 0), (width, -rise), (width, bottom), (0, bottom)])
     return pen.glyph()
 
 
@@ -211,11 +230,15 @@ def install(font):
     cmap = {}
     palette = font["CPAL"]
     color_ids = {}
-    for name, value in COLORS.items():
+
+    def paint(name, value):
         color_ids[name] = palette.numPaletteEntries
         palette.numPaletteEntries += 1
         for colors in palette.palettes:
             colors.append(Color.fromHex(value))
+
+    for name, value in COLORS.items():
+        paint(name, value)
 
     def add(name, glyph, color=None, width=0):
         name = "ui." + name
@@ -251,6 +274,29 @@ def install(font):
         for r in range(1, 17):
             for i in range(4):
                 add(f"{color}.r{r}.{i}", corner(r, i), color)
+    # Close to horizontal, keep quarter-pixel precision. Steeper slopes can
+    # use shorter chords. Nothing here depends on a page, dates or samples.
+    data.append("local edges = {}")
+    for width, limit in ((2, 192), (4, 32), (8, 16)):
+        rises = [i / 4 for i in range(1, 17)] + list(range(5, limit + 1))
+        data.append(f"edges[{width}] = {{ limit = {limit} }}")
+        for color in ("graphite", "silver", "ink", "muted"):
+            center = frame + len(cmap) + len(rises)
+            data.append(f"edges[{width}].{color} = {center}")
+            for rise in [-r for r in reversed(rises)] + [0] + rises:
+                add(
+                    f"edge.{color}.{width}.{int(rise * 4)}",
+                    edge(width, rise, color in ("ink", "muted")),
+                    color,
+                )
+    # Translucent tiles must abut, unlike the overlapping solid ones.
+    levels = 48
+    data.append(f"local wash, levels = {frame + len(cmap)}, {levels}")
+    for i in range(levels):
+        name = f"wash.{i}"
+        paint(name, f"#ffffff{round(225 * i / (levels - 1)):02x}")
+        for power in range(1, 11):
+            add(f"{name}.{power}", tile(2**power, 4), name)
     font.setGlyphOrder(font["glyf"].glyphOrder)
     for table in font["cmap"].tables:
         if table.isUnicode():

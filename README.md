@@ -4,7 +4,7 @@
 
 ## Dashboard 概览
 
-[构建并打开 Dashboard](docs/wasm-shaper.md#浏览器内的-dashboard)。把窗口调到 1280 像素，点击同一行的两张卡，再用左上角的侧栏按钮在两列与四列之间切换。手机上默认单列。底部可编辑 [Lua 组件和数据](shaper/browser/site/dashboard.lua)、下载字体或关闭 Wasm 表。
+[构建并打开 Dashboard](docs/wasm-shaper.md#浏览器内的-dashboard)。在四张指标卡下方切换 Total Visitors 的 90、30、7 天，核对日期和 Desktop、Mobile 合计。把窗口调到 1280 像素，点击一张卡，再用左上角的侧栏按钮在两列与四列之间切换。手机上默认单列。底部可编辑 [Lua 组件和数据](shaper/browser/site/dashboard.lua)、下载字体或关闭 Wasm 表。
 
 此预览单独使用 `dist/browser/`。字体内的 Lua 5.5.1 负责嵌套布局和事件处理。浏览器内的 HarfBuzz Worker 只接受字体排版产生的结果。原表单仍由 `npm start` 提供。
 

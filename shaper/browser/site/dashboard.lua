@@ -14,6 +14,116 @@ local metrics = {
     { "4.3%", "-2.3%", "Growth below target" } },
 }
 
+-- Consecutive days, oldest first. Each row is {date, desktop, mobile}.
+local visits = {
+  {"Oct 1", 218, 150}, {"Oct 2", 190, 160}, {"Oct 3", 286, 204},
+  {"Oct 4", 345, 263}, {"Oct 5", 184, 142}, {"Oct 6", 123, 108},
+  {"Oct 7", 273, 194}, {"Oct 8", 420, 294}, {"Oct 9", 312, 271},
+  {"Oct 10", 191, 232}, {"Oct 11", 356, 264}, {"Oct 12", 287, 207},
+  {"Oct 13", 144, 126}, {"Oct 14", 196, 179}, {"Oct 15", 350, 301},
+  {"Oct 16", 446, 363}, {"Oct 17", 372, 273}, {"Oct 18", 238, 193},
+  {"Oct 19", 170, 109}, {"Oct 20", 212, 160}, {"Oct 21", 375, 287},
+  {"Oct 22", 289, 260}, {"Oct 23", 195, 175}, {"Oct 24", 329, 323},
+  {"Oct 25", 423, 358}, {"Oct 26", 270, 245}, {"Oct 27", 175, 130},
+  {"Oct 28", 243, 145}, {"Oct 29", 392, 290}, {"Oct 30", 349, 348},
+  {"Oct 31", 227, 236}, {"Nov 1", 275, 230}, {"Nov 2", 146, 161},
+  {"Nov 3", 123, 91}, {"Nov 4", 267, 213}, {"Nov 5", 371, 273},
+  {"Nov 6", 338, 283}, {"Nov 7", 396, 304}, {"Nov 8", 278, 201},
+  {"Nov 9", 187, 176}, {"Nov 10", 158, 95}, {"Nov 11", 326, 239},
+  {"Nov 12", 497, 399}, {"Nov 13", 311, 275}, {"Nov 14", 215, 187},
+  {"Nov 15", 280, 223}, {"Nov 16", 202, 180}, {"Nov 17", 195, 102},
+  {"Nov 18", 350, 268}, {"Nov 19", 429, 289}, {"Nov 20", 219, 205},
+  {"Nov 21", 350, 239}, {"Nov 22", 478, 358}, {"Nov 23", 249, 259},
+  {"Nov 24", 142, 129}, {"Nov 25", 267, 215}, {"Nov 26", 356, 323},
+  {"Nov 27", 209, 147}, {"Nov 28", 323, 236}, {"Nov 29", 408, 363},
+  {"Nov 30", 295, 270}, {"Dec 1", 206, 164}, {"Dec 2", 314, 233},
+  {"Dec 3", 410, 340}, {"Dec 4", 305, 306}, {"Dec 5", 193, 159},
+  {"Dec 6", 238, 215}, {"Dec 7", 126, 117}, {"Dec 8", 172, 148},
+  {"Dec 9", 318, 223}, {"Dec 10", 382, 340}, {"Dec 11", 249, 247},
+  {"Dec 12", 181, 177}, {"Dec 13", 343, 268}, {"Dec 14", 283, 191},
+  {"Dec 15", 152, 109}, {"Dec 16", 291, 208}, {"Dec 17", 441, 380},
+  {"Dec 18", 340, 255}, {"Dec 19", 188, 206}, {"Dec 20", 258, 190},
+  {"Dec 21", 186, 168}, {"Dec 22", 155, 110}, {"Dec 23", 295, 212},
+  {"Dec 24", 347, 306}, {"Dec 25", 398, 353}, {"Dec 26", 193, 139},
+  {"Dec 27", 137, 110}, {"Dec 28", 318, 259}, {"Dec 29", 392, 328},
+  {"Dec 30", 232, 179}, {"Dec 31", 355, 261},
+}
+
+local function thousands(n)
+  local s = tostring(n)
+  while true do
+    local formatted, count = s:gsub("^(%d+)(%d%d%d)", "%1,%2")
+    if count == 0 then return s end
+    s = formatted
+  end
+end
+
+local function Visitors(rows, keys)
+  local ranges, active, actions = {90, 30, 7}, 90, {}
+  for i, days in ipairs(ranges) do
+    actions[i] = Action(keys:sub(i,i), function() active = days end)
+  end
+
+  return function(width)
+    local compact = width < 600
+    local padding = compact and 14 or 22
+    local inner = width-2*padding
+    local first = math.max(1, #rows-active+1)
+    local desktop = { fill = "graphite", stroke = "ink" }
+    local mobile = { fill = "silver", stroke = "muted" }
+    local desktopTotal, mobileTotal = 0, 0
+    for i = first, #rows do
+      local _, d, m = table.unpack(rows[i])
+      desktop[#desktop+1], mobile[#mobile+1] = d, m
+      desktopTotal, mobileTotal = desktopTotal+d, mobileTotal+m
+    end
+
+    local period = rows[first][1] .. " - " .. rows[#rows][1]
+    local heading = Column { gap = 3, Text("Total Visitors", "brand"), Text(period, "muted") }
+    local choices = Row { gap = 2, padding = 3, radius = 9, fill = "tint" }
+    for i, days in ipairs(ranges) do
+      local selected = active == days
+      local label = "Last " .. days .. " days"
+      local button = Row { grow = compact, onClick = actions[i], height = 32,
+        label = label .. (selected and ", selected, " .. period or ""),
+        radius = 7, fill = selected and "paper" or "tint",
+        border = selected and "border" or nil,
+        Space(), Text(compact and days .. " days" or label, selected and "medium" or "muted"), Space() }
+      if not compact then button.width = 114 end
+      table.insert(choices, button)
+    end
+    local function legend(series, name, total)
+      local label, count = Text(name, "small"), Text(thousands(total), "badge")
+      local dot = Column { width = 9, height = 9, radius = 3, fill = series.fill }
+      if inner < 240 then return Row { gap = 6, dot, Column { label, count } } end
+      return Row { gap = 6, dot, label, count }
+    end
+    local legendRow = Row { gap = 16, legend(desktop, "Desktop", desktopTotal),
+      legend(mobile, "Mobile", mobileTotal) }
+    local ticks = Row {}
+    -- Reserve room for the first and last labels, which are inset at the
+    -- edges. Check the shortest interval after snapping to whole days.
+    local span = #desktop-1
+    local intervals = math.max(1, math.min(span, inner//76))
+    while intervals > 1 and (span//intervals)*inner < 74*span do
+      intervals = intervals-1
+    end
+    for i = 0, intervals do
+      local day = math.floor(span*i/intervals+0.5)
+      local tick = Text(rows[first+day][1], "small")
+      tick.anchor = day/span
+      table.insert(ticks, tick)
+    end
+    return Column { padding = padding, radius = 14, shadow = true, fill = "paper", border = "border",
+      compact and Column { gap = 13, heading, choices } or Row { heading, Space(), choices },
+      Space(14), legendRow, Space(16),
+      StackedArea(compact and 144 or 192, { desktop, mobile }), Space(10), ticks,
+    }
+  end
+end
+
+local visitors = Visitors(visits, "ntw")
+
 local function Metric(props, key)
   local previous = false
   local toggle = Action(key, function() previous = not previous end)
@@ -110,13 +220,14 @@ return function(view)
   local narrow = view.width < 720
   local show = not narrow or mobileOpen
   local inset = view.width < 480 and 12 or 24
-  local grid = Grid { min = 262, max = 4, balance = true, padding = inset, gap = 16 }
+  local grid = Grid { min = 262, max = 4, balance = true, gap = 16 }
   for _, card in ipairs(cards) do table.insert(grid, card.render()) end
   local page = Row { height = view.height }
   if show then
     table.insert(page, Sidebar(narrow or folded))
     table.insert(page, Column { width = 1, fill = "border", stretch = true })
   end
-  table.insert(page, Column { grow = true, stretch = true, Header(narrow, view.width < 380), grid })
+  table.insert(page, Column { grow = true, stretch = true, Header(narrow, view.width < 380),
+    Column { padding = inset, gap = inset, grid, Responsive(visitors) } })
   return page
 end
