@@ -156,7 +156,13 @@ def concatenate(m, register, promote):
 
     r(["got", PTR, "appendPart"], ["read", 2, "partType", 2])
     r(
-        ["partType", ["pair", "string", "decimalValue", "repetition"], DATA, DATA, PTR],
+        [
+            "partType",
+            ["pair", "string", "decimalValue", "repetition", "identityString"],
+            DATA,
+            DATA,
+            PTR,
+        ],
         ["joinPart", 5],
     )
     r(["partType", DATA, DATA, DATA, PTR], ["badPart"])
@@ -175,3 +181,119 @@ def concatenate(m, register, promote):
         ["new", "pair", "?", 3, "partAdded", 4, (5, step), 6, (6, value), 7],
         after=get_value,
     )
+
+
+def shift_sequence(m, register, promote):
+    """Use a backwards copy for insert and a forwards copy for remove.
+    Entries are read through the shared table reference between writes.
+    """
+    from lex import SIGNED
+    from runtime import COUNT
+
+    r = m.rule
+    pos, get_pos = register("position", INT)
+    ptr, get_ptr = register("target", PTR)
+    next_index = rename(INT[:-1], INT[1:])
+    prev_index = rename(INT[1:], INT[:-1])
+    zero, one = INT[:2]
+    r(
+        ["call", COUNT[3], VAL, SIGNED, PTR, "table.insert"],
+        ["read", "?", "insertSize", 3, 4, 5, (5, ptr)],
+        after=get_ptr,
+    )
+    r(
+        ["insertSize", "table", ENV, INT[:-1], VAL, INT[1:], PTR],
+        ["le", (4, next_index), "?", "insertOK", (4, next_index), 5, 6, (6, pos), 7],
+        after=get_pos,
+    )
+    r(["insertSize", "table", ENV, INT, VAL, SIGNED, PTR], ["raise", "nil"])
+    r(["got", "false", "insertOK", INT, VAL, INT, PTR], ["raise", "nil"])
+    r(["got", "true", "insertOK"], ["moveRight"])
+    r(
+        ["moveRight", INT, VAL, INT],
+        ["compare", "?", "?2", "shiftRight", 2, (2, pos), 3, 4, (4, pos)],
+        after=[*get_pos, promote("?2"), *get_pos],
+    )
+    r(["sameValue", "shiftRight", INT, VAL, INT, PTR], ["writeIndex", 4, 5, 6, "got", "nil"])
+    r(
+        ["different", "shiftRight", INT[1:], VAL, INT, PTR],
+        ["indexed", (3, prev_index), "?", "copiedRight", 3, 4, 5, 6, (6, ptr)],
+        after=get_ptr,
+    )
+    r(
+        ["got", VAL, "copiedRight", INT[1:], VAL, INT, PTR],
+        ["writeIndex", 2, 4, "?", "moveRight", (4, prev_index), 5, 6, 7, (7, ptr)],
+        after=get_ptr,
+    )
+
+    r(["call", COUNT[1], PTR, "table.remove"], ["read", 3, "removeEnd", 3])
+    r(["removeEnd", "table", ENV, INT, PTR], ["removeAt", 4, 4, 5])
+    r(
+        ["call", COUNT[2], INT, PTR, "table.remove"],
+        ["read", "?", "removeSize", 3, 4, (4, ptr)],
+        after=get_ptr,
+    )
+    r(["removeSize", "table", ENV, INT, INT, PTR], ["removeAt", 4, 5, 6])
+    r(["removeAt", zero, zero, PTR], ["indexed", zero, 4, "zeroRemove", 4])
+    r(
+        ["got", VAL, "zeroRemove", PTR],
+        ["writeIndex", "nil", zero, "?", "got", 2, (4, ptr)],
+        after=get_ptr,
+    )
+    r(["removeAt", zero, one, PTR], ["got", "nil"])
+    r(
+        ["removeAt", INT[1:-1], INT[1:], PTR],
+        ["le", (2, next_index), "?", "removeOK", 2, 3, (3, pos), 4],
+        after=get_pos,
+    )
+    r(["removeAt", INT, INT, PTR], ["raise", "nil"])
+    r(["got", "false", "removeOK", INT, INT, PTR], ["raise", "nil"])
+    r(
+        ["got", "true", "removeOK", INT[:-1], INT],
+        ["compare", (4, next_index), "?", "removable", 4, 5, (5, pos)],
+        after=get_pos,
+    )
+    r(["sameValue", "removable", INT, INT, PTR], ["got", "nil"])
+    r(
+        ["different", "removable", INT, INT, PTR],
+        ["indexed", "?", "?2", "removed", 3, 4, (4, pos), 5, (5, ptr)],
+        after=[*get_pos, promote("?2"), *get_ptr],
+    )
+    # Store the removed value below the loop's stack.
+    arg, get_arg = register("arg", VAL)
+    r(["got", VAL, "removed", INT, INT, PTR], ["startLeft", (2, arg), 4, 5, 6])
+    r(
+        ["startLeft", INT, INT],
+        ["compare", "?", "?2", "shiftLeft", 2, (2, pos), 3, (3, pos)],
+        after=[*get_pos, promote("?2"), *get_pos],
+    )
+    r(
+        ["different", "shiftLeft", INT, INT[:-1], PTR],
+        [
+            "indexed",
+            "?",
+            "?2",
+            "copiedLeft",
+            3,
+            4,
+            (4, {v: pos[w] for v, w in next_index.items()}),
+            5,
+            (5, ptr),
+        ],
+        after=[*get_pos, promote("?2"), *get_ptr],
+    )
+    r(
+        ["got", VAL, "copiedLeft", INT, INT[:-1], PTR],
+        ["writeIndex", 2, "?", "?2", "startLeft", 4, (5, next_index), (5, pos), 6, (6, ptr)],
+        after=[*get_pos, promote("?2"), *get_ptr],
+    )
+    r(
+        ["sameValue", "shiftLeft", INT, INT, PTR],
+        ["writeIndex", "nil", 4, 5, "read", 5, "shrinkList", 5],
+    )
+    r(
+        ["shrinkList", "table", ENV, INT[1:], PTR],
+        ["replace", "?", "table", 3, (4, prev_index), (5, ptr), "removedValue"],
+        after=get_ptr,
+    )
+    r(["removedValue"], ["got", "?"], after=get_arg)

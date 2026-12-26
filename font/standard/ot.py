@@ -260,7 +260,9 @@ class Assembler:
         def size(h):
             return 6 + 2 * len(h[1]) + 2 * (h[0] is not None)
 
-        room = (65535 - start - sum(map(size, headers))) // 8
+        # Only the start of the final header must be reachable from
+        # LookupList. Its subtable offsets are relative to that header.
+        room = (65535 - start - sum(map(size, headers[:-1]))) // 8
         at = {}
         ext = {}
         for h in headers:

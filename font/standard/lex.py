@@ -4,6 +4,7 @@ the terminator. Keep literal bytes beside the program for later copying."""
 import itertools
 from string import ascii_letters, digits
 
+from labels import JUMPS, LABELS, resolve
 from machine import bank, rename
 from ot import seq
 
@@ -56,6 +57,7 @@ BUILTINS = [
     "tostring",
     "assert",
     "table.insert",
+    "table.remove",
     "table.unpack",
     "table.concat",
     "rawget",
@@ -129,6 +131,10 @@ SYMS = dict(
     )
 )
 TOKENS = [
+    *LABELS,
+    *JUMPS,
+    "jumpOut",
+    "unresolvedGoto",
     *NAMES,
     *FUN,
     *END,
@@ -163,6 +169,7 @@ TOKENS = [
     "length",
     "colon",
     "floorDiv",
+    "attrClose",
     "decimalPart",
     "widePart",
     "mod",
@@ -378,6 +385,7 @@ def lex(a):
             for i, n in enumerate(INTEGERS)
         }
     )
+    a.join({(raw["<"], *symbol("close"), raw[">"]): "attrClose"})
     a.join({word(s): s for s in WORDS})
     change({g: ["name", t] for g, t in zip(first, tail)})
     a.join(
@@ -550,6 +558,7 @@ def lex(a):
         | {"pairedThen": "then"}
         | dict.fromkeys(IF, "if")
     )
+    resolve(a, NAMES, TOKENS, once, change, sub)
     change(rename(TOKENS, SOURCE) | {"boot": ["init", PC]})
 
 

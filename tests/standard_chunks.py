@@ -279,6 +279,15 @@ def matrix():
         "syntax.error.escape",
         REJECTED,
     )
+    check(
+        "dead-const", "local a<const> = 7 if false then a=9 end", 0, "syntax.error.const", REJECTED
+    )
+    check("shadow-const", "local a<const> = 7 do local a=9 a=a+1 assert(a==10) end assert(a==7)", 2)
+    check(
+        "param-const",
+        "local a<const> = 1 local f=function(a) a=a+1 return a end assert(f(1)==2)",
+        1,
+    )
     check("missing-end", "if false then assert(true)", 0, "syntax.error.block", REJECTED)
     check("missing-then", "if true end", 0, "syntax.error.then", REJECTED)
     check("extra-else", "if true then else else end", 0, "syntax.error.block", REJECTED)

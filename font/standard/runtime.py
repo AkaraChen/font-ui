@@ -172,7 +172,7 @@ def runtime(m):
     m.hide(bus)
     # Factor transfers through a row and column. Only O(sqrt(n))
     # substitutions are needed for n distinct payloads.
-    width = 24
+    width = 64
     rows = bank("payload", (len(values) + width - 1) // width)
     column = [a.change(dict(zip(rows, values[i::width]))) for i in range(width)]
     transfers = [
@@ -180,10 +180,10 @@ def runtime(m):
     ]
     reverse = a.context([([b, "?"], ops) for b, ops in zip(bus, transfers)], visible=["?", *bus])
     copy = [(["H", bus], [(1, reverse)])]
-    for i in range(0, len(bus), 24):
-        group = bus[i : i + 24]
+    for i in range(0, len(bus), 48):
+        group = bus[i : i + 48]
         read = a.context(
-            [(["H", "?", b], ops) for b, ops in zip(group, transfers[i : i + 24])],
+            [(["H", "?", b], ops) for b, ops in zip(group, transfers[i : i + 48])],
             visible=["H", "?", *bus],
         )
         copy.append((["H", "?", group], [(0, read)]))
@@ -332,6 +332,10 @@ def runtime(m):
         "decimalOp",
         "classOf",
         "concatSize",
+        "insertSize",
+        "removeEnd",
+        "removeSize",
+        "shrinkList",
         "partType",
         "unpack",
     ]
@@ -400,6 +404,12 @@ def runtime(m):
     )
     r(["assignNext", "assigned"], ["stmt"])
     look(["stmt"], ["statement"])
+    from labels import JUMPS, LABELS
+
+    r(["statement", LABELS], ["stmt"], [take])
+    r(["statement", "jumpOut", "block", ENV], ["leave", "?", 4], [take], getenv)
+    for branch, go in zip(JUMPS, jump(LABELS)):
+        r(["statement", branch], ["stmt"], after=[remove, go])
     r(["statement", "semi"], ["stmt"], [take])
     # Non-UI chunks can reach EOF without producing a display list.
     r(["statement", "eof", "main"], ["chunk.done"])
@@ -419,7 +429,17 @@ def runtime(m):
     look(["globalSep", "comma"], ["globalDecl"], [take])
     r(["globalSep", TOKENS], ["stmt"])
     look(["statement", "local"], ["localName"], [take])
+    look(["localName", "lt"], ["prefixLocal"], [take])
+    look(["prefixLocal", "const"], ["prefixLocalClose"], [take])
+    look(["prefixLocalClose", "gt"], ["localName"], [take])
+    for state in ("pairEq", "tripleEq"):
+        look([state, "lt"], [state + "Attr"], [take])
+        look([state + "Attr", "const"], [state + "Close"], [take])
+        look([state + "Close", "gt"], [state], [take])
     look(["localName", NAMES], ["equals", 2], [take])
+    look(["equals", "lt", NAMES], ["localAttribute", 3], [take])
+    look(["localAttribute", "const"], ["finishAttr"], [take])
+    look(["finishAttr", "gt"], ["equals"], [take])
     r(["equals", "eq", NAMES], ["expr", "let", 3], [take])
     look(["equals", "comma", NAMES], ["secondName", 3], [take])
     r(["equals", TOKENS, NAMES], ["let", "nil", 3])
@@ -507,7 +527,9 @@ def runtime(m):
     variadic(m, look, take, args, getarg, getenv, [copy, drop])
 
     unpack(m, target, get_target)
-    from tables import concatenate
+    from tables import concatenate, shift_sequence
+
+    shift_sequence(m, register, promote)
 
     concatenate(m, register, promote)
     r(["got", INTEGERS, "multiplyLength", INTEGERS], ["mul", 2, 4])

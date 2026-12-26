@@ -16,6 +16,7 @@ from standard import FONT, ROOT, dump, sha, shape, wire
 # exactly that many successful calls. Additional ranges deliberately cover
 # families that the current machine cannot finish. No driver rewriting.
 RANGES = [
+    ("language", "locals", 187, 189, 1, "mixed constant and mutable locals"),
     ("language", "literals", 52, 55, 1, "skip whitespace after escape"),
     ("language", "literals", 148, 150, 1, "long bracket line break"),
     ("language", "literals", 151, 153, 1, "initial newline in long brackets"),
@@ -56,6 +57,10 @@ RANGES = [
     ("library", "utf8", 198, 198, 1, "code point boundary"),
     ("library", "utf8", 199, 199, 1, "lax UTF-8"),
     ("library", "pm", 22, 37, 9, "empty and NUL searches with reassignments"),
+    ("library", "nextvar", 580, 581, 1, "empty array with a zero key"),
+    ("library", "nextvar", 583, 587, 5, "insert at head and pop", [(580, 581), (583, 587)]),
+    ("library", "nextvar", 589, 597, 6, "insert and shift sequence left"),
+    ("library", "nextvar", 599, 606, 7, "remove, invalid indices and length"),
     ("library", "nextvar", 547, 569, 14, "insert, remove and protected failures"),
     (
         "library",
@@ -197,6 +202,49 @@ def observe():
             raw[i:j],
             0,
             "invalid escape sequence",
+        )
+    for first, last in [(248, 254), (258, 259)]:
+        probe(
+            "constructs",
+            first,
+            {
+                "category": "reject",
+                "ranges": [(first, last)],
+                "diagnostics": ["syntax.error.const"],
+            },
+            excerpt("constructs", first, last),
+            0,
+            "captured or to-be-closed binding is immutable",
+        )
+    for n in range(197, 205):
+        line = excerpt("locals", n, n)
+        i = line.index(b', "') + 3
+        j = line.index(b'"', i)
+        probe(
+            "locals",
+            n,
+            {
+                "category": "reject",
+                "lines": [n, n],
+                "byte_range_in_line": [i, j],
+                "diagnostics": ["syntax.error.const"],
+            },
+            line[i:j],
+            0,
+            "assignment to constant",
+        )
+    for first in (207, 212, 217):
+        probe(
+            "locals",
+            first,
+            {
+                "category": "reject",
+                "ranges": [(first, first + 1)],
+                "diagnostics": ["syntax.error.const"],
+            },
+            excerpt("locals", first, first + 1),
+            0,
+            "captured constant",
         )
     for file, n, s, topic in INVALID:
         raw = excerpt(file, n, n)

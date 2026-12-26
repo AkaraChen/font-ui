@@ -83,8 +83,19 @@ def syntax(m, look, take, remove, ops):
     m.start.append("origin")
     m.hide("origin", "syntax.valid", "syntax.unchecked")
     reset = m.projection([(["H", "origin"], [(1, m.a.change({"origin": PC}))])])
+    # Declaration markers live on the grammar stack until this block
+    # closes. A projection sees just the nearest binding for a given name,
+    # even across a nested function body or an unselected conditional.
+    mutable = {n: "mutable." + n for n in names}
+    fixed = {n: "fixed." + n for n in names}
+    bindings = [*mutable.values(), *fixed.values()]
+    pending.extend(bindings)
     look(["validate"], ["checkStmt"])
+    r(["checkStmt", closing, bindings], ["checkStmt", 2])
     r(["checkStmt", "eof", "main"], ["syntax.valid", "stmt", "main"], after=[remove, reset])
+    from labels import JUMPS, LABELS
+
+    r(["checkStmt", [*LABELS, *JUMPS, "jumpOut"]], ["validate"], [take])
     r(["checkStmt", "semi"], ["validate"], [take])
     r(["checkStmt", ["if", *IF]], ["checkExpr", "condition"], [take])
     r(["checkStmt", alt, "inThen"], ["validate", "inElse"], [take])
@@ -113,7 +124,23 @@ def syntax(m, look, take, remove, ops):
     r(["checkStmt", "break", "main"], ["syntax.error.break"])
     look(["checkStmt", "global"], ["checkLocal"], [take])
     look(["checkStmt", "local"], ["checkLocal"], [take])
-    look(["checkLocal", names], ["optionalInit"], [take])
+    look(["checkLocal", "lt"], ["prefixAttr"], [take])
+    look(["prefixAttr", "const"], ["prefixClose"], [take])
+    look(["prefixClose", "gt"], ["constName"], [take])
+    look(["constName", names], ["fixedInit", (2, fixed)], [take])
+    look(["fixedInit", "lt"], ["prefixRepeat"], [take])
+    look(["prefixRepeat", "const"], ["prefixEnd"], [take])
+    look(["prefixEnd", "gt"], ["fixedInit"], [take])
+    look(["fixedInit", "comma"], ["constName"], [take])
+    r(["fixedInit", TOKENS], ["optionalInit", 2])
+    look(["checkLocal", names], ["optionalInit", (2, mutable)], [take])
+    freeze = {mutable[n]: fixed[n] for n in names}
+    look(["optionalInit", "lt", list(freeze)], ["localAttr", (3, freeze)], [take])
+    look(["optionalInit", "attrClose", list(freeze)], ["optionalInit", (3, freeze)], [take])
+    look(["localAttr", "const"], ["constClose"], [take])
+    r(["localAttr", TOKENS], ["syntax.error.attribute"])
+    look(["constClose", "gt"], ["optionalInit"], [take])
+    r(["constClose", TOKENS], ["syntax.error.attribute"])
     r(["checkLocal", ["eq", *closing]], ["syntax.error.local"])
     look(["optionalInit", "comma"], ["checkLocal"], [take])
     r(["optionalInit", "eq"], ["checkExpr", "initializer"], [take])
@@ -127,10 +154,15 @@ def syntax(m, look, take, remove, ops):
     r(["returnFinal", TOKENS], ["syntax.error.return"])
     r(["returnEnd", closing], ["checkStmt", 2])
     r(["returnEnd", names], ["syntax.error.return"])
-    look(["checkStmt", names], ["checkName"], [take])
+    look(["checkStmt", names], ["checkTarget", 2], [take])
+    invalid = m.a.change({"checkName": "syntax.error.const"})
+    for n in NAMES + ["self", "n", "_VERSION", "_G", "_ENV"]:
+        probe = m.projection([(["H", "checkName", fixed[n]], [(1, invalid)])], visible=[mutable[n]])
+        r(["checkTarget", ["eq", "comma"], n], ["checkName", 2], after=[probe])
+    r(["checkTarget", TOKENS, names], ["checkName", 2])
     r(["checkName", "eq"], ["checkExpr", "initializer"], [take])
     look(["checkName", "comma"], ["nextTarget"], [take])
-    look(["nextTarget", names], ["checkName"], [take])
+    look(["nextTarget", names], ["checkTarget", 2], [take])
     look(["checkName", "dot"], ["memberName"], [take])
     look(["memberName", names], ["checkName"], [take])
     r(["checkName", "ls"], ["checkExpr", "stmtIndex"], [take])
@@ -147,20 +179,20 @@ def syntax(m, look, take, remove, ops):
     look(["operand", literal], ["tailLiteral"], [take])
     look(["operand", names], ["tailExpr"], [take])
     look(["operand", FUN], ["paramsOpen"], [take])
-    look(["paramsOpen", "lp"], ["params"], [take])
+    look(["paramsOpen", "lp"], ["params", "inFunc"], [take])
     r(["params", "comma"], ["syntax.error.params"])
     for stage in ("params", "nextParam"):
         look([stage, "varargs"], ["varargParam"], [take])
-    look(["varargParam", names], ["varargEnd"], [take])
+    look(["varargParam", names], ["varargEnd", (2, mutable)], [take])
     for stage in ("varargParam", "varargEnd"):
-        r([stage, "rp"], ["validate", "inFunc"], [take])
+        r([stage, "rp"], ["validate"], [take])
         r([stage, "comma"], ["syntax.error.vararg"])
-    look(["params", names], ["paramSep"], [take])
-    look(["nextParam", names], ["paramSep"], [take])
+    look(["params", names], ["paramSep", (2, mutable)], [take])
+    look(["nextParam", names], ["paramSep", (2, mutable)], [take])
     r(["nextParam", "rp"], ["syntax.error.params"])
     look(["paramSep", "comma"], ["nextParam"], [take])
     for state in ("params", "paramSep"):
-        r([state, "rp"], ["validate", "inFunc"], [take])
+        r([state, "rp"], ["validate"], [take])
     for state in ("operand", "tailExpr"):
         look([state, "lb"], ["fieldList"], [take])
     look(["fieldList", "rb"], ["tailLiteral"], [take])
@@ -242,6 +274,14 @@ def syntax(m, look, take, remove, ops):
     for state in [
         "checkStmt",
         "checkLocal",
+        "constName",
+        "prefixAttr",
+        "prefixClose",
+        "prefixRepeat",
+        "prefixEnd",
+        "varargParam",
+        "varargEnd",
+        "nextTarget",
         "checkName",
         "operand",
         "tailLiteral",

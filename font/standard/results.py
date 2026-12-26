@@ -12,7 +12,7 @@ def results(m, look, take, env, getenv, getcaller, register, remove, pop):
             look([stage, "comma"], ["extraLocal" + str(n)], [take])
             look(["extraLocal" + str(n), NAMES], ["quadEq" if n == 3 else "fiveEq", 2], [take])
         r(
-            [stage, [t for t in TOKENS if t not in ("eq", "comma")], *([NAMES] * n)],
+            [stage, [t for t in TOKENS if t not in ("eq", "comma", "lt")], *([NAMES] * n)],
             [
                 "installResults",
                 *(["nil"] * n),

@@ -1,6 +1,8 @@
 # 用标准 OpenType 执行多行 Lua 组件
 
-[实验应用](../standard/app.lua)可直接粘贴替换。先点上、下、上，应得 Stars 2 和 Votes 5。将末行两个调用交换，重新粘贴，再点下、上、下，应得 Votes 5 和 Stars 2。单次粘贴整份原文会清空事件，刷新恢复示例。无效排版保留上次提交的画面，在控制台报告错误。页面只用一块输出表面。
+[实验应用](../standard/app.lua)用闭包保存两个计数器各自的状态。上方为 A，下方为 B。依次触摸 ABAB，Stars / Votes 应显示 1 / 0、1 / 5、0 / 5、0 / 0。仅将 Lua 的 `if n == step then` 改为 `if n == step * 2 then`，粘贴完整源文，重复操作，第三、四次应分别得到 2 / 5、2 / 10。粘贴后事件清空，刷新可恢复示例。无效排版保留上次提交的画面并在控制台报告错误。页面只用一块输出表面。
+
+[#1337 的原应用](../tests/standard-1337.lua)按原字节保留。使用同一份字体，原应用依次触摸 ABA 得到 Stars 2 和 Votes 5。另有第三次渲染 A、独立第三个键 C、重复注册同一键的反例。
 
 这是独立的、有界的 Lua 子集。[旧 Button 字体](direct.md)、[官方文件实验](font-suite.md)和 [Dashboard](wasm-shaper.md) 的构建与入口不变。
 
@@ -23,12 +25,25 @@ echo 'da07b543872dc0bb2ff12aabd0c248578d78df3eb6b67efdc537a46d455c7f31  dist/tes
 mkdir -p dist/complete/suite
 tar xf dist/tests.tar.gz --strip-components=1 -C dist/complete/suite
 python3 tests/standard.py
+python3 tests/standard_chunks.py
+python3 tests/standard_coverage.py
+python3 tests/standard_inventory.py --workers 2
 npm ci
 npx playwright install chromium
 node tests/standard.mjs
 ```
 
 [浏览器测试](../tests/standard.mjs)也可传入以斜杠结尾的静态预览 URL。它核对所有响应与本地文件，检查主线程和 Worker 的 WebAssembly 都为 undefined，加载后断网，再触摸、粘贴、旋转式改变宽度，记录测量和原生送字，比较独立字形。结果在 test-results/standard。CI 中 [Standard OpenType](../.github/workflows/standard.yml) 的通过条件包括复现官方入口的已知中断。
+
+## 官方用例与对照
+
+本分支还没有通过官方完整测试。CI 绿灯仅说明构建可复现、锁定的回归满足预期、已知阻碍和未支持项有记录。请核实 `test-results/standard` 的以下文件。
+
+- [分项清单](../tests/standard_coverage.py)输出 `coverage.json`。每项是有上下文的独立原文区间，或官方装载测试的原始错误载荷。按 LF 取行，保留原始字节。记录来源、SHA-256、期望、字体、语法、断言、结束状态、首错及对应 `chunks/` 源文与字形。区间有交叠，语法与运行分开计数。拒绝载荷不等于验证了 load 或报错文案。自制反例只进 [回归清单](../tests/standard_chunks.py) 的 `chunks.json`。没有上下文的行不参与分项计数。
+- [全档清点](../tests/standard_inventory.py)校验并原样排版全部 34 个 Lua 文件。`inventory.json` 与 `inventory/` 分别给出文件及逐行记录。带断言、装载、错误等文字的行还会单独排版供定位。这些行可能只是片段、注释或生成器。缺少完整上下文与人工核实的期望时，不能算通过。文件名只在测试清点时使用。字体生成器不打开应用或测试档案。
+- 预检由 [syntax.py](../font/standard/syntax.py) 生成的规则从头读到尾，再重置游标。即使某条分支永远不执行也要检查。`syntax.valid` 表示支持的语法产生式已检查，`syntax.error.*` 是拒绝，`syntax.unchecked` 表示遇到尚不支持的产生式，允许后续诊断执行已支持的前缀。正例要求预检成功、`chunk.done`、断言数吻合且无失败。停机或预算不足都不能当拒绝。HarfBuzz 的 MemoryError 可能来自操作预算，不能据此推断系统内存耗尽。
+- 原始 `all.lua` 长 7047 字节，SHA-256 为 `f1b8b8075a71e7abc40260f6b9112e8d2a1057772f26374df4bc800d10296309`。执行 `python3 tests/standard.py --input dist/complete/suite/all.lua` 不加分隔符、事件、补位或特性，尚未完成时退出 2。基线 32dacf1c 停在第 11 行字节 155。当前原文的 `compare.unequal.false` 和 `if0.false.skip` 之后，执行了 `_G.ARG = arg`，本环境没有外部参数，值为 nil。又经过两处条件并打印了 Starting Tests。第 61 行 `math.randomseed()` 的点号位于字节 1380，栈上是 `unsupported.index nil firstValue`。字体提供部分单独的 math 函数，没有完整模块。独立副本仅将版本常量的最后一位改成 4，得到 `compare.unequal.true` 和 `if0.true.then`，在第 12 行 `io.stderr` 的点号、字节 187 停止。对照 `all.json`、`mismatch.json` 和两个同名源文件即可核对。行号从 1 起，字节偏移从 0 起。
+- 入口 0 次断言，尚未调度第 158 行开始的 30 个子文件。旧 GSUB 的第 112 行记录、原生与 Wasm 的测试结果均独立保留，不计入这里的覆盖。
 
 ## 一次执行如何产生界面
 
@@ -41,7 +56,7 @@ node tests/standard.mjs
 
 ## 验证边界
 
-- 一次排版最多 96 × 32 次栈改写，64 个堆地址，16 个用户标识符，每个至多 16 个字符，8 个函数定义，11 层保存的调用者，4 个实参，24 个普通字符串槽。命名参数和局部变量按地址查找，支持一元或二元局部声明、匿名函数、调用、赋值、返回、表构造和有限内建。数值域为 0–127 的整数，含加减乘、括号和拼接。单字符事件键限大小写字母和数字。输入限可打印 ASCII 及空白，不支持任意字符串转义、完整语法诊断、递归局部函数、循环、任意表索引、浮点数、GC 或标准库。未执行的分支不能证明语法正确。
-- 组合越多，堆和排版预算消耗越多。原文再加一次 a() 的三行变体曾在第 65 个堆分配处停下。原文的 12 个事件不补位时，HarfBuzz 15.0.0 通过 uharfbuzz 报 MemoryError，同一字体加通用补位能完成 30 个事件。这个异常本身无法证明系统内存耗尽。过深、过长、错误输入和字体回退都可能没有完整帧。没有 Wasm 或外部解释器回退。
-- 对原文和 ABA，移动局部栈替换到状态字形并分组调度后，同机单次纯 OT 排版中位数从 87.85 ms 降到 26.98 ms。两版各 7 次、同样的 8192 补位、输出标记一致。最终版独立排版 ABA 也能不补位。浏览器实际一帧需多次度量，耗时单独记录。这是特定机器上的抽样。
-- `python3 tests/standard.py --input dist/complete/suite/all.lua` 原封不动送入 7047 字节，不加分隔符、事件、补位或特性，预期退出 2。最初停在第 5 行。增加全局声明的识别、空绑定和默认常量策略标记后，首个未消费词为第 11 行字节 155 的 if。最小示例 `if 1 then return 2 end`。还缺条件分支、版本环境、比较、模块、文件及 C 测试接口。默认策略标记不代表完整实现 5.5 的全局声明语义。当前为 0/30，未执行断言。旧字体使用另一套文件规则，复跑仍停第 112 行。原生和 Wasm 作业的完成数均不能计到这个实验中。
+- 当前调度为 192 × 128 次栈改写。896 个三元组地址，96 个普通标识符槽，每个至多 16 个字符，32 个函数位置，11 层保存的调用者，6 个实参，192 个普通字符串槽。堆没有回收器。写入新表项、循环变量和闭包都会占用地址。递归、长循环或长输入可能先耗尽排版预算。普通 GSUB 的表头和子表偏移量是 16 位，生成器使用共享表头、ClassDef、分割的替换表以及 ExtensionSubst。
+- 已覆盖条件、短路、嵌套块、局部绑定、函数、可变参数、部分多返回、循环、部分标签跳转、表、部分元表及协程行为。字符串按字节比较，包括单独构造的字符串、拼接树和 NUL。测试通道对无效 UTF-8 的原文字节使用 byte-cmap。浏览器输入仍为可打印 ASCII 及空白，单字符事件键限大小写字母和数字。属性顺序、Row、Column、Text、Space、Action、7 位 out 序列和 text_output 输出阶段保持兼容。
+- 直接数值主要覆盖 −1279 至 1279 的整数及部分三位小数。缺少完整 64 位整数、浮点、类型转换、字符串模式、动态装载、元方法分派、协程栈与多个标准库。字段名和字符串键尚未完整统一。词法、语法诊断及作用域检查均有边界。独立环境没有文件系统、进程、随机熵源、调试运行时或 Lua 测试专用 C 接口。每个涉及这些依赖的文件仍单独检查。
+- 通过条件为同一字体产生真实断言或输出。没有外部解释器、应用专属字形或 WebAssembly 回退。单次排版无法完成超大生成程序，例如 `big.lua` 中含 26 万余项的动态装载测试。
