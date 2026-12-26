@@ -6,7 +6,7 @@
 
 ## 本地复现
 
-Linux，Python 3.13，Node 24。发布目录只有一个静态页面、三个模块、一个 Lua 文件、一个 TTF 和 OFL。字体生成过程不接收应用或测试输入。单独执行 `python3 font/standard/build.py` 即可得到同一 TTF。
+Linux，Python 3.13，Node 24。发布目录只有一个静态页面、四个模块、一个 Lua 文件、一个 TTF 和 OFL。字体生成过程不接收应用或测试输入。单独执行 `python3 font/standard/build.py` 即可得到同一 TTF。
 
 ```sh
 python3 -m pip install -r requirements.txt
@@ -31,6 +31,8 @@ node tests/standard.mjs
 [浏览器测试](../tests/standard.mjs)也可传入以斜杠结尾的静态预览 URL。它核对所有响应与本地文件，检查主线程和 Worker 的 WebAssembly 都为 undefined，加载后断网，再触摸、粘贴、旋转式改变宽度，记录测量和原生送字，比较独立字形。结果在 test-results/standard。CI 中 [Standard OpenType](../.github/workflows/standard.yml) 的通过条件包括复现官方入口的已知中断。
 
 ## 一次执行如何产生界面
+
+以下描述独立计数器的原有路径。[单节点 Dashboard](standard-dashboard.md) 复用同一份字体，通过 Range 和 GPOS 显示，也可直接粘贴此计数器。
 
 1. [词法](../font/standard/lex.py)分离字符串、行注释和事件。名字按拼写逐列比较，结束符也参与比较。按源码位置给函数编号，逐层配对结束标记。没有应用名、局部变量表或计数器专用语法。
 2. [排版规则](../font/standard/machine.py)将栈改写编成 GSUB。GDEF 过滤集合让同一缓冲区的代码、参数、返回游标、堆、工作栈和输出在不同查找中可见。[表生成器](../font/standard/ot.py)用 ExtensionSubst、共享表头和不同的 lookup 索引执行有界重复。参考 [Moonotype 的查找调度与标记过滤](https://github.com/Cherry/moonotype/tree/ae9a96846806b99359cf15b8ff2062a5bfb31ee9/src)及本仓 [LuaUI](../font/direct.py) 的多轮名字比较。

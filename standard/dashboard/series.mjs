@@ -1,4 +1,4 @@
-import { measure, ratio } from './port.mjs'
+import { advance, measure, ratio, profilePage } from './port.mjs'
 
 // A relation is a list of row references. The only indices mounted by the
 // layout are those returned by the font (records.py). Column zero is the
@@ -6,7 +6,7 @@ import { measure, ratio } from './port.mjs'
 const cp = String.fromCharCode
 const text = (n) => n.letters.map((g) => cp(g.charCodeAt(0) % 128)).join('')
 const verb = (s) => Array.from(s, (c) => cp(0xee00 + c.charCodeAt(0))).join('')
-const project = (s) => measure('\ue800' + s + '\ue801\ue810')
+const project = (s) => measure('\ue800' + s + '\ue801')
 function extend(n, suffix) {
   return { ...n, letters: [...n.letters, ...[...suffix].map((c) => cp(n.base + c.charCodeAt(0)))] }
 }
@@ -39,7 +39,7 @@ function indices(n, records, state, span, cache) {
   return cache.get(input)
 }
 
-export function prepare(ctx, model) {
+export function prepare(model) {
   const sources = new Map()
   function rows(port, depth = 0) {
     if (depth > 20) throw Error('Circular data port')
@@ -62,7 +62,7 @@ export function prepare(ctx, model) {
         if (!Number.isInteger(value) || value < 0 || value > 1023) throw Error('Invalid magnitude')
         run += cp(0xea00 + value)
       }
-    return Math.round(ctx.measureText(run).width)
+    return Math.round(advance(run))
   }
   function label(n) {
     const data = rows(n.source)
@@ -122,7 +122,12 @@ const profiles = new Map()
 function profile(base, id, read) {
   const selector = base + Number(id) - 1
   if (!profiles.has(selector)) {
-    const data = measure(cp(0xe800, selector, 0xe801, 0xe810) + '\u01b0'.repeat(4096))
+    const data = []
+    for (let j = 0; j < 64; j++) {
+      const page = profilePage(selector, j)
+      data.push(...page)
+      if (page.length < 64) break
+    }
     let i = 0
     const byte = () => data[i++]
     const word = () => byte() * 128 + byte()
@@ -179,26 +184,19 @@ function positions(spans, anchors) {
     weights[0] * spans[i] + weights[1] * spans[i + 1] + weights[2] * offsets[i] + weights[3] * offsets[i + 1]
 }
 
-export function plot(ctx, n, x, y) {
+export function plot(output, n, x, y) {
   const { h, layers } = n,
     base = y + h
   const { pitch, inset, anchors } = basis(n.curve)
-  const { unit, rule, step, bands } = surface(n.swatch)
+  const { rule, step, bands } = surface(n.swatch)
   if (!Number.isInteger(+n.guides) || +n.guides > 127 || +n.guides < 0 || !pitch || !step)
     throw Error('Invalid placement constraints')
   const width = n.w - (n.w % pitch)
   const count = layers[0].spans.length
   const scale = (h - inset) / Math.max(1, n.extent)
   const strokes = []
-  function fit(g, l, t, sx, sy) {
-    ctx.save()
-    ctx.translate(l, t)
-    ctx.scale(sx, sy)
-    ctx.fillText(g, 0, 0)
-    ctx.restore()
-  }
   for (let k = 0; k < n.guides; k++)
-    fit(rule, x, y + (k * h) / Math.max(1, n.guides - 1), width / unit, 1 / unit)
+    output.rule(rule, x, y + (k * h) / Math.max(1, n.guides - 1), width)
   const levels = layers.map((c) => positions(c.spans, anchors))
   for (let j = layers.length - 1; j >= 0; j--) {
     const fill = attachments(0xf320, layers[j].swatch)
@@ -217,14 +215,14 @@ export function plot(ctx, n, x, y) {
         const index = nearest(fill.entries, height(i, (pos + pitch - left) / (right - left)) - last)
         const { offset, glyph } = fill.entries[index]
         const depth = Math.floor(Math.min(last, last + offset))
-        if (depth > 0) fit(fill.body, x + pos, base - depth, 1, depth / fill.unit)
-        ctx.fillText(glyph, x + pos, base - last)
+        if (depth > 0) output.bar(fill.body, x + pos, base - depth, depth)
+        output.glyph(glyph, x + pos, base - last)
         strokes.push([stroke.entries[index].glyph, x + pos, base - last])
         last += offset
       }
       left = right
     }
   }
-  for (let dy = 0; dy < h; dy += step) fit(at(bands, dy / (h - step)), x, y + dy, width / unit, 1)
-  for (const line of strokes) ctx.fillText(...line)
+  for (let dy = 0; dy < h; dy += step) output.band(at(bands, dy / (h - step)), x, y + dy, width)
+  for (const line of strokes) output.glyph(...line)
 }

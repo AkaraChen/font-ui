@@ -2,9 +2,9 @@
 
 把 [profile.ui](web/profile.ui) 编译成一段带控制符的文本，交给 **Portable UI** 排版。浏览器中只有一个可见文本节点，macOS 中只有一个 `NSTextView`。输入框、按钮、勾选、焦点、选区和错误反馈由同一字体生成。
 
-## 零 Wasm Dashboard
+## 单文本节点 Dashboard · 零 Canvas、零 Wasm
 
-[构建、操作与证据](docs/standard-dashboard.md) · [Lua 模块](standard/dashboard/lua/modules.txt)。用同一份 Standard.ttf 运行十个页面和双计数器。下方保留原 Wasm 版本供对照。
+[构建、操作与证据](docs/standard-dashboard.md) · [Lua 模块](standard/dashboard/lua/modules.txt)。在 Chromium 中用同一份 Standard.ttf 运行十个页面和双计数器。唯一的 Text 节点同时负责 Range 回读和 GPOS 彩色文字显示。下方保留原 Wasm 版本供对照。
 
 ## Dashboard 概览
 

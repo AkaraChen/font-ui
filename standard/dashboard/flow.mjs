@@ -1,25 +1,15 @@
-import { placeInk } from './layout.mjs'
+import { advance } from './port.mjs'
+import { compose } from './text.mjs'
 import { prepare, plot, ticks } from './series.mjs'
 
 const cp = String.fromCharCode
 const total = a => a.reduce((x, y) => x + y, 0)
 const max = a => Math.max(0, ...a)
-const font = '64px Standard'
 
 // Positions are relative to the parent until paint. One source fragment
 // can be attached in several independent containers, at different widths.
-export function flow(ctx, model, view, focus) {
-  function reset() {
-    ctx.font = font
-    ctx.textRendering = 'geometricPrecision'
-  }
-  reset()
-  const { resolve, matches } = prepare(ctx, model)
-  const widths = new Map()
-  function advance(c) {
-    if (!widths.has(c)) widths.set(c, ctx.measureText(c).width)
-    return widths.get(c)
-  }
+export function flow(model, view, focus) {
+  const { resolve, matches } = prepare(model)
   function expand(list, available, record, depth = 0) {
     if (depth > 48) throw Error('Circular slot')
     return list.flatMap(n => {
@@ -129,12 +119,9 @@ export function flow(ctx, model, view, focus) {
 
   const root = box(model.root, view.width)
   place(root, 0, 0, view.width)
-  const { width, scale } = view, height = Math.max(1, root.h)
-  if (width * height * scale ** 2 > 48e6 || height * scale > 16384) throw Error('Surface capacity')
-  ctx.canvas.width = Math.round(width * scale)
-  ctx.canvas.height = Math.round(height * scale)
-  ctx.scale(scale, scale)
-  reset()
+  const width = view.width, height = Math.max(1, root.h)
+  if (!(width > 0 && width <= 8184 && height <= 8184)) throw Error('Layout capacity')
+  const output = compose()
   const targets = [], runs = []
   function text(n) {
     return n.letters ? n.letters.map(c => cp(c.charCodeAt(0) % 128)).join('')
@@ -144,19 +131,18 @@ export function flow(ctx, model, view, focus) {
     const x = n.x + left, y = n.y + top
     const { w, h, key, parameter: r } = n
     function surface(ink, pad = 0, offset = 0) {
-      if (ink) placeInk(ctx, { ink, parameter: Math.max(0, r - pad),
-        x:x+pad, y:y+pad+offset, w:w-2*pad, h:h-2*pad })
+      if (ink) output.surface(ink, Math.max(0, r - pad), x+pad, y+pad+offset, w-2*pad, h-2*pad)
     }
     surface(n.shadow, 0, 2)
     if (key && key === focus) surface(root.swatch, -2)
     surface(n.outline)
     surface(n.ink || (n.outline && root.ink), n.outline ? 1 : 0)
     if (key) targets.push({ x, y, w, h, key, label:n.label || text(n) })
-    if (n.icon !== undefined) ctx.fillText(cp(0xe4c0 + +n.icon), x + n.px, y + Math.floor((h - 16) / 2))
-    if (n.series) plot(ctx, n, x, y)
+    if (n.icon !== undefined) output.glyph(cp(0xe4c0 + +n.icon), x + n.px, y + Math.floor((h - 16) / 2))
+    if (n.series) plot(output, n, x, y)
     if (n.lines) {
       runs.push({ text:text(n), x, y, w, h })
-      n.lines.forEach((line, i) => ctx.fillText(line, x, y + n.baseline + n.leading * i))
+      n.lines.forEach((line, i) => output.line(line, x, y + n.baseline + n.leading * i))
     }
     let shift = 0
     for (const c of n.children) {
@@ -172,5 +158,5 @@ export function flow(ctx, model, view, focus) {
     }
   }
   paint(root, 0, 0)
-  return { width, height, targets, runs }
+  return { width, height, targets, runs, content:output.finish() }
 }

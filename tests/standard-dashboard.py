@@ -23,6 +23,7 @@ assert tables == sorted(
         "COLR",
         "CPAL",
         "GDEF",
+        "GPOS",
         "GSUB",
         "OS/2",
         "cmap",
@@ -37,11 +38,15 @@ assert tables == sorted(
     ]
 )
 assert b"\x00asm" not in FONT
+for table in ("GPOS", "COLR"):
+    control = TTFont(BytesIO(FONT), recalcTimestamp=False)
+    del control[table]
+    control.save(dest / f"no-{table}.ttf")
 del tt["GSUB"]
 buf = BytesIO()
 tt.save(buf)
 removed = buf.getvalue()
-(dest / "control.ttf").write_bytes(removed)
+(dest / "no-GSUB.ttf").write_bytes(removed)
 records = dict(
     row.split(b"\x1f", 1) for row in (site / "app.txt").read_bytes().split(b"\x1e")
 )
@@ -81,7 +86,7 @@ for module, source in records.items():
         ("cards/a+", "graph/samples16", "docs/c+", "events/router+events/home")
     )
     verify(name, source, sample=sample)
-    if name.startswith(("cards/", "graph/w+")) or name.endswith("+docs/row"):
+    if name.startswith(("cards/", "graph/w+", "graph/n+", "nav/dashboard+")) or name.endswith("+docs/row"):
         verify(name, source, "Y", sample)
     if name == "events/router+events/home":
         verify(name, source, "2", True)

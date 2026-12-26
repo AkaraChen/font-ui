@@ -4,7 +4,8 @@ cd "$(dirname "$0")/../.."
 if [[ ${SKIP_FONT:-} != 1 ]]; then bash standard/build.sh; fi
 out=dist/standard-dashboard
 mkdir -p "$out"
-cp dist/standard/{OFL.txt,Standard.ttf} standard/layout.mjs standard/dashboard/{index.html,loading.lua,*.mjs} "$out"
+rm -f "$out"/{layout,worker}.mjs
+cp dist/standard/{OFL.txt,Standard.ttf} standard/decode.mjs standard/dashboard/{index.html,loading.lua,*.mjs} "$out"
 # One plain Lua source buffer per record. Prefixes are shared verbatim.
 # US separates a transport name from the payload, RS separates records.
 python3 - <<'PY'
