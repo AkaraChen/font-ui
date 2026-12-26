@@ -85,7 +85,6 @@ def access(m, register, promote):
     keys = [*VAL, *KEY_STRINGS]
     present = [g for g in VAL if g != "nil"]
     r(["metaRead", keys, PTR, "lvalue"], ["indexed", 2, 3, "lvalue"])
-    r(["metaRead", keys, PTR, "secondDestination"], ["indexed", 2, 3, "secondDestination"])
     move(["metaRead", keys, PTR], ["read", 3, "readTarget", 2, 3])
     r(["readTarget", "table", ENV, DATA, keys, PTR], ["seekEntry", 3, 5, "getMissing", 5, 6])
     r(["readTarget", DATA, DATA, DATA, keys, PTR], ["basicIndex", 5, 6])

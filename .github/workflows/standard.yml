@@ -5,7 +5,9 @@ permissions:
 jobs:
   standard:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    # Two independent builds, the unmodified suite and both browser inputs.
+    # The 698-range run took 19m59s before adding more language cases.
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
         with:

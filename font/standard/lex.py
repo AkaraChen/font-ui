@@ -274,6 +274,7 @@ TOKENS = [
     *BODY,
     "endDo",
     "blockDo",
+    "statementParen",
     *ELSE,
     *FI,
     *LIT,

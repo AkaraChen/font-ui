@@ -970,6 +970,144 @@ assert(not a[6])""",
         status=FAILED,
         fuel=8192,
     )
+    check(
+        "mixed-store-index-second",
+        "local i=1 local t={} i,t[i]=2,9 assert(i==2 and t[1]==9 and t[2]==nil)",
+        1,
+    )
+    check(
+        "mixed-store-index-first",
+        "local i=1 local t={} t[i],i=9,2 assert(i==2 and t[1]==9 and t[2]==nil)",
+        1,
+    )
+    check(
+        "mixed-store-old-table-first",
+        "local t={} local q=t t,t.x={},7 assert(q.x==7 and t.x==nil)",
+        1,
+    )
+    check(
+        "mixed-store-old-table-last",
+        "local t={} local q=t t.x,t=7,{} assert(q.x==7 and t.x==nil)",
+        1,
+    )
+    check(
+        "mixed-store-missing",
+        "local t={} local z=3 t.x,z,t[1]=7 assert(t.x==7 and z==nil and t[1]==nil)",
+        1,
+    )
+    check(
+        "mixed-store-five",
+        "local a={} local b={} local z=0 a.x,b.y,z,a[4],b.x=1,2,3,4,5 assert(a.x==1 and b.y==2 and z==3 and a[4]==4 and b.x==5)",
+        1,
+    )
+    check(
+        "mixed-store-duplicate", "local a={} local b=0 a.x,b,a.x=1,2,3 assert(a.x==1 and b==2)", 1
+    )
+    check(
+        "mixed-store-order",
+        "local t={} local n=0 local function k() n=n+1 return n end t[k()],t[k()],t[k()]=k(),k(),k() assert(t[1]==4 and t[2]==5 and t[3]==6 and n==6)",
+        1,
+    )
+    check(
+        "mixed-store-surplus",
+        "local t={} local n=0 local function k() n=n+1 return n end t[k()],t[k()]=k(),k(),k() assert(t[1]==3 and t[2]==4 and n==5)",
+        1,
+    )
+    check(
+        "mixed-store-multiple",
+        "local t={} local b=0 local function f()return 5,6,7 end t.x,b,t[1]=f() assert(t.x==5 and b==6 and t[1]==7)",
+        1,
+    )
+    check(
+        "mixed-store-nested-first",
+        "local t={a={}} local b=0 b,t.a.x,t.a[2]=7,8,9 assert(t.a.x==8 and t.a[2]==9 and b==7)",
+        1,
+    )
+    check(
+        "mixed-store-nested-last",
+        "local t={a={}} local b=0 t.a.x,t.a[2],b=8,9,7 assert(t.a.x==8 and t.a[2]==9 and b==7)",
+        1,
+    )
+    check(
+        "mixed-store-delegate",
+        "local t={} local b=0 local q=setmetatable({},{__newindex=t}) q.x,b,q[1]=1,2,3 assert(t.x==1 and b==2 and t[1]==3)",
+        1,
+    )
+    check(
+        "mixed-store-hooks",
+        "local t={} local b=0 local q=setmetatable({},{__newindex=function(t,k,v)b=b*10+v end}) q.x,t.x,q.y=1,2,3 assert(t.x==2 and b==31)",
+        1,
+    )
+    check(
+        "mixed-store-abort",
+        "local t={} local i=0 local ok=pcall(function() t.x,t[nil],i=1,2,3 end) assert(not ok and i==3 and t.x==nil)",
+        1,
+    )
+    check(
+        "mixed-store-rhs",
+        "local n=0 local t={} local function f() n=1 return 8 end t.x,n=n,f() assert(t.x==0 and n==8)",
+        1,
+    )
+    check(
+        "mixed-store-duplicate-name",
+        "local t={} local a=0 a,t.a,a,t.b,a=1,2,3,4,5 assert(t.a==2 and t.b==4 and a==1)",
+        1,
+    )
+    check(
+        "mixed-store-empty-tail",
+        "local x=0 local y=0 local f=function()return end x,y=1,f() assert(x==1 and y==nil)",
+        1,
+    )
+    check(
+        "mixed-store-call-last",
+        "local function id(t)return t end local t={} local a=0 a,id(t).x=3,7 assert(a==3 and t.x==7)",
+        1,
+    )
+    check(
+        "mixed-store-call-first",
+        "local function id(t)return t end local t={} local a=0 id(t)[1],a=3,7 assert(a==7 and t[1]==3)",
+        1,
+    )
+    check(
+        "mixed-store-wrong-index",
+        "local t={} local i=1 t[i],i=9,2 assert(t[2]==9)",
+        0,
+        status=FAILED,
+    )
+    check(
+        "mixed-store-wrong-order",
+        "local t={} local b=0 local q=setmetatable({},{__newindex=function(t,k,v)b=b*10+v end}) q.x,t.x,q.y=1,2,3 assert(b==13)",
+        0,
+        status=FAILED,
+    )
+    check("boundary-constructor", "local t={} (function(a)t[a],a=10,20 end)(1) assert(t[1]==10)", 1)
+    check("boundary-integer", "local t=42 (function()assert(t==42) end)()", 1)
+    check("boundary-string", "local t='ok' (function()assert(t=='ok') end)()", 1)
+    check("boundary-boolean", "local t=true (function()assert(t) end)()", 1)
+    check("boundary-operator", "local t=2+3 (function()assert(t==5) end)()", 1)
+    check("boundary-closure", "local t=function()return 7 end (function()assert(t()==7) end)()", 1)
+    check(
+        "boundary-chained-call",
+        "local f=function()return function(x)return x+1 end end local x=f()(5) assert(x==6)",
+        1,
+    )
+    check(
+        "boundary-callable",
+        "local q=setmetatable({},{__call=function(a,k)return k+1 end}) local s=q(4) assert(s==5)",
+        1,
+    )
+    check(
+        "boundary-bare-table",
+        "local function f(t)return function(y)return t.x+y end end local r=f{x=3}(4) assert(r==7)",
+        1,
+    )
+    check("boundary-list", "local a,b=true,{} (function()assert(a and type(b)=='table')end)()", 1)
+    check("boundary-repeat", "local v=0 repeat v=v+1 until true (function()assert(v==1)end)()", 1)
+    check(
+        "boundary-unselected",
+        "if false then local t={} (function()assert(false)end)() end assert(true)",
+        1,
+    )
     # These are controls, separate from the verbatim library source in
     # the ledger. A failure must be observable after installing the hooks.
     script = excerpt("bwcoercion", 1, 78)

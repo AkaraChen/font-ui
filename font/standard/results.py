@@ -20,24 +20,15 @@ def results(m, look, take, env, getenv, getcaller, register, remove, pop):
                 *((j, names) for j in range(3, n + 3)),
             ],
         )
-    look(["assign", "comma", NAMES], ["target2", 3], [take])
-    look(["target2", NAMES, NAMES], ["targets", 2, 3], [take])
-    for n in (4, 5):
-        old = [NAMES] * (n - 1)
-        look(["targets", "comma", *old], ["target" + str(n), *range(3, n + 2)], [take])
-        look(["target" + str(n), NAMES, *old], ["targets", *range(2, n + 2)], [take])
-    look(["targets", "comma", NAMES, NAMES], ["target3", 3, 4], [take])
-    look(["target3", NAMES, NAMES, NAMES], ["targets", 2, 3, 4], [take])
-    r(["targets", "eq"], ["expr", "assignValues"], [take])
-    # Retain up to five destinations, but evaluate the complete RHS
-    # before writing any of them, including surplus calls for effects.
-    assignments = ["assignValues", "assignPair", "assignTriple", "assignFour", "assignFive"]
+    # Keep one full argument vector of destinations. Evaluate surplus
+    # calls for effects even though their results will be discarded.
+    assignments = ["assignValues", *("assignMore." + n for n in COUNT[2:])]
     for i, stage in enumerate(assignments, 1):
         next_stage = assignments[i] if i < len(assignments) else "assignExtra"
         r(["post", "comma", VAL, stage], ["expr", next_stage, 3], [take])
         r(["post", TOKENS, VAL, stage], ["writeValues", COUNT[i], 3])
     r(["post", "comma", VAL, "assignExtra"], ["expr", "assignExtra"], [take])
-    r(["post", TOKENS, VAL, "assignExtra"], ["writeValues", COUNT[5]])
+    r(["post", TOKENS, VAL, "assignExtra"], ["writeValues", COUNT[-1]])
     r(["post", "comma", VAL, "ret"], ["expr", "returnMore", COUNT[1], 3], [take])
     look(["pairEq", "comma", NAMES, NAMES], ["thirdName", 3, 4], [take])
     look(["thirdName", NAMES, NAMES, NAMES], ["tripleEq", 2, 3, 4], [take])
@@ -79,7 +70,7 @@ def results(m, look, take, env, getenv, getcaller, register, remove, pop):
             ["post", 2, i + 3 if i else "nil", i + 4],
         )
         for before, assignment in enumerate(assignments):
-            kept = min(5 - before, i)
+            kept = min(len(assignments) - before, i)
             supplied = before + kept
             r(
                 ["assignTail", TOKENS, count, *tail, assignment],
@@ -122,7 +113,7 @@ def results(m, look, take, env, getenv, getcaller, register, remove, pop):
             after=[remove, pop, *getenv],
         )
         if i >= len(COUNT):
-            # The first five values suffice for all supported assignments.
+            # The first five values suffice for local declarations.
             for destination in ("firstValue", "tripleInit"):
                 r(
                     ["received", count, *tail, destination],
@@ -167,17 +158,17 @@ def results(m, look, take, env, getenv, getcaller, register, remove, pop):
             ["deliver", COUNT[i], *tail, NAMES, "globalTargets"],
             ["globalResults", 2 + i, "endResults", "globalTargets", (3 + i, names)],
         )
-        for n in [5, 4, 3, 2]:
+        for n in range(2, len(COUNT)):
             r(
-                ["writeValues", COUNT[i], *tail, *([NAMES] * n)],
+                ["writeValues", COUNT[i], *tail, COUNT[n]],
                 [
                     "assignNext",
+                    COUNT[n],
                     *(["nil"] * max(0, n - i)),
                     *range(3 + max(0, i - n), 3 + i),
-                    "assigned",
-                    *((j, names) for j in range(3 + i, 3 + i + n)),
                 ],
             )
+        for n in [5, 4, 3, 2]:
             # The declaration names and results are both in reverse order.
             # Ignore excess values and pad missing slots with nil.
             r(

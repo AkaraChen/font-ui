@@ -572,15 +572,9 @@ def runtime(m):
 
     # Statements and binding. A definition captures the current environment
     # pointer. The call site supplies independent parameter/local cells.
-    # Evaluate all RHS expressions before mutating any binding. Lua
-    # stores targets from right to left, including duplicate targets.
-    r(["stmt", "remainingAssignments"], ["assignNext"])
-    r(
-        ["assignNext", VAL],
-        ["set", 2, "?", "remainingAssignments"],
-        after=register("resultName", NAMES)[1],
-    )
-    r(["assignNext", "assigned"], ["stmt"])
+    from tables import assignment_continuations
+
+    assignment_continuations(m, COUNT)
     r(["stmt", "moreGlobals"], ["globalResults"])
     look(["stmt"], ["statement"])
     from labels import JUMPS, LABELS
@@ -594,7 +588,7 @@ def runtime(m):
     r(["jumpParent", ENV, VAL, NAMES], [(2, env), "stmt"])
     for branch, go in zip(JUMPS, jump(LABELS)):
         r(["statement", branch], ["stmt"], after=[remove, go])
-    r(["statement", "lp"], ["expr", "group", "ignore"], [take])
+    r(["statement", ["lp", "statementParen"]], ["expr", "group", "ignore"], [take])
     r(["statement", "semi"], ["stmt"], [take])
     # Non-UI chunks can reach EOF without producing a display list.
     r(["statement", "eof", "main"], ["chunk.done"])
@@ -727,18 +721,15 @@ def runtime(m):
     for n in NAMES:
         r(["found", ENV, VAL, n, PTR, "load", n], ["got", 3])
         r(["found", ENV, VAL, n, PTR, "set", VAL, n], ["update", 2, 5, 7, 8])
-        r(
-            ["found", ENV, "globalRef", n, PTR, "load", n],
-            ["find", "nil", "load", 7],
-            after=[explicit],
-        )
-        r(
-            ["found", ENV, "globalRef", n, PTR, "set", VAL, n],
-            ["find", "nil", "set", 7, 8],
-            after=[explicit],
-        )
-    r(["found", "nil", VAL, "_ENV", PTR], ["envRead", "?", "lookupEnvironment"], after=getenv)
+        r(["found", ENV, "globalRef", n, PTR, "load", n], ["globalAlias", "load", 7])
+        r(["found", ENV, "globalRef", n, PTR, "set", VAL, n], ["globalAlias", "set", 7, 8])
+    # Keep every binding probe local to the stack. Invoking a projection
+    # here would route every ordinary variable lookup through the head
+    # and scan intervening heap records even when _ENV is never used.
+    r(["found", "nil", VAL, "_ENV", PTR], ["beginEnvironment"])
     r(["found", ENV, [*VAL, "globalRef"], NAMES, PTR], ["find", 2])
+    r(["globalAlias"], ["find", "nil"], after=[explicit])
+    r(["beginEnvironment"], ["envRead", "?", "lookupEnvironment"], after=getenv)
     # The original table owns the lazy built-ins. An alias of it must
     # observe the same defaults, even after the chunk replaces _ENV.
     r(["useEnvironment", PTR], ["initialTable", "?", 2], after=get_globals)

@@ -4,8 +4,24 @@ the table header at its original address. All aliases observe the new head.
 
 from lex import INTEGERS as INT
 from lex import METHODS, TOKENS
-from machine import rename
-from runtime import ENV, FIELDS, KEY_STRINGS, NAMES, OP, PTR, STRING, VAL
+from machine import rename, reorder
+from runtime import DATA, ENV, FIELDS, KEY_STRINGS, NAMES, OP, PTR, STRING, VAL
+
+
+def assignment_continuations(m, argc):
+    """Resume before the generic statement fetch or exception unwind."""
+    r = m.rule
+    keys = [*VAL, *NAMES, *FIELDS]
+    for n in range(1, len(argc)):
+        pending = [argc[n], *([VAL] * n)]
+        for fields in (["variableTarget", NAMES], ["fieldTarget", keys, PTR]):
+            r(
+                ["raise", VAL, "remainingAssignments", *pending, *fields],
+                ["raise", 2, "remainingAssignments", argc[n - 1], *range(6, n + 5)],
+            )
+    r(["stmt", "remainingAssignments", argc[0]], ["stmt"])
+    r(["stmt", "remainingAssignments"], ["assignNext"])
+    r(["raise", VAL, "remainingAssignments", argc[0]], ["raise", 2])
 
 
 def tables(m, look, take, register, get_target, target, promote, argc):
@@ -49,7 +65,7 @@ def tables(m, look, take, register, get_target, target, promote, argc):
 
     # Finish call and index suffixes before reducing unary operators.
     r(["assign", ["ls", "dot"], NAMES], ["load", 3, "lvalue"])
-    r(["post", ["ls", "dot"], PTR, "nestedTarget"], ["post", 2, 3, "lvalue"])
+    r(["post", ["ls", "dot"], PTR, ["nestedTarget", "ignore"]], ["post", 2, 3, "lvalue"])
     # Ordinary accesses can stay on the raw path until a metatable
     # actually exists. Only the font inspects this per-state flag.
     redirect = m.projection(
@@ -72,23 +88,47 @@ def tables(m, look, take, register, get_target, target, promote, argc):
     r(["post", "dot", VAL], ["call", argc[1], 3, "debug.getmetatable", "basicDot", 3])
     r(["basicName", NAMES, PTR, VAL], ["basicIndex", 2, 4], [take])
     look(["indexed", keys, PTR, "lvalue"], ["destination", 2, 3])
-    # Preserve both table identities and both keys before evaluating
-    # either initializer. Writes commit from right to left.
-    r(["destination", "comma", keys, PTR], ["expr", "secondDestination", 3, 4], [take])
-    look(["indexed", keys, PTR, "secondDestination"], ["secondField", 2, 3])
+    # Keep a reversed list of variable names or evaluated (key, table)
+    # pairs below the RHS. In particular, assigning a new value to i or
+    # t later in the list cannot redirect an earlier write to t[i].
+    look(["assign", "comma", NAMES], ["targetName", argc[1], "variableTarget", 3], [take])
+    look(["targetName", NAMES, argc[1:-1]], ["targetSuffix", 2, 3], [take])
     r(
-        ["secondField", ["ls", "dot"], keys, PTR],
-        ["indexed", 3, 4, "secondDestination"],
-        after=[hooks],
+        ["targetSuffix", ["ls", "dot", "lp", "lb", "colon", *STRING], NAMES, argc[1:-1]],
+        ["load", 3, "lvalue", 4],
     )
-    r(["secondField", "eq", keys, PTR], ["expr", "rightFirst", 3, 4], [take])
-    r(["post", "comma", VAL, "rightFirst"], ["expr", "rightLast", 3], [take])
-    saved, fetch = register("target", VAL)
-    r(
-        ["post", terminators, VAL, "rightLast", VAL, keys, PTR, keys, PTR],
-        ["metaWrite", 3, (5, saved), 6, 7, "metaWrite", "?", 8, 9, "stmt"],
-        after=fetch,
-    )
+    for n in range(1, len(argc) - 1):
+        for state, fields, label in [
+            ("targetSuffix", [NAMES], "variableTarget"),
+            ("destination", [keys, PTR], "fieldTarget"),
+        ]:
+            descriptor = [label, *range(3, 3 + len(fields))]
+            if n < len(argc) - 2:
+                look(
+                    [state, "comma", *fields, argc[n]],
+                    ["targetName", argc[n + 1], *descriptor],
+                    [take],
+                )
+            else:
+                r([state, "comma", *fields, argc[n]], ["unsupported.targets"])
+            r(
+                [state, "eq", *fields, argc[n]],
+                ["expr", "assignValues", argc[n + 1], *descriptor],
+                [take],
+            )
+    look(["destination", "comma", keys, PTR], ["targetName", argc[1], "fieldTarget", 3, 4], [take])
+    # results.py adjusts the final call's arity and pads missing results.
+    # Commit right-to-left. Each write can invoke a Lua metamethod before
+    # its predecessor runs. A thrown error discards only pending writes.
+    move = reorder(m, *register("target", DATA), promote)
+    for n in range(1, len(argc)):
+        prior = ["remainingAssignments", argc[n - 1], *range(4, n + 3)]
+        pending = [argc[n], *([VAL] * n)]
+        move(["assignNext", *pending, "variableTarget", NAMES], ["set", 3, n + 4, *prior])
+        move(
+            ["assignNext", *pending, "fieldTarget", keys, PTR],
+            ["metaWrite", 3, n + 4, n + 5, "stmt", *prior],
+        )
     r(
         ["destination", ["lp", "lb", "colon", *STRING], keys, PTR],
         ["indexed", 3, 4, "ignore"],

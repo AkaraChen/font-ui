@@ -264,8 +264,10 @@ def syntax(m, look, take, remove, ops):
     look(["paramSep", "comma"], ["nextParam"], [take])
     for state in ("params", "paramSep"):
         r([state, "rp"], ["validate"], [take])
-    for state in ("operand", "tailExpr"):
-        look([state, "lb"], ["fieldList"], [take])
+    look(["operand", "lb"], ["fieldList"], [take])
+    # A constructor supplied as the sole argument keeps the surrounding
+    # call open to further suffixes, just like a method's bare argument.
+    look(["tailExpr", "lb"], ["fieldList", "methodTable"], [take])
     look(["fieldList", "rb"], ["tailLiteral"], [take])
     r(["fieldList", "ls"], ["checkExpr", "tableKey"], [take])
     look(["fieldList", names], ["fieldPrefix"], [take])
@@ -352,6 +354,18 @@ def syntax(m, look, take, remove, ops):
     )
     for state in ("returns", "initializer"):
         r(["tailLiteral", "comma", state], ["checkExpr", state], [take])
+    # A parenthesis following a prefix expression was already handled as
+    # a call suffix by tailExpr. After a literal (including a constructor)
+    # it opens the next statement. Preserve this distinction in the code
+    # stream, so evaluating the literal cannot turn it into a callee.
+    boundary = m.projection(
+        [(["H", "peek.lp"], [(1, m.a.change({"peek.lp": "peek.statementParen"}))])]
+    )
+    r(
+        ["tailLiteral", "lp", ["initializer", "untilCond"]],
+        ["checkStmt", "lp"],
+        after=[boundary],
+    )
     r(["tailLiteral", TOKENS, "returns"], ["returnEnd", 2])
     r(["tailLiteral", TOKENS, "untilCond"], ["checkStmt", 2])
     r(["tailLiteral", TOKENS, "skipUntil"], ["finishBreak"])
