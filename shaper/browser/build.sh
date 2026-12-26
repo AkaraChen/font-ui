@@ -22,6 +22,8 @@ em++ -std=c++17 -O2 -DHAVE_WASM -DHAVE_WASM_RUNTIME_SET_INSTRUCTION_COUNT_LIMIT 
   -DHB_WASM_MAX_MEMORY_MIN=268435456u -Iwamr/core/iwasm/include -Ihb/src \
   -c deep-hb.cc -o engine/hb.o
 em++ -std=c++17 -O2 -Ihb/src "$src/display.cc" engine/hb.o engine/build/libiwasm.a \
+  -Iwamr/core/iwasm/include "$src"/meter.cc "$src"/native.cc \
+  -Wl,--wrap=wasm_runtime_load,--wrap=wasm_runtime_call_wasm_a \
   -sMODULARIZE -sEXPORT_ES6 -sENVIRONMENT=worker -sFILESYSTEM=0 \
   -sALLOW_MEMORY_GROWTH -sINITIAL_MEMORY=201326592 -sMAXIMUM_MEMORY=402653184 \
   -sSTACK_SIZE=16777216 -sEXPORTED_FUNCTIONS=_malloc,_free \
