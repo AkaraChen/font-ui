@@ -335,6 +335,16 @@ def matrix():
     )
     check("series-periods", 'assert(string.rep("ab",4)==string.rep("abab",2))', 1, fuel=8192)
     check("series-separator", 'assert(string.rep("ab",3,"X").."Y"=="abXabXabY")', 1, fuel=8192)
+    check("len-utf8", 'assert(utf8.len("汉字4")==3)', 1, fuel=8192)
+    check("len-utf8-invalid", r'local a,b=utf8.len("AB\xff") assert(a==nil and b==3)', 1)
+    check("len-utf8-negative", 'assert(utf8.len("汉字4")==7)', 0, status=FAILED, fuel=8192)
+    check(
+        "pack-table",
+        "local a=table.pack(3,nil,5,nil) assert(a.n==4 and a[1]==3 and a[3]==5)",
+        1,
+        fuel=8192,
+    )
+    check("pack-table-negative", "assert(table.pack(nil,5,nil).n==2)", 0, status=FAILED, fuel=8192)
     check("dot-colon", "local t={x=3} function t:get() return self.x end assert(t:get()==3)", 1)
     check("named-varargs", "local function v(...t) return t end assert(v(nil,nil).n==2)", 1)
     check(

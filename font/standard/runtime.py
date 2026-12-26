@@ -433,6 +433,8 @@ def runtime(m):
         "restTable",
         "restHead",
         "collectRest",
+        "collectPack",
+        "packFields",
         "collectList",
         "converted",
         "foldText",

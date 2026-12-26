@@ -16,6 +16,10 @@ from standard import FONT, ROOT, dump, sha, shape, wire
 # exactly that many successful calls. Additional ranges deliberately cover
 # families that the current machine cannot finish. No driver rewriting.
 RANGES = [
+    ("library", "sort", 124, 125, 1, "pack zero values", [(52, 52), (124, 125)]),
+    ("library", "sort", 130, 131, 1, "pack trailing nils", [(52, 52), (130, 131)]),
+    ("library", "utf8", 108, 123, 9, "invalid continuation bytes and first bad byte offset"),
+    ("library", "utf8", 269, 269, 1, "malformed length"),
     *(
         ("library", "math", n, n, 1, "tonumber conversion")
         for n in (396, *range(402, 408), 414, 415, *range(422, 429))

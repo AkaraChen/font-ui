@@ -158,25 +158,36 @@ def variadic(m, look, take, args, getarg, getenv, copy):
     look(["restName", NAMES], ["restClose", 2], [take])
     r(["restName", "rp"], ["restClose", "rp", hidden])
     r(["restClose", "rp"], ["collectRest", "nil", nums[0]], [take])
-    r(["collectRest", ENV], ["restValue", "?", 2], after=getarg)
-    r(
-        ["restValue", VAL, ENV, nums[:-1]],
-        [
-            "new",
-            2,
-            "?",
-            3,
-            "collectRest",
-            (4, rename(nums[:-1], nums[1:])),
-            (4, rename(nums[:-1], ["bus." + n for n in nums[1:]])),
-        ],
-        after=copy,
-    )
-    r(
-        ["restValue", "?", ENV, nums],
-        ["new", "?", "n", 3, "restHead", 4, (4, {n: "bus." + n for n in nums})],
-        after=copy,
-    )
+    # table.pack and the vararg table both retain the explicit count.
+    for i, c in enumerate(COUNT):
+        r(
+            ["call", c, *([VAL] * i), "table.pack"],
+            ["collectPack", "nil", nums[0], *((j, args) for j in range(3, i + 3))],
+        )
+    for state, receive, done in [
+        ("collectRest", "restValue", "restHead"),
+        ("collectPack", "packValue", "packFields"),
+    ]:
+        r([state, ENV], [receive, "?", 2], after=getarg)
+        r(
+            [receive, VAL, ENV, nums[:-1]],
+            [
+                "new",
+                2,
+                "?",
+                3,
+                state,
+                (4, rename(nums[:-1], nums[1:])),
+                (4, rename(nums[:-1], ["bus." + n for n in nums[1:]])),
+            ],
+            after=copy,
+        )
+        r(
+            [receive, "?", ENV, nums],
+            ["new", "?", "n", 3, done, 4, (4, {n: "bus." + n for n in nums})],
+            after=copy,
+        )
+    r(["packFields", PTR, nums], ["new", "table", 2, 3, "got"])
     r(["restHead", PTR, nums], ["new", "table", 2, 3, "restTable"])
     r(["restTable", PTR, hidden], ["let", 2, hidden])
     r(["restTable", PTR, NAMES], ["binding", "?", 2, hidden, "let", 2, 3], after=getenv)

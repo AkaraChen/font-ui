@@ -86,6 +86,9 @@ def output(m, proj, copy, drop, register, promote):
     # register per character on the hot path.
     text_output = rename([text[c] for c in CHAR], OUT[32:127])
     from equality import equality
+    from length import length
+
+    length(m, text, read_text)
     from words32 import utf8
 
     utf8(m, text, read_text)
