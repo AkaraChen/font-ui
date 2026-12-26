@@ -288,6 +288,46 @@ def matrix():
         "syntax.error.operand",
         REJECTED,
     )
+    pair_results = "local function f() return 7,8 end "
+    for name, expr in [
+        ("result-and", "local a,b=1 and f() assert(a==7 and b==nil)"),
+        ("result-or", "local a,b=nil or f() assert(a==7 and b==nil)"),
+        ("result-separator", "local a={1,f(),} assert(a[2]==7 and a[3]==8)"),
+        ("result-before-last", "local a={f(),2} assert(a[1]==7 and a[2]==2 and a[3]==nil)"),
+        ("result-semicolon", "local a={1,f();} assert(a[2]==7 and a[3]==8)"),
+        ("result-paren", "local a={1,(f());} assert(a[2]==7 and a[3]==nil)"),
+    ]:
+        check(name, pair_results + expr, 1)
+    check("result-and-wrong", pair_results + "local a,b=1 and f() assert(b==8)", 0, VALID, FAILED)
+    check(
+        "result-spread-wrong", pair_results + "local t={1,f();} assert(t[3]==nil)", 0, VALID, FAILED
+    )
+    for name, statement, n in [
+        ("explicit", "return", 0),
+        ("implicit", "", 0),
+        ("nil", "return nil", 1),
+    ]:
+        check(
+            "zero-results-" + name,
+            f'local function f() {statement} end assert(select("#",f())=={n})',
+            1,
+        )
+    check(
+        "spread-nil",
+        "local function f() return 2,nil,4 end local function g() return 1,f() end local a,b,c,d=g() assert(a==1 and b==2 and c==nil and d==4)",
+        1,
+    )
+    check(
+        "spread-operator",
+        "local function f() return 2,nil,4 end local function g() return 1,f()+3 end local a,b,c,d=g() assert(a==1 and b==5 and c==nil and d==nil)",
+        1,
+    )
+    check(
+        "spread-loop",
+        "local function f() for i=1,2 do return i,i+1 end end local a,b=f() assert(a==1 and b==2)",
+        1,
+    )
+    check("select-invalid", "assert(not pcall(select,0,1)) assert(not pcall(select,-3,1,2))", 2)
     check(
         "loop-addresses",
         "local n=0 " + "for i=1,2 do n=n+i end " * 32 + "assert(n==96)",

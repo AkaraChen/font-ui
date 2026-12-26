@@ -1,7 +1,7 @@
 """Preserve multiple results until the caller selects its arity."""
 
 from lex import ELSE, END, FI, NEXT, TOKENS
-from runtime import COUNT, ENV, NAMES, OP, PTR, VAL
+from runtime import COUNT, ENV, NAMES, OP, PTR, RESULTS, VAL
 
 
 def results(m, look, take, env, getenv, getcaller, register, remove, pop):
@@ -47,27 +47,64 @@ def results(m, look, take, env, getenv, getcaller, register, remove, pop):
     # Expand only the last expression of a list. A tail call can
     # transfer all results, including nils, across multiple callers.
     closing = ["semi", *END, *ELSE, *FI, *NEXT, "endDo"]
-    for i, count in enumerate(COUNT):
+    for i, count in enumerate(RESULTS):
         tail = [VAL] * i
         values = list(range(3, i + 3))
-        first = 2 + i if i else "nil"
-        if i + 1 < len(COUNT):
-            r(["received", count, *tail, "protected"], ["received", COUNT[i + 1], *values, "true"])
+        if i + 1 < len(RESULTS):
+            r(
+                ["received", count, *tail, "protected"],
+                ["received", RESULTS[i + 1], *values, "true"],
+            )
         look(["received", count, *tail, "arg", COUNT], ["lastArguments", count, *values, i + 4])
-        for j, prior in enumerate(COUNT[: len(COUNT) - i]):
+        for j, prior in enumerate(COUNT[: max(0, len(COUNT) - i)]):
             r(
                 ["lastArguments", "rp", count, *tail, prior],
                 ["call", COUNT[i + j], *range(4, i + 4)],
                 [take],
             )
         r(
-            ["lastArguments", TOKENS, count, *tail, COUNT],
+            ["lastArguments", [t for t in TOKENS if t != "rp"], count, *tail, COUNT],
             ["post", 2, "nil" if i == 0 else i + 3, "arg", i + 4],
         )
-        if i > 0:
-            look(["received", count, *tail, "ret"], ["maybeTail", count, *values])
-            r(["maybeTail", closing, count, *tail], ["exitList", count, *range(4, 4 + i)])
-            r(["maybeTail", TOKENS, count, *tail], ["post", 2, first + 1, "ret"])
+        # In a final call, the values and the previously accumulated
+        # prefix are already contiguous in reverse order. Remove the
+        # intervening count without discarding nils or inventing one
+        # when the callee falls through.
+        look(["received", count, *tail, "ret"], ["maybeTail", count, *values])
+        r(["maybeTail", closing, count, *tail], ["exitList", count, *range(4, 4 + i)])
+        scalar = i + 3 if i else "nil"
+        r(["maybeTail", TOKENS, count, *tail], ["post", 2, scalar, "ret"])
+        look(
+            ["received", count, *tail, "returnMore", RESULTS],
+            ["lastResults", count, *values, i + 4],
+        )
+        for j in range(1, len(RESULTS) - i):
+            r(
+                ["lastResults", closing, count, *tail, RESULTS[j]],
+                ["exitList", RESULTS[i + j], *range(4, 4 + i)],
+            )
+        r(
+            ["lastResults", [t for t in TOKENS if t not in closing], count, *tail, RESULTS],
+            ["post", 2, scalar, "returnMore", i + 4],
+        )
+    r(["exitList", COUNT[0], "main"], ["chunk.done"])
+    for i, count in enumerate(RESULTS):
+        tail = [VAL] * i
+        pattern = ["exitList", count, *tail]
+        r([*pattern, "block", ENV], pattern[:2] + list(range(3, 3 + i)))
+        r(
+            [*pattern, "got"],
+            ["discardList", "?", count, *range(3, 3 + i)],
+            after=[remove, pop, *getenv],
+        )
+        if i >= len(COUNT):
+            # The first five values suffice for all supported assignments.
+            for destination in ("assignValues", "firstValue", "tripleInit"):
+                r(
+                    ["received", count, *tail, destination],
+                    ["received", COUNT[5], *range(i - 2, 3 + i), destination],
+                )
+            r(["received", count, *tail], ["got", 2 + i])
     for cont, state in [
         ("assignValues", "writeValues"),
         ("firstValue", "deliver"),
@@ -100,13 +137,6 @@ def results(m, look, take, env, getenv, getcaller, register, remove, pop):
                 ],
                 ["exitList", COUNT[i + 1], 3, *values],
             )
-        pattern = ["exitList", COUNT[i], *tail]
-        r([*pattern, "block", ENV], pattern[:2] + list(range(3, 3 + i)))
-        r(
-            [*pattern, "got"],
-            ["discardList", "?", COUNT[i], *range(3, 3 + i)],
-            after=[remove, pop, *getenv],
-        )
         r(
             ["received", COUNT[i], *tail, "assignValues"],
             ["writeValues", COUNT[i], *range(3, 3 + i)],
@@ -215,8 +245,9 @@ def variadic(m, look, take, args, getarg, getenv, copy):
     and the implicit expansion refer to the same table in this activation.
     """
     from lex import INTEGERS as nums
-    from lex import SINGLE
+    from lex import SIGNED, SINGLE
     from machine import rename
+    from words32 import D
 
     r = m.rule
     hidden = "varargsRef"
@@ -261,29 +292,70 @@ def variadic(m, look, take, args, getarg, getenv, copy):
     r(["got", PTR, "expandArgs"], ["call", COUNT[1], 2, "table.unpack"])
     # The last argument of a call and last list entry of a constructor
     # expand all results. Elsewhere only one value is consumed.
-    for i, c in enumerate(COUNT):
+    for i, c in enumerate(RESULTS):
         tail = [VAL] * i
         positions = list(range(3, i + 3))
         look(
             ["received", c, *tail, "field", "child", ENV, "table"],
             ["listTail", c, *positions, i + 5],
         )
-        r(
-            ["listTail", "rb", c, *tail, ENV],
-            ["collectList", *((j, args) for j in range(4, i + 4)), i + 4],
+        # A trailing comma or semicolon still leaves this expression
+        # last. Inspect the following token before choosing its arity.
+        look(
+            ["listTail", ["comma", "semi"], c, *tail, ENV],
+            ["afterSeparator", c, *range(4, i + 4), i + 4],
             [take],
+        )
+        for stage in ("listTail", "afterSeparator"):
+            r(
+                [stage, "rb", c, *tail, ENV],
+                ["collectList", *((j, args) for j in range(4, i + 4)), i + 4],
+                [take],
+            )
+        scalar = i + 3 if i else "nil"
+        r(
+            ["afterSeparator", TOKENS, c, *tail, ENV, nums[:-1]],
+            [
+                "new",
+                scalar,
+                "?",
+                i + 4,
+                "nextField",
+                (i + 5, rename(nums[:-1], nums[1:])),
+                (i + 5, rename(nums[:-1], ["bus." + n for n in nums[1:]])),
+            ],
+            after=copy,
         )
         r(
             ["listTail", TOKENS, c, *tail, ENV],
-            ["post", 2, i + 3 if i else "nil", "field", "child", i + 4, "table"],
+            ["post", 2, scalar, "field", "child", i + 4, "table"],
         )
-        if i:
+        if 0 < i < len(COUNT):
             r(["call", c, *([VAL] * (i - 1)), SINGLE[35], "select"], ["got", nums[i - 1]])
+            rest = [VAL] * (i - 1)
+            r(["call", c, *rest, nums[i:], "select"], ["received", COUNT[0]])
+            r(
+                ["call", c, *rest, [nums[0], *SIGNED[: 1 - i - len(nums)]], "select"],
+                ["raise", "nil"],
+            )
+            r(["call", c, *rest, PTR, "select"], ["expandBits", i + 2, "indexSign"])
+
             for start in range(1, i):
                 r(
-                    ["call", c, *([VAL] * (i - 1)), nums[start], "select"],
+                    [
+                        "call",
+                        c,
+                        *([VAL] * (i - 1)),
+                        [nums[start], "negative" + str(i - start - 1)],
+                        "select",
+                    ],
                     ["received", COUNT[i - start], *range(3, i - start + 3)],
                 )
+    # Non-immediate integers are outside the argument vector. Lua
+    # accepts a large positive index, but rejects a negative one.
+    r(["bits", *[D] * 10, D[:8], "indexSign"], ["received", COUNT[0]])
+    r(["bits", *[D] * 10, D[8:16], "indexSign"], ["raise", "nil"])
+    r(["nextField", PTR], ["fields", 2, "table"])
     r(["collectList", ENV], ["listValue", "?", 2], after=getarg)
     r(
         ["listValue", VAL, ENV, nums[:-1]],

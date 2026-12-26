@@ -286,12 +286,18 @@ def loops(m, look, take, jump, remove, env, getenv, register, promote):
         )
     r(["resetLoop", ENV, ENV], [(3, env)])
     r(["returnTo", [*NEXT, "endDo"], VAL, "block", ENV], ["unwind", 3])
+    from lex import REPEAT, TOKENS, UNTIL
+    from runtime import OP, RESULTS
+
     for name, tail in [
+        ("retry", [REPEAT]),
         ("again", [WHILE]),
         ("advance", [SIGNED, SIGNED, SIGNED, NAMES, FOR]),
         ("stepIndex", [VAL, PTR, NAMES, NAMES, FOR, modes]),
     ]:
         r(["unwind", VAL, name, *tail], ["unwind", 2])
+        for i, count in enumerate(RESULTS):
+            r(["exitList", count, *([VAL] * i), name, *tail], ["exitList", count, *range(3, 3 + i)])
     r(["statement", "break"], ["escapeLoop"])
     for loop, leave in zip(LOOP, finish):
         for state, tail in (
@@ -318,9 +324,6 @@ def loops(m, look, take, jump, remove, env, getenv, register, promote):
     r(["escapeLoop", "block", ENV], ["escapeLoop"])
 
     # The until expression sees locals from the current repeat body.
-    from lex import REPEAT, TOKENS, UNTIL
-    from runtime import OP
-
     terminal = [t for t in TOKENS if t not in [*OP, "lp", "dot", "ls"]]
     r(["statement", REPEAT], ["scope", "?", "retry", 2], [take], getenv)
     r(["statement", UNTIL, "block", ENV, "retry"], ["expr", "untilTest", 4], [take])

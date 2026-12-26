@@ -20,6 +20,17 @@ from standard import FONT, ROOT, dump, sha, shape, wire
 # Remove an item from this set as soon as the real assertions succeed.
 OPEN_RANGES = [
     (
+        "language",
+        "constructs",
+        158,
+        167,
+        2,
+        "nested numeric loops and shadowing of control variables",
+    ),
+    ("language", "constructs", 169, 182, 1, "break and selected branches inside repeat"),
+    ("language", "events", 204, 248, 58, "ordered comparison and equality methods with GC"),
+    ("language", "events", 394, 402, 1, "write-through metatables across collection"),
+    (
         "library",
         "strings",
         6,
@@ -60,6 +71,12 @@ OPEN_RANGES = [
     ("library", "pm", 422, 449, 206, "identity and reuse after substitution"),
 ]
 RANGES = [
+    ("language", "vararg", 82, 101, 33, "recursive expansion of varargs and missing arguments"),
+    ("language", "constructs", 133, 146, 5, "tail expansion and separators in array constructors"),
+    ("language", "constructs", 185, 203, 4, "short-circuit expressions in array and record fields"),
+    ("language", "constructs", 295, 303, 4, "logical operators, ordering, nil branch"),
+    ("library", "vararg", 152, 159, 4, "select with positive and negative offsets"),
+    ("language", "vararg", 179, 184, 1, "missing parameters in a tail call"),
     ("language", "math", 510, 510, 1, "hexadecimal literals and exponentiation"),
     ("language", "math", 189, 189, 1, "negative integer exponent and reciprocal"),
     (
@@ -522,7 +539,14 @@ RANGES = [
     ("language", "constructs", 36, 38, 3, "bitwise precedence"),
     ("language", "constructs", 42, 42, 1, "mixed precedence"),
     ("language", "constructs", 56, 59, 2, "parallel reassignment"),
-    ("language", "constructs", 221, 227, 2, "multiple return adjustment"),
+    (
+        "language",
+        "constructs",
+        221,
+        236,
+        5,
+        "result adjustment in parentheses and logical expressions",
+    ),
     ("language", "goto", 53, 60, 1, "jumps across scopes"),
     ("language", "vararg", 23, 31, 15, "named varargs", [(6, 13), (23, 23), (27, 31)]),
     ("language", "bitwise", 10, 10, 1, "integer complement"),

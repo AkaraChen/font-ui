@@ -6,9 +6,12 @@ from runtime import FALSY, NAMES, OP, STRING, TRUTHY, VAL
 
 def logic(m, look, take, skip, remove):
     r = m.rule
+    # Even on the evaluated arm, a logical operator adjusts its RHS
+    # to one value. Shield outer assignment, return and argument lists.
+    r(["post", TOKENS, VAL, "logicalValue"], ["post", 2, 3])
     # Lower precedence operators have already reduced the LHS.
     for op, jump, evaluate in [("and", FALSY, TRUTHY), ("or", TRUTHY, FALSY)]:
-        r(["post", op, evaluate], ["expr"], [take])
+        r(["post", op, evaluate], ["expr", "logicalValue"], [take])
         look(["post", op, jump], ["skipAtom", op, 3], [take])
     look(["skipAtom", ["not", "sub", "length", "bitXor"]], ["skipAtom"], [take])
     look(["skipAtom", [*STRING, *CONSTANTS, *SIGNED, *NAMES, *BUILTINS]], ["skipMore"], [take])

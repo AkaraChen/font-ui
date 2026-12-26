@@ -100,6 +100,8 @@ TRUTHY = [v for v in VAL if v not in FALSY]
 FIELDS = [*FIELDS, "child"]
 THREAD_SLOTS = bank("threadSlot", 8)
 COUNT = bank("argc", 7)
+# A list of return values can be longer than a call's argument vector.
+RESULTS = bank("argc", 13)
 DATA = [
     *PATTERN_DATA,
     *THREAD_SLOTS,
@@ -149,13 +151,14 @@ DATA = [
     "assignValues",
     "tripleInit",
     "returnMore",
-    *COUNT,
+    "logicalValue",
+    *RESULTS,
     *OP,
     "longFraction",
     "ratio",
 ]
 DATA = list(dict.fromkeys([*DATA, *LOOP]))
-DEPTH = bank("depth", 12)
+DEPTH = bank("depth", 16)
 RET = bank("resume", len(DEPTH))
 
 
@@ -317,7 +320,7 @@ def runtime(m):
                 for i in range(
                     {
                         "packedByte": 8,
-                        "arg": len(COUNT) - 1,
+                        "arg": len(RESULTS) - 1,
                         "caller": len(DEPTH),
                         "active": len(DEPTH),
                     }.get(prefix, 1),
@@ -509,6 +512,7 @@ def runtime(m):
         "final",
         "bind",
         "fieldsDone",
+        "nextField",
         "firstValue",
         "secondValue",
         "ignore",
@@ -658,7 +662,7 @@ def runtime(m):
     r(["assign", ["lp", "lb", *STRING], NAMES], ["load", 3, "ignore"])
     r(["assign", "eq", NAMES], ["expr", "set", 3], [take])
     r(["statement", "return"], ["expr", "ret"], [take])
-    r(["statement", END], ["discard", "?", "nil"], after=[remove, pop, *getenv])
+    r(["statement", END], ["exitList", COUNT[0]])
     r(["let", VAL, NAMES], ["binding", "?", 2, 3, "stmt"], after=getenv)
     # Bindings are (parent, value, name). Environment is restored immediately
     # after peeking it, except when installing a new head.
@@ -718,7 +722,7 @@ def runtime(m):
     # Expression parsing. Only completed operands enter the operator stack.
     look(["expr"], ["atom"])
     r(["atom", [*STRING, *INTEGERS, *BUILTINS, *CONSTANTS]], ["got", 2], [take])
-    r(["atom", [*END, *ELSE, *FI, "semi", "eof"], "ret"], ["returnTo", 2, "nil"])
+    r(["atom", [*END, *ELSE, *FI, "semi", "eof"], "ret"], ["exitList", COUNT[0]])
     r(["atom", NAMES], ["load", 2], [take])
     r(["atom", "lb"], ["fields", "nil", "table", NUM[0]], [take])
     r(["atom", "lp"], ["expr", "group"], [take])
