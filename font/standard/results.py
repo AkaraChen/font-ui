@@ -15,6 +15,10 @@ def results(m, look, take, env, getenv, getcaller, register, remove, pop):
     r(["post", "comma", VAL, "twoOfThree", VAL], ["expr", "threeOfThree", 3, 5], [take])
     terminal = [t for t in TOKENS if t not in [*OP, "lp", "dot", "ls", "comma"]]
     r(["post", terminal, VAL, "threeOfThree"], ["deliver", COUNT[3], 3])
+    look(["received", COUNT[0], "arg", COUNT[0]], ["emptyArgs"])
+    r(["emptyArgs", "rp"], ["call", COUNT[0]], [take])
+    r(["emptyArgs", TOKENS], ["post", 2, "nil", "arg", COUNT[0]])
+    r(["received", COUNT[0]], ["got", "nil"])
     for i in range(1, len(COUNT)):
         tail = [VAL] * i
         values = list(range(6, 6 + i))
@@ -44,6 +48,9 @@ def results(m, look, take, env, getenv, getcaller, register, remove, pop):
         )
         r(["received", COUNT[i], *tail, "firstValue"], ["deliver", COUNT[i], *range(3, 3 + i)])
         r(["received", COUNT[i], *tail, "tripleInit"], ["deliver", COUNT[i], *range(3, 3 + i)])
+        look(["received", COUNT[i], *tail, "arg", COUNT[0]], ["lastArguments", 2, *range(3, 3 + i)])
+        r(["lastArguments", "rp", COUNT[i], *tail], ["call", 3, *range(4, 4 + i)], [take])
+        r(["lastArguments", TOKENS, COUNT[i], *tail], ["post", 2, 3 + i, "arg", COUNT[0]])
         r(["received", COUNT[i], *tail], ["got", 2 + i])
         for n in [3, 2]:
             # The declaration names and results are both in reverse order.

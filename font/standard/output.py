@@ -91,6 +91,9 @@ def output(m, proj, copy, drop, register, promote):
     from strings import library
 
     library(m, register, text, read_text, promote)
+    from search import search
+
+    search(m, register, text, read_text)
 
     def char(c):
         return text[CHAR[ord(c) - 32]]

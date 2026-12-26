@@ -52,6 +52,7 @@ def library(m, register, text, read_text, promote):
 
     # Length and extraction are separate walks. Normalize a relative
     # position by incrementing it once per byte in the first walk.
+    position, read_position = register("position", UINT)
     source, read_source = register("slice", [*BYTES, "close"])
     shifted = {v: SIGNED[i + 1] if i < len(SIGNED) - 1 else v for i, v in enumerate(SIGNED)}
     fixed = {v: v for v in SIGNED}
@@ -74,21 +75,42 @@ def library(m, register, text, read_text, promote):
             r([step, BYTES, SIGNED, SIGNED], [(2, source), counter, *adjust])
             r([step, "close", SIGNED, SIGNED], [source["close"], "sliceStart", *adjust])
     r(["sliceStart", [*neg, ZERO], SIGNED, "string.sub"], ["discardSource", "got", EMPTY])
-    r(["sliceStart", [*neg, ZERO], SIGNED, "string.byte"], ["discardSource", "got", "nil"])
-    r(["sliceStart", UINT, [*neg, ZERO], "string.byte"], ["discardSource", "got", "nil"])
+    r(["sliceStart", [*neg, ZERO], SIGNED, "string.byte"], ["discardSource", "received", argc[0]])
+    # With one position string.byte(s, i) uses i as the end as well.
+    # Otherwise start positions below one are clipped like string.sub.
+    r(["sliceStart", UINT, [*neg, ZERO], "string.byte"], ["sliceStart", 2, ONE, "string.byte"])
     r(["sliceStart", UINT, [*neg, ZERO], "string.sub"], ["sliceStart", 2, ONE, "string.sub"])
     r(["sliceStart", UINT, UINT], ["sliceNext", EMPTY, 2, 3])
     r(["sliceNext"], ["sliceByte", "?"], after=read_source)
     r(["sliceByte", "close", VAL, UINT, UINT, "string.sub"], ["got", 3])
-    r(["sliceByte", "close", VAL, UINT, UINT, "string.byte"], ["got", "nil"])
+    r(["sliceByte", "close", VAL, UINT, UINT, "string.byte"], ["received", argc[0]])
     r(["sliceByte", BYTES, VAL, ZERO, UINT, "string.sub"], ["discardSource", "got", 3])
-    r(["sliceByte", BYTES, VAL, ZERO, UINT, "string.byte"], ["discardSource", "got", "nil"])
+    r(["sliceByte", BYTES, VAL, ZERO, UINT, "string.byte"], ["discardSource", "received", argc[0]])
     r(["sliceByte", BYTES, VAL, UINT[1:], UINT[2:]], ["sliceNext", 3, (4, dec), (5, dec)])
-    r(["sliceByte", BYTES, VAL, UINT[1:], ONE, "string.byte"], ["discardSource", "got", (2, byte)])
+    r(["sliceByte", BYTES, VAL, UINT[1:], ONE, "string.byte"], ["beginBytes", (2, byte), (4, dec)])
+    r(
+        ["beginBytes", UINT, UINT],
+        ["byteValues", "?", argc[1], 2, (3, position)],
+        after=read_position,
+    )
+    r(["byteValues", ZERO, argc], ["discardSource", "received", 3])
+    r(["byteValues", UINT[1:]], ["nextValue", "?", (2, dec)], after=read_source)
+    r(["nextValue", "close", UINT, argc], ["received", 4])
+    for i, c in enumerate(argc[:-1]):
+        r(
+            ["nextValue", BYTES, UINT, c],
+            ["byteValues", "?", argc[i + 1], (2, byte), (3, position)],
+            after=read_position,
+        )
+    r(
+        ["sliceByte", BYTES, EMPTY, UINT[1:], ONE, "string.sub"],
+        ["sliceNext", (2, single), (4, dec), ONE, "string.sub"],
+    )
     r(
         ["sliceByte", BYTES, VAL, UINT[1:], ONE, "string.sub"],
         ["new", "pair", (2, single), 3, "foldText", (4, dec), ONE, "string.sub"],
     )
+    # Canonical single-byte substrings are valid general Action keys.
     r(["foldText", PTR, UINT], ["sliceNext", 2, 3])
     r(["discardSource"], ["dropSource", "?"], after=read_source)
     r(["dropSource", BYTES], ["discardSource"])

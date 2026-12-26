@@ -25,7 +25,16 @@ def sha(data):
 def shape(data, features=None, font=FONT):
     face = hb.Font(hb.Face(font))
     b = hb.Buffer()
-    b.add_utf8(data)
+    # Lua tests include ISO-8859-1 byte strings that cannot round-trip
+    # through UTF-8. Preserve each byte as a cmap code point in this case.
+    encoding = "utf-8"
+    try:
+        data.decode("utf-8")
+    except UnicodeDecodeError:
+        encoding = "byte-cmap"
+        b.add_codepoints(list(data))
+    else:
+        b.add_utf8(data)
     b.guess_segment_properties()
     t = time.perf_counter()
     hb.shape(face, b, features or {}, shapers=["ot"])
@@ -37,6 +46,7 @@ def shape(data, features=None, font=FONT):
     names = [row[1] for row in glyphs]
     result = {
         "input_sha256": sha(data),
+        "transport": encoding,
         "font_sha256": sha(font),
         "ms": ms,
         "complete": names[:1] == ["complete"] and "halt" in names,

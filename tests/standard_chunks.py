@@ -111,6 +111,22 @@ def matrix():
                 136,
             ]
         ),
+        *(("library", "strings", n, n, 1, []) for n in (401, 402, 403)),
+        ("library", "strings", 419, 425, 6, []),
+        ("language", "attrib", 421, 424, 1, []),
+        ("language", "events", 24, 31, 4, []),
+        ("language", "calls", 27, 38, 2, None),
+        ("language", "closure", 8, 13, 1, []),
+        ("library", "events", 21, 23, 3, []),
+        ("library", "events", 33, 38, 5, []),
+        ("library", "math", 60, 61, 1, []),
+        ("library", "coroutine", 10, 14, 4, []),
+        ("library", "coroutine", 18, 19, 2, []),
+        ("library", "utf8", 196, 196, 1, []),
+        ("library", "pm", 22, 23, 1, []),
+        ("library", "pm", 36, 37, 2, []),
+        ("library", "strings", 59, 60, 1, []),
+        *(("library", "strings", n, n, 1, []) for n in [58, *range(61, 71)]),
         ("library", "utf8", 195, 195, 1, []),
         *(("language", "constructs", n, n, 1, []) for n in (26, 27, 31, 32, 33, 34, 40)),
         *(("language", "literals", n, n, 1, []) for n in (25, 26, 27, 28, 29, 31, 34)),
@@ -119,7 +135,7 @@ def matrix():
         *(("language", "nextvar", n, n, 1, []) for n in [*range(325, 331), 446, 447]),
         ("language", "locals", 24, 35, 4, ["if0.false.else"]),
         ("language", "calls", 505, 507, 3, []),
-        ("library", "calls", 12, 20, 4, []),
+        ("library", "calls", 12, 23, 6, []),
         ("language", "constructs", 101, 102, 0, []),
         ("language", "constructs", 104, 106, 0, []),
         ("language", "constructs", 149, 156, 1, None),
@@ -160,7 +176,10 @@ def matrix():
             RETURNED if passed is not None else INCOMPLETE,
             origin=origin,
             branches=branches,
-            fuel=8192 if (file, first) in {("strings", 130), ("constructs", 205)} else 0,
+            fuel=8192
+            if (file, first)
+            in {("strings", 130), ("constructs", 205), ("strings", 62), ("strings", 63)}
+            else 0,
         )
 
     # Exact quoted payloads. Validate rejection only, not the driver's
@@ -192,6 +211,21 @@ def matrix():
                 "byte_range_in_line": [start, start + len(payload)],
             },
         )
+
+    # Missing table brace in the literal chunk passed to checksyntax.
+    check(
+        "errors-66-reject",
+        excerpt("errors", 66, 67),
+        0,
+        "syntax.error.table",
+        REJECTED,
+        origin={
+            "category": "reject",
+            "file": "errors.lua",
+            "sha256": FILES["errors"],
+            "lines": [66, 67],
+        },
+    )
 
     # Mutation controls never count as official passes.
     language = excerpt("constructs", 301, 302)
@@ -314,6 +348,66 @@ assert(not a[6])""",
     check("wrong-unpack", "local a,b=table.unpack({3,6}) assert(b==5)", 0, status=FAILED)
     check("wrong-math", "assert(math.min(-7,1)==1)", 0, status=FAILED)
     check("long-brackets", 'local s=[[hello]] --[=[ if false ]=] assert(s=="hello")', 1)
+    check(
+        "metacases-0",
+        "local t={} local mt={} assert(setmetatable(t,mt)==t) assert(getmetatable(t)==mt)",
+        2,
+    )
+    check(
+        "metacases-1",
+        'local a={name="YES"} setmetatable(a,{__tostring=function(o) return o.name end}) assert(tostring(a)=="YES")',
+        1,
+    )
+    check("metacases-2", 'local ok,msg=pcall(error,"fail") assert(not ok and msg=="fail")', 1)
+    check("metacases-3", "local ok,v=pcall(function(x) return x+1 end,5) assert(ok and v==6)", 1)
+    check(
+        "metacases-4",
+        "local function fact(n) if n==0 then return 1 else return n*fact(n-1) end end assert(fact(5)==120)",
+        1,
+    )
+    check(
+        "cocases-0",
+        'local main,ismain=coroutine.running() assert(type(main)=="thread" and ismain) assert(not coroutine.resume(main)) assert(not coroutine.isyieldable(main) and not coroutine.isyieldable()) assert(not pcall(coroutine.yield))',
+        4,
+    )
+    check(
+        "cocases-1",
+        'local t=coroutine.create(function() return 7 end) assert(type(t)=="thread") assert(coroutine.status(t)=="suspended") local ok,n=coroutine.resume(t) assert(ok and n==7) assert(coroutine.status(t)=="dead")',
+        4,
+    )
+    check(
+        "cocases-2",
+        "local t=coroutine.create(function() local a=4 coroutine.yield(a) a=a+5 return a end) local ok,n=coroutine.resume(t) assert(ok and n==4) local ok,b=coroutine.resume(t) assert(ok and b==9)",
+        2,
+    )
+    check(
+        "cocases-3",
+        'local t=coroutine.create(function() local self,main=coroutine.running() assert(not main and coroutine.isyieldable() and coroutine.status(self)=="running") return 3 end) assert(coroutine.resume(t))',
+        2,
+    )
+    check(
+        "wrong-meta",
+        excerpt("events", 24, 31).replace(b'== "NAME"', b'== "name"'),
+        1,
+        status=FAILED,
+    )
+    check(
+        "wrong-thread",
+        "local t=coroutine.create(function() coroutine.yield(2) return 7 end) local ok,n=coroutine.resume(t) assert(n==7)",
+        0,
+        status=FAILED,
+    )
+    check("wrong-find", "local a,b=string.find('xyz','yz') assert(a==2 and b==2)", 0, status=FAILED)
+    check("wrong-recursion", excerpt("calls", 27, 38).replace(b"120", b"121"), 0, status=FAILED)
+    check("wrong-pcall", "assert(pcall(error,'no'))", 0, status=FAILED)
+    check(
+        "wrong-unselected",
+        "if true then assert(true) else local a={1",
+        0,
+        "syntax.error.table",
+        REJECTED,
+    )
+
     # Alternative source shapes, value kinds and effects.
     check(
         "truth",

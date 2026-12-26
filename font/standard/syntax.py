@@ -33,7 +33,18 @@ from lex import (
 
 def syntax(m, look, take, remove, ops):
     r = m.rule
-    names = [*NAMES, "_VERSION", "_G", *BUILTINS, *FIELDS]
+    names = [
+        *NAMES,
+        "_VERSION",
+        "_G",
+        "_ENV",
+        "__metatable",
+        "__tostring",
+        "__index",
+        "__newindex",
+        *BUILTINS,
+        *FIELDS,
+    ]
     strings = [*LIT, *SINGLE, "emptyString", *COLORS, *STYLES]
     literal = [*CONSTANTS, *strings, *INTEGERS]
     then = ["then", "thenElse"]
@@ -66,7 +77,7 @@ def syntax(m, look, take, remove, ops):
     ]
     # Rewind by replacing a hidden origin mark only after removing the
     # validation cursor. No second buffer or shaper call.
-    m.start[1] = "validate"
+    m.start[m.start.index("stmt")] = "validate"
     m.start.append("origin")
     m.hide("origin", "syntax.valid", "syntax.unchecked")
     reset = m.projection([(["H", "origin"], [(1, m.a.change({"origin": PC}))])])
@@ -98,6 +109,7 @@ def syntax(m, look, take, remove, ops):
     r(["forSep", "eq"], ["checkExpr", "fromExpr"], [take])
     r(["checkStmt", "break", "inLoop"], ["validate", "inLoop"], [take])
     r(["checkStmt", "break", "main"], ["syntax.error.break"])
+    look(["checkStmt", "global"], ["checkLocal"], [take])
     look(["checkStmt", "local"], ["checkLocal"], [take])
     look(["checkLocal", names], ["optionalInit"], [take])
     r(["checkLocal", ["eq", *closing]], ["syntax.error.local"])
@@ -121,7 +133,7 @@ def syntax(m, look, take, remove, ops):
     look(["checkName", "colon"], ["methodName", "callStatement"], [take])
     look(["checkName", "lp"], ["checkArgs", "callStatement"], [take])
     r(["checkName", strings], ["validate"], [take])
-    r(["checkName", [*closing, *NAMES, "semi"]], ["syntax.error.statement"])
+    r(["checkName", [*closing, *names, "semi"]], ["syntax.error.statement"])
     look(["methodName", names], ["methodArgs"], [take])
     look(["methodArgs", "lp"], ["checkArgs"], [take])
     r(["methodArgs", closing], ["syntax.error.arguments"])
@@ -148,6 +160,7 @@ def syntax(m, look, take, remove, ops):
     look(["tailLiteral", "rs", "tableKey"], ["fieldAssign"], [take])
     r(["fieldAssign", "eq"], ["checkExpr", "tableField"], [take])
     look(["tailLiteral", ["comma", "semi"], "tableField"], ["fieldList"], [take])
+    r(["tailLiteral", "eof", "tableField"], ["syntax.error.table"])
     look(["tailLiteral", "rb", "tableField"], ["tailLiteral"], [take])
     r(["operand", "lp"], ["checkExpr", "paren"], [take])
     r(

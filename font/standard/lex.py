@@ -7,10 +7,10 @@ from string import ascii_letters, digits
 from machine import bank, rename
 from ot import seq
 
-CHARS = "".join(map(chr, range(32, 127))) + "\n\r\t\v\f"
+CHARS = "".join(map(chr, range(32, 127))) + "\n\r\t\v\f" + "".join(map(chr, range(128, 256)))
 KEYS = ascii_letters + digits
-NAMES = bank("id", 32)
-FUN = bank("fn", 16)
+NAMES = bank("id", 96)
+FUN = bank("fn", 32)
 END = bank("end", len(FUN))
 IF = bank("if", 24)
 REPEAT = bank("repeat", 8)
@@ -28,7 +28,20 @@ BYTES = [*bank("control", 32), *CHAR, *bank("upperByte", 129)]
 SINGLE = bank("chr", 256)
 TYPES = [
     "kind." + s
-    for s in ("string", "table", "number", "boolean", "nil", "function", "integer", "float")
+    for s in (
+        "string",
+        "table",
+        "number",
+        "boolean",
+        "nil",
+        "function",
+        "integer",
+        "float",
+        "thread",
+        "running",
+        "suspended",
+        "dead",
+    )
 ]
 KEY = ["chr" + str(ord(c)) for c in KEYS]
 NUM = bank("num", 128)
@@ -44,13 +57,25 @@ BUILTINS = [
     "assert",
     "table.insert",
     "table.unpack",
+    "table.concat",
     "rawget",
+    "getmetatable",
+    "setmetatable",
+    "pcall",
+    "error",
     "rawset",
+    "coroutine.running",
+    "coroutine.isyieldable",
+    "coroutine.status",
+    "coroutine.resume",
+    "coroutine.create",
+    "coroutine.yield",
     "rawequal",
     "rawlen",
     "print",
     "type",
     "string.len",
+    "string.find",
     "string.char",
     "string.byte",
     "string.reverse",
@@ -90,7 +115,7 @@ WORDS = (
         "break",
         "goto",
     ]
-    + ["_G"]
+    + ["_G", "_ENV", "__metatable", "__tostring", "__index", "__newindex"]
     + CONSTANTS
     + BUILTINS
     + FIELDS
@@ -158,7 +183,7 @@ def lex(a):
     a.cmap.update({SEP + 1 + i: g for i, g in enumerate(QUERY)})
     # Canvas normalizes ASCII line breaks. These aliases preserve them for
     # lexical comments, with no inspection of neighbouring characters.
-    a.cmap.update({0x1A0 + i: raw[c] for i, c in enumerate(CHARS[95:])})
+    a.cmap.update({0x1A0 + i: raw[c] for i, c in enumerate(CHARS[95:100])})
     a.cmap[0x1B0] = "fuel"
     a.change({"fuel": []}, repeat=1)
     chars = list(raw.values())
@@ -195,21 +220,25 @@ def lex(a):
         ([other], [(0, sub(other, "comment"))], ["comment"], []),
     ]
     quoted = {}
+    printable = chars[:95] + chars[100:]
+    newline = [raw["\n"], raw["\r"]]
     for i, c in enumerate("\"'"):
         q = raw[c]
-        letters = bank(f"quoted{i}.", 95)
+        letters = bank(f"quoted{i}.", len(printable))
         escaped = f"escape{i}"
         inside = [f"open{i}", *letters]
         quoted[escaped] = "escape"
         rules.extend(
             [
-                ([chars[:95]], [(0, a.change(rename(chars[:95], letters)))], [escaped], []),
+                ([printable], [(0, a.change(rename(printable, letters)))], [escaped], []),
                 ([raw["\\"]], [(0, sub(raw["\\"], escaped))], [inside], []),
                 ([q], [(0, sub(q, "close"))], [inside], []),
-                ([chars[:95]], [(0, a.change(rename(chars[:95], letters)))], [inside], []),
+                ([printable], [(0, a.change(rename(printable, letters)))], [inside], []),
             ]
         )
-        quoted.update(rename(letters, CHAR))
+        rules.append((["eof"], [(0, sub("eof", "unterminated"))], [inside + [escaped]], []))
+        rules.append(([newline], [(0, sub(newline, "unterminated"))], [inside], []))
+        quoted.update(rename(letters, CHAR + BYTES[128:]))
     # Bounded long brackets. While inside, quotes and comment starts
     # are ordinary bytes. Delimiters with different levels cannot close it.
     for depth in range(3):
@@ -226,6 +255,7 @@ def lex(a):
                 ]
 
             rules.append((stop, delimiter(stop, "longTrim" if comment else "close"), [group], []))
+            rules.append((["eof"], [(0, sub("eof", "unterminated"))], [group], []))
             rules.append(([chars], [(0, a.change(rename(chars, letters)))], [group], []))
             quoted[tag] = "longTrim" if comment else "open"
             quoted.update(
@@ -247,6 +277,13 @@ def lex(a):
         rules.append(([raw[c]], [(0, sub(raw[c], f"open{i}"))]))
         quoted[f"open{i}"] = "open"
     once(rules)
+    once(
+        [(["boot", "unterminated"], [(0, sub("boot", "syntax.error.string"))])],
+        visible=["boot", "unterminated"],
+    )
+    for n in range(3):
+        long_break = [f"long{n}.0.{i}" for i in [95, 96]]
+        once([([long_break], [(0, sub(long_break, "longTrim"))], [f"long{n}.0"], [])])
     change(quoted)
     change({"longTrim": []})
 
@@ -364,7 +401,8 @@ def lex(a):
     # order. A filtered innermost-pair pass identifies matching ends.
     names = [*NAMES, "_VERSION", "_G"]
     a.join({("local", "function", n): "define" + n for n in names})
-    change({"define" + n: ["local", n, "eq", "function"] for n in names})
+    # Declare the cell first. The closure must capture its own name.
+    change({"define" + n: ["local", n, "semi", n, "eq", "function"] for n in names})
     number(a, "function", FUN)
     # An elseif is a nested if in the previous else scope. Delay its
     # extra closing end until the original inner arm has been paired.

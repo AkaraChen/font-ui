@@ -1,0 +1,207 @@
+"""Case-level ledger, including unresolved cases, separate from line probes.
+
+The release archive, signatures and ranges are fixed independently of the
+implementation. Never infer expected Lua behaviour by evaluating the source.
+"""
+
+import json
+from collections import Counter
+
+import uharfbuzz as hb
+from standard_chunks import FILES, REJECTED, RETURNED, VALID, excerpt
+
+from standard import FONT, ROOT, dump, sha, shape, wire
+
+# Legal inputs. An assertion count means the whole range must return with
+# exactly that many successful calls. Additional ranges deliberately cover
+# families that the current machine cannot finish. No driver rewriting.
+RANGES = [
+    ("language", "constructs", 28, 28, 1, "negative powers and fractional operands"),
+    ("language", "constructs", 36, 38, 3, "bitwise precedence"),
+    ("language", "constructs", 42, 42, 1, "mixed precedence"),
+    ("language", "constructs", 56, 59, 2, "parallel reassignment"),
+    ("language", "constructs", 221, 227, 2, "multiple return adjustment"),
+    ("language", "goto", 53, 60, 1, "jumps across scopes"),
+    ("language", "vararg", 23, 31, 15, "named varargs", [(6, 13), (23, 23), (27, 31)]),
+    ("language", "bitwise", 10, 10, 1, "integer complement"),
+    ("language", "bitwise", 68, 68, 1, "negative shifts"),
+    ("language", "math", 90, 90, 1, "exponent notation"),
+    ("language", "math", 543, 543, 1, "small fractions"),
+    ("language", "literals", 18, 20, 1, "multiline literal and escape sequences"),
+    ("language", "literals", 59, 59, 1, "Unicode escapes"),
+    ("language", "literals", 62, 62, 1, "Unicode boundary"),
+    ("language", "literals", 65, 65, 1, "two-byte encoding"),
+    ("language", "literals", 68, 68, 1, "three-byte encoding"),
+    ("language", "literals", 71, 71, 1, "four-byte encoding"),
+    ("language", "literals", 74, 74, 1, "five-byte encoding"),
+    ("language", "literals", 77, 78, 1, "six-byte encoding"),
+    ("language", "calls", 41, 46, 1, "method declaration and implicit receiver"),
+    ("library", "strings", 142, 142, 1, "integer conversion outside small range"),
+    ("library", "strings", 151, 158, 2, "numeric string conversion"),
+    ("library", "strings", 417, 417, 1, "bad concat element"),
+    ("library", "strings", 134, 134, 1, "table conversion"),
+    ("library", "strings", 135, 135, 1, "function conversion"),
+    ("library", "strings", 404, 409, 5, "large array join"),
+    ("library", "strings", 98, 98, 1, "multiple byte results"),
+    ("library", "strings", 99, 99, 1, "empty byte range"),
+    ("library", "strings", 100, 100, 1, "clamping byte range"),
+    ("library", "strings", 110, 110, 1, "non-ASCII repetition"),
+    ("library", "utf8", 198, 198, 1, "code point boundary"),
+    ("library", "utf8", 199, 199, 1, "lax UTF-8"),
+    ("library", "pm", 22, 37, 9, "empty and NUL searches with reassignments"),
+    ("library", "nextvar", 547, 569, 14, "insert, remove and protected failures"),
+    (
+        "library",
+        "coroutine",
+        32,
+        71,
+        22,
+        "yield, resume, multiple results and dead thread",
+        [(24, 30), (32, 71)],
+    ),
+    ("library", "math", 674, 674, 1, "floating-point absolute value"),
+]
+# Half-open literal byte slices. No decoding of Lua escapes by the host.
+INVALID = [
+    ("constructs", 241, b"local x <XXX> = 10", "unknown attribute"),
+    ("constructs", 244, b"local xxx <const> = 20; xxx = 10", "constant assignment"),
+    ("errors", 61, b"function a (... , ...) end", "repeated vararg"),
+    ("errors", 62, b"function a (, ...) end", "missing formal"),
+    ("goto", 18, b" goto l1; do ::l1:: end ", "label in nested block"),
+    ("goto", 19, b" do ::l1:: end goto l1; ", "label outside block"),
+    ("goto", 22, b" ::l1:: ::l1:: ", "duplicate label"),
+    ("goto", 23, b" ::l1:: do ::l1:: end", "label shadowing"),
+    ("goto", 28, b" goto l1; local aa ::l1:: ::l2:: print(3) ", "jump past local"),
+    ("goto", 30, b" goto l2; global *; ::l1:: ::l2:: print(3) ", "jump past global"),
+    ("literals", 331, b"a = 'non-ending string", "unterminated string"),
+    ("literals", 334, b"a = [=x]", "invalid long delimiter"),
+]
+
+
+def observe():
+    reviewed = json.loads((ROOT / "chunks.json").read_text())
+    assert reviewed["font_sha256"] == sha(FONT)
+    rows = []
+
+    def record(name, origin, d, count, topic):
+        syntax = d.get("syntax", "unknown")
+        status = d["status"]
+        negative = origin["category"] == "reject"
+        if syntax == VALID:
+            grammar = "failed" if negative else "passed"
+        elif status == REJECTED:
+            grammar = "passed" if negative else "failed"
+        else:
+            grammar = "unsupported"
+        verdicts = {"syntax-reject" if negative else "syntax-accept": grammar}
+        if not negative:
+            complete = (
+                status == RETURNED
+                and d.get("assertions_passed") == count
+                and not d.get("assertions_failed")
+            )
+            if status in ("assertion-failed", "runtime-error", REJECTED) or (
+                status == RETURNED and not complete
+            ):
+                result = "failed"
+            elif not complete or grammar != "passed":
+                result = "unsupported"
+            else:
+                result = "passed"
+            verdicts[origin["category"]] = result
+        rows.append(
+            {
+                "name": name,
+                "topic": topic,
+                "origin": origin,
+                "expected": {
+                    "syntax": "reject" if negative else "accept",
+                    "status": REJECTED if negative else RETURNED,
+                    "assertions": count,
+                },
+                "observed": {
+                    k: d.get(k)
+                    for k in (
+                        "input_sha256",
+                        "source_sha256",
+                        "fuel",
+                        "syntax",
+                        "status",
+                        "error",
+                        "assertions_passed",
+                        "assertions_failed",
+                        "next",
+                        "trace",
+                        "stdout_hex",
+                    )
+                },
+                "glyphs": f"chunks/{name}.json",
+                "verdicts": verdicts,
+            }
+        )
+
+    for row in reviewed["records"]:
+        origin = row["official"]
+        if origin:
+            record(row["name"], origin, row, row["expected"]["assertions"], origin["file"])
+
+    def probe(file, key, origin, src, count, topic):
+        name = f"{file}-{key}-probe"
+        origin.update(file=file + ".lua", sha256=FILES[file])
+        (ROOT / "chunks" / (name + ".lua")).write_bytes(src)
+        for fuel in (0, 8192, 16384):
+            data = wire(src, "", fuel) if fuel else src
+            try:
+                d = shape(data)
+                break
+            except MemoryError:
+                d = {
+                    "status": "budget-or-memory",
+                    "input_sha256": sha(data),
+                    "font_sha256": sha(FONT),
+                }
+        d.update(fuel=fuel, source_sha256=sha(src))
+        dump(f"chunks/{name}.json", d)
+        record(name, origin, d, count, topic)
+
+    for category, file, first, last, count, topic, *context in RANGES:
+        spans = context[0] if context else [(first, last)]
+        src = b"".join(excerpt(file, a, b) for a, b in spans)
+        probe(file, first, {"category": category, "ranges": spans}, src, count, topic)
+    for file, n, s, topic in INVALID:
+        raw = excerpt(file, n, n)
+        i = raw.index(s)
+        probe(
+            file,
+            n,
+            {"category": "reject", "lines": [n, n], "byte_range_in_line": [i, i + len(s)]},
+            raw[i : i + len(s)],
+            0,
+            topic,
+        )
+    assert len({r["name"] for r in rows}) == len(rows)
+    totals = {}
+    for category in ("syntax-accept", "syntax-reject", "language", "library"):
+        c = Counter(row["verdicts"][category] for row in rows if category in row["verdicts"])
+        totals[category] = {
+            "total": sum(c.values()),
+            **{k: c[k] for k in ("passed", "failed", "unsupported", "unrun")},
+        }
+    ledger = {
+        "version": "Lua 5.5.1",
+        "font_sha256": sha(FONT),
+        "harfbuzz": hb.version_string(),
+        "suite_complete": False,
+        "unit": "reviewed range or payload; syntax and execution axes overlap",
+        "totals": totals,
+        "records": rows,
+    }
+    dump("coverage.json", ledger)
+    print(json.dumps(totals))
+    print(
+        "GAP: remaining file-level coverage and context are tracked in inventory.json, not counted here."
+    )
+
+
+if __name__ == "__main__":
+    observe()

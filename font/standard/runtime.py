@@ -33,7 +33,7 @@ from lex import (
 )
 from machine import bank, rename
 
-PTR = bank("p", 576)
+PTR = bank("p", 896)
 ENV = ["nil", *PTR]
 PREC = {
     "and": -1,
@@ -54,17 +54,24 @@ PREC = {
     "power": 4,
 }
 OP = list(PREC)
-NAMES = [*NAMES, "_VERSION", "_G"]
+NAMES = [*NAMES, "_VERSION", "_G", "_ENV", "__metatable", "__tostring", "__index", "__newindex"]
 STRING = [*SINGLE, "emptyString", *TYPES, *LIT, *STYLES, *COLORS, "luaVersion"]
-VAL = [*PTR, *CONSTANTS, *STRING, *SIGNED, *BUILTINS]
+VAL = [*PTR, *CONSTANTS, *STRING, *SIGNED, *BUILTINS, "mainThread"]
 FALSY = ["false", "nil"]
 TRUTHY = [v for v in VAL if v not in FALSY]
 FIELDS = [*FIELDS, "child"]
+THREAD_SLOTS = bank("threadSlot", 8)
 DATA = [
+    *THREAD_SLOTS,
+    "thread",
+    "busy",
+    "dead",
+    "asleep",
     *VAL,
     *NAMES,
     *FUN,
     *FIELDS,
+    "metaSlot",
     "closure",
     "pair",
     "table",
@@ -74,7 +81,7 @@ DATA = [
 ]
 DEPTH = bank("depth", 12)
 RET = bank("resume", len(DEPTH))
-COUNT = bank("argc", 5)
+COUNT = bank("argc", 6)
 
 
 def runtime(m):
@@ -215,7 +222,13 @@ def runtime(m):
         read = proj(
             [
                 (["H", *[marks] * i], [(i, send)])
-                for i in range({"arg": len(COUNT) - 1, "caller": len(DEPTH)}.get(prefix, 1), 0, -1)
+                for i in range(
+                    {"arg": len(COUNT) - 1, "caller": len(DEPTH), "active": len(DEPTH)}.get(
+                        prefix, 1
+                    ),
+                    0,
+                    -1,
+                )
             ]
         )
         return rename(items, marks), [read, copy, drop]
@@ -243,24 +256,29 @@ def runtime(m):
     m.hide(tag, stored)
     mark = a.change(rename(stored, ["bus." + x for x in DATA]))
     back = a.change(rename(["bus." + x for x in DATA], stored))
-    triple = a.context(
-        [([tag, stored, stored, stored], [(1, mark), (2, mark), (3, mark)])], visible=tag + stored
+    # Resolve each cell only once for both reading and replacement.
+    # Retain its identity until the final field has been copied.
+    selected = bank("selected", len(tag))
+    m.hide(selected)
+    choose = ch(tag, selected)
+    selectors = [(["H", p], [(0, proj([(["H", t], [(1, choose)])]))]) for p, t in zip(PTR, tag)]
+    indirect = proj(
+        [
+            (["H", PTR[i : i + 8]], [(0, proj(selectors[i : i + 8], PTR))])
+            for i in range(0, len(PTR), 8)
+        ]
     )
-
-    retire = const(tag, "retired")
-
-    def indirect(write):
-        rules = []
-        for p, t in zip(PTR, tag):
-            action = retire if write else triple
-            select = proj([(["H", t], [(1, action)])])
-            rules.append((["H", p], [(0, select)]))
-        return proj(
-            [
-                (["H", PTR[i : i + 8]], [(0, proj(rules[i : i + 8], PTR))])
-                for i in range(0, len(PTR), 8)
-            ]
-        )
+    fields = a.context(
+        [
+            (
+                [selected, stored, stored, stored],
+                [(0, ch(selected, tag)), (1, mark), (2, mark), (3, mark)],
+            )
+        ],
+        visible=selected + stored,
+    )
+    triple = proj([(["H", selected], [(1, fields)])])
+    retire = proj([(["H", selected], [(1, const(selected, "retired"))])])
 
     restore = proj([(["H", bus], [(1, back)])])
 
@@ -285,10 +303,16 @@ def runtime(m):
         "sizeOf",
         "decimalHead",
         "decimalTail",
+        "coStatus",
+        "awaken",
+        "yieldable",
+        "asText",
         "fractionPart",
         "negNumber",
         "numberType",
         "classOf",
+        "concatSize",
+        "partType",
         "unpack",
     ]
     # Transfer the last marked field and restore it in a single visit.
@@ -297,7 +321,7 @@ def runtime(m):
     r(
         ["read", PTR, reads],
         [3, "?3", "?2", "?"],
-        [indirect(False)],
+        [indirect, triple],
         [drain[0], promote("?2"), drain[1], promote("?3"), drain[2]],
     )
     # Commit a new record before resuming the continuation. Hidden data is
@@ -305,7 +329,7 @@ def runtime(m):
     r(
         ["replace", PTR, DATA, DATA, DATA],
         [(2, address), (3, store), (4, store), (5, store)],
-        [indirect(True)],
+        [indirect, retire],
     )
     r(["new", DATA, DATA, DATA], ["allocated", "?", 2, 3, 4], after=[alloc, copy, drop])
     # Keep the new reference for the caller on a separate stack.
@@ -325,6 +349,8 @@ def runtime(m):
         "converted",
         "foldText",
         "moreChars",
+        "partAdded",
+        "endPart",
         "globals",
         "repeatText",
         "separated",
@@ -353,7 +379,9 @@ def runtime(m):
     look(["bracket", "gt"], ["defaultGlobal"], [take])
     m.hide("constGlobals")
     r(["defaultGlobal", "mul"], ["constGlobals", "stmt"], [take])
-    r(["globalDecl", NAMES], ["binding", "?", "nil", 2, "globalNext"], [take], getenv)
+    look(["globalDecl", NAMES], ["globalInit", 2], [take])
+    r(["globalInit", "eq", NAMES], ["expr", "let", 3], [take])
+    r(["globalInit", TOKENS, NAMES], ["binding", "?", "nil", 3, "globalNext"], after=getenv)
     look(["globalNext"], ["globalSep"])
     look(["globalSep", "comma"], ["globalDecl"], [take])
     r(["globalSep", TOKENS], ["stmt"])
@@ -395,11 +423,25 @@ def runtime(m):
     r(["find", PTR], ["read", 2, "found", 2])
     # Resolve the built-in only after trying all lexical bindings.
     r(["find", "nil", "load", "_VERSION"], ["got", "luaVersion"])
+    global_key, read_key = register("globalKey", NAMES)
+    global_address, read_address = register("target", PTR)
     global_pointer, get_globals = register("globalPointer", PTR)
-    r(["find", "nil", "load", "_G"], ["globals", "?"], after=get_globals)
+    r(["find", "nil", "load", ["_G", "_ENV"]], ["globals", "?"], after=get_globals)
     r(["globals", "?"], ["new", "table", "nil", NUM[0], "globals"])
+    r(
+        ["globals", PTR, "globalRead", NAMES],
+        [(2, global_pointer), "indexed", "?", 2, (4, global_key), "globalLoaded"],
+        after=read_key,
+    )
+    r(["globals", PTR, "globalWrite", VAL, NAMES], [(2, global_pointer), "globalStore", 2, 4, 5])
+    r(
+        ["globalStore", PTR, VAL, NAMES],
+        ["writeIndex", (2, global_address), 3, 4, "?", "stmt"],
+        after=read_address,
+    )
     r(["globals", PTR], [(2, global_pointer), "got", 2])
-    r(["find", "nil", "load", NAMES], ["got", "nil"])
+    r(["find", "nil", "load", NAMES], ["globals", "?", "globalRead", 4], after=get_globals)
+    r(["find", "nil", "set", VAL, NAMES], ["globals", "?", "globalWrite", 4, 5], after=get_globals)
     for n in NAMES:
         r(["found", ENV, VAL, n, PTR, "load", n], ["got", 3])
         r(["found", ENV, VAL, n, PTR, "set", VAL, n], ["update", 2, 5, 7, n])
@@ -429,6 +471,9 @@ def runtime(m):
     from results import unpack
 
     unpack(m, target, get_target)
+    from tables import concatenate
+
+    concatenate(m, register, promote)
     r(["got", INTEGERS, "multiplyLength", INTEGERS], ["mul", 2, 4])
     r(["got", PTR, "bareArg"], ["call", COUNT[1], 2])
     r(
@@ -436,6 +481,14 @@ def runtime(m):
         ["tableLength", (4, rename(INTEGERS[1:], INTEGERS[:-1])), 5],
     )
     r(["got", VAL, "lastIndex", INTEGERS, PTR], ["got", 4])
+    callers, getcaller = register("caller", ENV)
+    from threads import threads
+
+    threads(m, register, env, getenv, callers, getcaller, push, pop, target, get_target)
+    from meta import meta
+
+    meta(m, register)
+    r(["got", VAL, "globalLoaded"], ["got", 2])
     look(["got", VAL], ["post", 2])
     r(["post", STRING, [*BUILTINS, *PTR]], ["call", COUNT[1], 2, 3], [take])
     receiver, read_receiver = register("subject", [*STRING, *PTR])
@@ -475,7 +528,6 @@ def runtime(m):
     r(["post", TOKENS, VAL, OP, VAL], ["reduce", 3, 4, 5])
     for op in OP:
         r(["reduce", VAL, op, VAL], [op, 2, 4])
-    callers, getcaller = register("caller", ENV)
     from results import results
 
     results(
@@ -509,6 +561,8 @@ def runtime(m):
         r(["argEnd", "rp", VAL, c], ["call", n, 3], [take])
     r(["call", COUNT[0], "Space"], ["new", "Space", "nil", "nil", "got"])
     r(["call", COUNT[1], NUM, "Space"], ["new", "Space", 3, "nil", "got"])
+    for i in range(2, len(COUNT)):
+        r(["call", COUNT[i], *([VAL] * i), "assert"], ["call", COUNT[1], 2 + i, "assert"])
     m.hide("assert.pass")
     r(["call", COUNT[1], TRUTHY, "assert"], ["assert.pass", "got", 3])
     r(["call", COUNT[1], FALSY, "assert"], ["assert.fail", 3])

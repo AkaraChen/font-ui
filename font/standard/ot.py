@@ -73,10 +73,30 @@ class Assembler:
         if all(len(row) == 1 for row in rows):
             part = words(2, 6 + 2 * len(rows), len(rows), *(r[0] for r in rows))
             return self.lookup(1, [part + self.cover(keys)], **opts)
-        part = offsets(6 + 2 * len(keys), [words(len(r), *r) for r in rows])
-        return self.lookup(
-            2, [words(1, 6 + len(part), len(rows)) + part + self.cover(keys)], **opts
-        )
+        # Offset16 addresses sequences relative to their own subtable.
+        # Split disjoint input ranges, sharing identical output sequences.
+        parts = []
+        start = 0
+        while start < len(keys):
+            body = bytearray()
+            positions = []
+            at = {}
+            for row in rows[start:]:
+                glyphs = tuple(row)
+                extra = 0 if glyphs in at else 2 + 2 * len(row)
+                if 6 + 2 * (1 + len(positions)) + len(body) + extra > 65535:
+                    break
+                if glyphs not in at:
+                    at[glyphs] = len(body)
+                    body.extend(words(len(row), *row))
+                positions.append(at[glyphs])
+            count = len(positions)
+            assert count, "sequence exceeds Offset16"
+            base = 6 + 2 * count
+            head = words(1, base + len(body), count, *(base + v for v in positions))
+            parts.append(head + body + self.cover(keys[start : start + count]))
+            start += count
+        return self.lookup(2, parts, **opts)
 
     def join(self, mapping):
         groups = {}

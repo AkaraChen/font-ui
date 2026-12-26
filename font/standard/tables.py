@@ -12,7 +12,7 @@ def tables(m, look, take, register, get_target, target, promote, argc):
     r = m.rule
     terminators = [t for t in TOKENS if t not in OP]
     kinds = ["table", "Column", "Row"]
-    keys = [*VAL, *NAMES, *FIELDS]
+    keys = [*VAL, *NAMES, *FIELDS, "metaSlot"]
     successor = rename(INT[:-1], INT[1:])
     position, get_position = register("position", INT)
     next_position = {v: position[w] for v, w in successor.items()}
@@ -77,8 +77,10 @@ def tables(m, look, take, register, get_target, target, promote, argc):
         ["compare", "?", "?2", "matched", 2, (3, key), 4, 5, (5, key)],
         after=[*get_key, promote("?2"), *get_key],
     )
-    for name in NAMES + FIELDS:
+    for name in NAMES + FIELDS + ["metaSlot"]:
         r(["compare", name, name], ["sameValue"])
+    r(["compare", "metaSlot", keys], ["different"])
+    r(["compare", keys, "metaSlot"], ["different"])
     r(["sameValue", "matched", VAL, ENV, keys], ["got", 3])
     r(["different", "matched", VAL, ENV, keys], ["seekEntry", 4, 5])
 
@@ -114,4 +116,62 @@ def tables(m, look, take, register, get_target, target, promote, argc):
         ["record", PTR, PTR],
         ["replace", "?", "table", 2, "?2", (3, target)],
         after=[*get_target, promote("?2"), *get_position],
+    )
+
+
+def concatenate(m, register, promote):
+    """Walk actual numeric keys, including ranges and separator values."""
+    from lex import SIGNED
+    from runtime import COUNT, STRING
+
+    r = m.rule
+    one = INT[1]
+    empty = "emptyString"
+    text = [*STRING, *PTR, *SIGNED]
+    ptr, get_ptr = register("target", PTR)
+    value, get_value = register("subject", [*STRING, *PTR])
+    index, get_index = register("position", INT)
+    step = rename(INT[:-1], INT[1:])
+    for n, args, rest in [
+        (1, [PTR], [one, empty, 3]),
+        (2, [text, PTR], [one, 3, 4]),
+        (3, [INT, text, PTR], [3, 4, 5]),
+    ]:
+        r(
+            ["call", COUNT[n], *args, "table.concat"],
+            ["read", "?", "concatSize", *rest, (n + 2, ptr)],
+            after=get_ptr,
+        )
+    r(["concatSize", "table", ENV, INT], ["concatRange", 4])
+    r(["call", COUNT[4], INT, INT, text, PTR, "table.concat"], ["concatRange", 3, 4, 5, 6])
+    r(["concatRange", INT, INT], ["le", 2, (2, index), 3, "canConcat", "?", 3], after=get_index)
+    r(["got", "false", "canConcat", INT, INT, text, PTR], ["got", empty])
+    r(["got", "true", "canConcat"], ["partAdded", empty])
+    r(
+        ["partAdded", [*STRING, *PTR], INT, INT, text, PTR],
+        ["indexed", "?", "?2", "appendPart", 2, 3, 4, (4, index), 5, 6, (6, ptr)],
+        after=[*get_index, promote("?2"), *get_ptr],
+    )
+    from runtime import DATA
+
+    r(["got", PTR, "appendPart"], ["read", 2, "partType", 2])
+    r(
+        ["partType", ["pair", "string", "decimalValue", "repetition"], DATA, DATA, PTR],
+        ["joinPart", 5],
+    )
+    r(["partType", DATA, DATA, DATA, PTR], ["badPart"])
+    r(["got", [*STRING, *SIGNED], "appendPart"], ["joinPart", 2])
+    r(["got", VAL, "appendPart"], ["badPart"])
+    r(["badPart", [*STRING, *PTR], INT, INT, text, PTR], ["raise", "nil"])
+    r(["joinPart", text, [*STRING, *PTR]], ["new", "pair", 2, 3, "endPart"])
+    r(
+        ["endPart", PTR, INT, INT],
+        ["compare", "?", "?2", "moreConcat", 2, 3, (3, index), 4, (4, index)],
+        after=[*get_index, promote("?2"), *get_index],
+    )
+    r(["sameValue", "moreConcat", PTR, INT, INT, text, PTR], ["got", 3])
+    r(
+        ["different", "moreConcat", PTR, INT, INT[:-1], [*STRING, *PTR], PTR],
+        ["new", "pair", "?", 3, "partAdded", 4, (5, step), 6, (6, value), 7],
+        after=get_value,
     )
