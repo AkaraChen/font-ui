@@ -1,6 +1,7 @@
 """Traverse immutable layout records and emit a flat stream of glyphs.
 No arithmetic, bindings or instructions leave the font."""
 
+import lex
 from display import OUT, text_metrics
 from lex import CHAR, COLORS, KEY, KEYS, LIT, NUM, STYLES
 from machine import rename
@@ -55,6 +56,11 @@ def output(m, proj, copy, drop):
     r(["attr", PTR, "child"], ["tree", 2])
     for name in ["gap", "padding", "radius"]:
         r(["attr", NUM, name], [bit[name], (2, number)])
+    for i, prop in enumerate(lex.PROPERTIES):
+        if prop in ("outline", "shadow", "swatch", "stroke"):
+            r(["attr", COLORS, prop], [OUT[14], OUT[i], (2, fill)])
+            continue
+        r(["attr", VAL, prop], [OUT[13], OUT[i], "print", 2, "break"])
     r(["attr", COLORS, "fill"], [bit["fill"], (2, fill)])
     r(["attr", KEY, "onClick"], [bit["onClick"], (2, keys)])
     r(["attr", VAL, "label"], [bit["label"], "print", 2, "break"])
