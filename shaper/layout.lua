@@ -13,6 +13,33 @@ function Action(key, fn)
   return key
 end
 
+-- Like Action closures, each stack is private to this program evaluation.
+-- Replaying the same tape reconstructs it before building the current page.
+local transitions = 0
+function Router(initial, pages)
+  local stack, router = {}, {}
+  function router.current() return stack[#stack] end
+  function router.canBack() return #stack > 1 end
+  function router.push(name)
+    assert(type(pages[name]) == "function", "unknown page")
+    if name == router.current() then return false end
+    stack[#stack+1] = name
+    transitions = transitions+1
+    return true
+  end
+  function router.back()
+    if not router.canBack() then return false end
+    table.remove(stack)
+    transitions = transitions+1
+    return true
+  end
+  function router.render(view)
+    return pages[router.current()](view, router)
+  end
+  router.push(initial)
+  return router
+end
+
 function Row(t) t.row = true; return t end
 function Column(t) return t end
 function Grid(t) assert(t.min > 0); t.grid = true; return t end
@@ -350,4 +377,6 @@ prepare(root)
 arrange(root,0,0,width)
 root.h = math.max(root.h,height)
 place(marker,width*unit,-root.h*unit,0)
+-- A zero-height marker lets a scrolling host reveal the new page once.
+if transitions > 0 then place(marker,transitions,0,0) end
 paint(root,0,0,0)

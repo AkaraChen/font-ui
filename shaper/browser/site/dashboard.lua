@@ -58,24 +58,30 @@ local function thousands(n)
   end
 end
 
+local function Stat(name, value)
+  return Column { padding = 18, radius = 12, border = "border", gap = 6,
+    Text(name, "muted"), Text(tostring(value), "large") }
+end
+
 local function Visitors(rows, keys)
   local ranges, active, actions = {90, 30, 7}, 90, {}
   for i, days in ipairs(ranges) do
     actions[i] = Action(keys:sub(i,i), function() active = days end)
   end
 
-  return function(width)
+  return function(width, details)
     local compact = width < 600
     local padding = compact and 14 or 22
     local inner = width-2*padding
     local first = math.max(1, #rows-active+1)
     local desktop = { fill = "graphite", stroke = "ink" }
     local mobile = { fill = "silver", stroke = "muted" }
-    local desktopTotal, mobileTotal = 0, 0
+    local desktopTotal, mobileTotal, peak = 0, 0, rows[first]
     for i = first, #rows do
       local _, d, m = table.unpack(rows[i])
       desktop[#desktop+1], mobile[#mobile+1] = d, m
       desktopTotal, mobileTotal = desktopTotal+d, mobileTotal+m
+      if d+m > peak[2]+peak[3] then peak = rows[i] end
     end
 
     local period = rows[first][1] .. " - " .. rows[#rows][1]
@@ -114,11 +120,17 @@ local function Visitors(rows, keys)
       tick.anchor = day/span
       table.insert(ticks, tick)
     end
-    return Column { padding = padding, radius = 14, shadow = true, fill = "paper", border = "border",
+    local chart = Column { padding = padding, radius = 14, shadow = true, fill = "paper", border = "border",
       compact and Column { gap = 13, heading, choices } or Row { heading, Space(), choices },
       Space(14), legendRow, Space(16),
       StackedArea(compact and 144 or 192, { desktop, mobile }), Space(10), ticks,
     }
+    if not details then return chart end
+    local total = desktopTotal+mobileTotal
+    return Column { gap = 16, chart, Grid { min = 184, max = 3, gap = 12,
+      Stat("Daily average", thousands(total//#desktop)),
+      Stat("Busiest day / " .. peak[1], thousands(peak[2]+peak[3])),
+      Stat("Mobile share", (100*mobileTotal//math.max(1,total)) .. "%") } }
   end
 end
 
@@ -225,7 +237,7 @@ local function DocumentTable(rows, allKey)
     for _, row in ipairs(rows) do selected[row.id] = check end
   end)
 
-  return function(width)
+  local function render(width)
     local n = count()
     local summary = n .. " of " .. #rows .. " selected"
     local section = Column { gap = 12,
@@ -254,9 +266,17 @@ local function DocumentTable(rows, allKey)
     if not unit then table.insert(section, Text(summary, "small")) end
     return section
   end
+  local function selection()
+    local picked = {}
+    for _, row in ipairs(rows) do
+      if selected[row.id] then picked[#picked+1] = row end
+    end
+    return picked
+  end
+  return render, selection
 end
 
-local documentTable = DocumentTable(documents, "u")
+local documentTable, selection = DocumentTable(documents, "u")
 
 local function Metric(props, key)
   local previous = false
@@ -287,8 +307,14 @@ local function Metric(props, key)
 end
 
 local cards = {}
-local keys = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
-for i, props in ipairs(metrics) do cards[i] = Metric(props, keys:sub(i,i)) end
+local keys = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+local function nextKey()
+  assert(#keys > 0, "too many cards and document groups")
+  local key = keys:sub(1,1)
+  keys = keys:sub(2)
+  return key
+end
+for i, props in ipairs(metrics) do cards[i] = Metric(props, nextKey()) end
 
 local function allPrevious()
   for _, card in ipairs(cards) do
@@ -305,10 +331,157 @@ local folded, mobileOpen = false, false
 local fold = Action("s", function() folded = not folded end)
 local mobile = Action("m", function() mobileOpen = not mobileOpen end)
 
-local function Sidebar(compact)
-  local function link(icon, name, current)
-    return Row { gap = 10, px = 11, height = 34, radius = 7,
-      fill = current and "tint" or nil,
+local function Cards()
+  local grid = Grid { min = 262, max = 4, balance = true, gap = 16 }
+  for _, card in ipairs(cards) do table.insert(grid, card.render()) end
+  return grid
+end
+
+local function Dashboard(view)
+  return Column { gap = view.inset, Cards(), Responsive(visitors), Responsive(documentTable) }
+end
+
+local function Analytics()
+  return Responsive(function(width) return visitors(width, true) end)
+end
+
+-- Compact summaries use the same records as the editable table.
+local function Digest(rows)
+  return Responsive(function(width)
+    local list = Column { gap = 14 }
+    for _, row in ipairs(rows) do
+      local detail = Column { grow = true, gap = 4, Text(row.title, "medium"),
+        Text(row.reviewer .. "  /  " .. row.target .. " of " .. row.limit, "small") }
+      if width < 400 then
+        table.insert(detail, Row { Status(row.status) })
+        table.insert(list, detail)
+      else
+        table.insert(list, Row { gap = 10, detail, Status(row.status) })
+      end
+    end
+    if #rows == 0 then table.insert(list, Text("No documents", "muted")) end
+    return list
+  end)
+end
+
+local function Groups(field, heading)
+  local groups, byName = {}, {}
+  for _, row in ipairs(documents) do
+    local name = row[field]
+    local group = byName[name]
+    if not group then
+      group = { name = name, open = #groups == 0 }
+      group.toggle = Action(nextKey(), function() group.open = not group.open end)
+      groups[#groups+1], byName[name] = group, group
+    end
+    table.insert(group, row)
+  end
+
+  return function()
+    local list = Column { gap = 12, Text(heading, "brand") }
+    for _, group in ipairs(groups) do
+      local title = Text(group.name, "medium")
+      title.grow = true
+      table.insert(list, Column { padding = 1, radius = 10, border = "border",
+        Row { onClick = group.toggle, height = 48, px = 14, gap = 12, radius = 9, fill = "panel",
+          label = (group.open and "Collapse " or "Expand ") .. group.name,
+          title, Text(#group .. " docs", "muted"), Text(group.open and "-" or "+", "title") },
+        group.open and Column { padding = 14, Digest(group) } or nil })
+    end
+    if #groups == 0 then table.insert(list, Digest({})) end
+    return list
+  end
+end
+
+local function Button(label, action)
+  return Row { onClick = action, label = label, px = 14, height = 40, radius = 8,
+    fill = "ink", Space(), Text(label, "inverse"), Space() }
+end
+
+local openOnly = false
+local filter = Action("x", function() openOnly = not openOnly end)
+local function Projects()
+  local rows, done = {}, 0
+  for _, row in ipairs(documents) do
+    if row.status == "Done" then done = done+1 end
+    if not openOnly or row.status ~= "Done" then rows[#rows+1] = row end
+  end
+  return Column { gap = 16,
+    Text("Proposal / " .. done .. " of " .. #documents .. " complete", "brand"),
+    Row { Button(openOnly and "Show all" or "Hide completed", filter) },
+    Digest(rows) }
+end
+
+local shortcuts = {}
+local function Shortcut(name, icon, caption)
+  return Row { onClick = shortcuts[name], label = caption, height = 52, gap = 12,
+    px = 16, radius = 10, border = "border", Icon(icon), Text(caption, "medium"), Space(), Text(">", "muted") }
+end
+
+local function Reports()
+  local rows = selection()
+  local heading = #rows > 0 and "Selected documents" or "All documents"
+  if #rows == 0 then rows = documents end
+  local target, limit, done = 0, 0, 0
+  for _, row in ipairs(rows) do
+    target, limit = target+row.target, limit+row.limit
+    if row.status == "Done" then done = done+1 end
+  end
+  return Column { gap = 16, Text(heading, "brand"),
+    Grid { min = 184, max = 3, gap = 12,
+      Stat("Completed", done .. " / " .. #rows), Stat("Total target", target), Stat("Total limit", limit) },
+    Shortcut("Data Library", "database", "Edit selection"), Digest(rows) }
+end
+
+local function Workspace()
+  return Column { gap = 16, Text("Monthly performance", "brand"), Cards(),
+    Shortcut("Team", "users", "Meet the team"), Shortcut("Projects", "folder", "Project progress") }
+end
+
+local function Profile()
+  local rows = selection()
+  return Column { gap = 16, Text("m@example.com", "muted"),
+    Text("My selection (" .. #rows .. ")", "brand"),
+    Shortcut("Data Library", "database", "Choose documents"), Digest(rows) }
+end
+
+local function More()
+  return Column { gap = 12, Text("Quick links", "brand"),
+    Shortcut("Analytics", "bars", "Visitor trends"), Shortcut("Projects", "folder", "Project progress"),
+    Shortcut("Team", "users", "Find a reviewer"), Shortcut("Data Library", "database", "Choose documents"),
+    Shortcut("Reports", "file", "Selection report") }
+end
+
+local lifecycle = Groups("status", "Documents by status")
+local team = Groups("reviewer", "Documents by reviewer")
+local router = Router("Dashboard", {
+  Dashboard = Dashboard, Analytics = Analytics, Projects = Projects,
+  Lifecycle = lifecycle, Team = team,
+  ["Data Library"] = function() return Responsive(documentTable) end,
+  Reports = Reports, More = More, ["Acme Inc."] = Workspace, shadcn = Profile,
+})
+local back = Action("r", router.back)
+local function navigate(key, name)
+  return Action(key, function() router.push(name) end)
+end
+
+local links = {}
+for i, name in ipairs({"Dashboard", "Lifecycle", "Analytics", "Projects", "Team",
+                       "Data Library", "Reports", "More", "Acme Inc.", "shadcn"}) do
+  links[name] = navigate(tostring(i-1), name)
+end
+for i, name in ipairs({"Team", "Projects", "Data Library", "Analytics", "Reports"}) do
+  shortcuts[name] = navigate(("floqy"):sub(i,i), name)
+end
+
+local function Sidebar(compact, height)
+  local function target(name)
+    return name .. (name == router.current() and ", current" or "")
+  end
+  local function link(icon, name)
+    local current = name == router.current()
+    return Row { gap = 10, px = compact and 14 or 11, height = compact and 44 or 34, radius = 7,
+      onClick = links[name], label = target(name), fill = current and "tint" or "panel",
       Icon(icon), not compact and Text(name, current and "medium" or "body") or nil }
   end
   local function section(name)
@@ -316,52 +489,62 @@ local function Sidebar(compact)
     return Row { height = 30, px = 11, Text(name, "small") }
   end
   return Column { width = compact and 56 or 248, fill = "panel", stretch = true,
-    Row { height = 56, px = 20, gap = 10, Icon("orbit"),
-      not compact and Text("Acme Inc.", "brand") or nil },
-    Column { height = 1, fill = "border" },
-    Column { padding = 9, gap = 3,
-      section("Home"), link("gauge", "Dashboard", true),
-      link("list", "Lifecycle"), link("bars", "Analytics"),
-      link("folder", "Projects"), link("users", "Team"),
-      Space(14), section("Documents"), link("database", "Data Library"),
-      link("file", "Reports"), link("more", "More") },
-    Space(),
-    Row { px = compact and 12 or 18, height = 72, gap = 11,
-      Row { fill = "tint", radius = 16, px = 7, width = 32, height = 32, Text("CN", "badge") },
-      not compact and Column { Text("shadcn", "medium"), Text("m@example.com", "small") } or nil },
+    Column { height = height,
+      Row { height = 56, px = 20, gap = 10, onClick = links["Acme Inc."], label = target("Acme Inc."),
+        fill = router.current() == "Acme Inc." and "tint" or "panel", Icon("orbit"),
+        not compact and Text("Acme Inc.", "brand") or nil },
+      Column { height = 1, fill = "border" },
+      Column { padding = compact and 6 or 9, gap = 3,
+        section("Home"), link("gauge", "Dashboard"),
+        link("list", "Lifecycle"), link("bars", "Analytics"),
+        link("folder", "Projects"), link("users", "Team"),
+        Space(14), section("Documents"), link("database", "Data Library"),
+        link("file", "Reports"), link("more", "More") },
+      Space(),
+      Row { px = compact and 12 or 18, height = 72, gap = 11,
+        onClick = links.shadcn, label = target("shadcn"),
+        fill = router.current() == "shadcn" and "tint" or "panel",
+        Row { fill = "tint", radius = 16, px = 7, width = 32, height = 32, Text("CN", "badge") },
+        not compact and Column { Text("shadcn", "medium"), Text("m@example.com", "small") } or nil },
+    }
   }
 end
 
-local function Header(narrow, small)
+local function Header(narrow, width)
+  local small = width < 380
+  local name = router.current()
   local nextPeriod = allPrevious() and "This month" or "Last month"
   local expanded = (narrow and mobileOpen) or (not narrow and not folded)
-  return Column {
-    Row { height = 56, px = small and 8 or 16, gap = small and 5 or 10,
-      Row { onClick = narrow and mobile or fold,
-        label = expanded and "Collapse sidebar" or "Expand sidebar",
-        px = 10, height = 36, fill = "paper", radius = 8, Icon("panel") },
-      Column { width = 1, height = 16, fill = "border" },
-      Text("Dashboard", "title"), Space(),
-      Row { onClick = changePeriod, label = "Show all: " .. nextPeriod,
-        fill = "ink", radius = 8, height = 32, gap = 7, px = 11,
-        Icon("calendar"), not small and Text(nextPeriod, "inverse") or nil },
-    },
-    Column { height = 1, fill = "border" },
-  }
+  local bar = Row { height = 56, px = small and 6 or 16, gap = small and 4 or 10,
+    Row { onClick = narrow and mobile or fold,
+      label = expanded and "Collapse sidebar" or "Expand sidebar",
+      px = 10, height = 36, fill = "paper", radius = 8, Icon("panel") },
+    Column { width = 1, height = 16, fill = "border" },
+    Text(name, "title"), Space() }
+  if router.canBack() then
+    table.insert(bar, Row { onClick = back, label = "Back", border = "border",
+      radius = 8, height = 34, px = 9, Text("Back", "medium") })
+  end
+  if name == "Dashboard" or name == "Acme Inc." then
+    table.insert(bar, Row { onClick = changePeriod, label = "Show all: " .. nextPeriod,
+      fill = "ink", radius = 8, height = 32, gap = 7, px = 11,
+      Icon("calendar"), not small and Text(nextPeriod, "inverse") or nil })
+  end
+  return Column { bar, Column { height = 1, fill = "border" } }
 end
 
 return function(view)
   local narrow = view.width < 720
   local show = not narrow or mobileOpen
-  local inset = view.width < 480 and 12 or 24
-  local grid = Grid { min = 262, max = 4, balance = true, gap = 16 }
-  for _, card in ipairs(cards) do table.insert(grid, card.render()) end
+  local compact = narrow or folded
+  local width = view.width - (show and (compact and 57 or 249) or 0)
+  view.inset = view.width < 480 and 12 or 24
   local page = Row { height = view.height }
   if show then
-    table.insert(page, Sidebar(narrow or folded))
+    table.insert(page, Sidebar(compact, view.height))
     table.insert(page, Column { width = 1, fill = "border", stretch = true })
   end
-  table.insert(page, Column { grow = true, stretch = true, Header(narrow, view.width < 380),
-    Column { padding = inset, gap = inset, grid, Responsive(visitors), Responsive(documentTable) } })
+  table.insert(page, Column { grow = true, stretch = true, Header(narrow, width),
+    Column { padding = view.inset, router.render(view) } })
   return page
 end

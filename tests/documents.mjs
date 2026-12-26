@@ -38,10 +38,10 @@ async function check(name, tape, selected, { code = source, ids = 'cieadbghjk', 
   }), checked)
   checked += calls.length
   assert.equal(scrollWidth, width)
-  const active = state.boxes.slice(6, 9).filter(b => b.label.includes('selected'))
+  const active = state.boxes.filter(b => 'ntw'.includes(b.key) && b.label.includes('selected'))
   assert.equal(active.length, 1)
   assert.ok(active[0].label.startsWith('Last ' + days + ' days,'))
-  const boxes = state.boxes.slice(9)
+  const boxes = state.boxes.slice(state.boxes.findIndex(b => b.key === 'w') + 1)
   const native = calls.map(call => compare(call).native).at(-1)
   const text = inspect(native.stdout, boxes)
   const n = selected.length
@@ -182,7 +182,7 @@ try {
   await check('last', tape += 'k', 'k', week)
 
   // Change only the records. Duplicate titles must still toggle independently.
-  const replace = lua => source.replace('local documentTable =', lua + '\nlocal documentTable =')
+  const replace = lua => source.replace('local documentTable, selection =', lua + '\nlocal documentTable, selection =')
   const code = replace(`
 documents = { documents[8], documents[1], documents[4] }
 documents[1].title = "Scope and implementation requirements for the new reporting system"

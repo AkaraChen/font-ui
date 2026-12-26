@@ -100,6 +100,10 @@ async function independent(file, width, scale) {
       for (const [key, tape] of [['c', 'c'], [null, 'c'], ['i', 'ci'], ['u', 'ciu'], ['u', 'ciuu']]) {
         frames.push([{ type: 'click', target: key }, tape, width])
       }
+      if (width >= 720) {
+        let tape = 'ciuu'
+        for (const target of '24rr') frames.push([{ type: 'click', target }, tape += target, width])
+      }
     }
     for (const [index, [event, tape, w]] of frames.entries()) {
       if ('target' in event) {
@@ -123,9 +127,14 @@ async function independent(file, width, scale) {
         assert.deepEqual(state.boxes.map(b => b.label), [index < 2 ? 'Count 1' : 'Count 2', index < 3 ? 'Count 3' : 'Count 4'])
         assert.equal(state.boxes[1].x - state.boxes[0].width, 20)
       }
-      if (file === 'dashboard') {
-        const n = [0, 1, 1, 2, 10, 0][index]
-        const [header, ...rows] = state.boxes.slice(9)
+      if (file === 'dashboard' && width >= 720) {
+        const current = { ciuu2: 'Analytics', ciuu24: 'Team', ciuu24r: 'Analytics' }[tape] ?? 'Dashboard'
+        assert.ok(state.boxes.some(b => b.label === current + ', current'))
+        assert.equal(state.boxes.some(b => b.key === 'u'), current === 'Dashboard')
+      }
+      if (file === 'dashboard' && state.boxes.some(b => b.key === 'u')) {
+        const n = [0, 1, 1, 2, 10, 0][index] ?? 0
+        const [header, ...rows] = state.boxes.slice(state.boxes.findIndex(b => b.key === 'u'))
         const mode = n === 10 ? 'checked' : n ? 'mixed' : 'unchecked'
         assert.equal(header.label, `All documents, ${n} of 10 selected, ${mode}`)
         assert.equal(rows.filter(b => b.label.endsWith(', checked')).length, n)

@@ -97,7 +97,7 @@ async function measure(width, burst) {
       assert.equal(state.error, '')
       assert.equal(state.tape, tape)
       assert.ok(state.boxes.find(b => b.key === 'n').label.includes('selected'))
-      const rows = state.boxes.slice(10)
+      const rows = state.boxes.slice(state.boxes.findIndex(b => b.key === 'u') + 1)
       assert.equal(rows.length, 10)
       assert.equal(rows.filter(b => b.label.endsWith(', checked')).map(b => b.key).join(''), selected)
       const mode = !selected ? 'unchecked' : selected.length === 10 ? 'checked' : 'mixed'
