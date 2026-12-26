@@ -121,6 +121,375 @@ def matrix(workers=1):
         assert name not in cases, name
         cases[name] = partial(run_case, name, *args, **kwargs)
 
+    check(
+        "byte-slice-round-9",
+        'local s="alwhsdozk" assert(string.char(string.byte(s,1,-1))==s)',
+        1,
+        fuel=8192,
+    )
+    check(
+        "byte-slice-bytes-9",
+        'local s="alwhsdozk" local t=table.pack(string.byte(s,1,-1)) assert(t.n==9) assert(t[9]==107 and t[1]==97)',
+        2,
+    )
+    check(
+        "byte-slice-round-11",
+        'local s="alwhsdozkvg" assert(string.char(string.byte(s,1,-1))==s)',
+        1,
+        fuel=8192,
+    )
+    check(
+        "byte-slice-bytes-11",
+        'local s="alwhsdozkvg" local t=table.pack(string.byte(s,1,-1)) assert(t.n==11) assert(t[11]==103 and t[1]==97)',
+        2,
+    )
+    check(
+        "byte-slice-round-12",
+        'local s="alwhsdozkvgr" assert(string.char(string.byte(s,1,-1))==s)',
+        1,
+        fuel=8192,
+    )
+    check(
+        "byte-slice-bytes-12",
+        'local s="alwhsdozkvgr" local t=table.pack(string.byte(s,1,-1)) assert(t.n==12) assert(t[12]==114 and t[1]==97)',
+        2,
+    )
+    check(
+        "byte-slice-round-13",
+        'local s="alwhsdozkvgrc" assert(string.char(string.byte(s,1,-1))==s)',
+        1,
+        fuel=8192,
+    )
+    check(
+        "byte-slice-bytes-13",
+        'local s="alwhsdozkvgrc" local t=table.pack(string.byte(s,1,-1)) assert(t.n==13) assert(t[13]==99 and t[1]==97)',
+        2,
+    )
+    check(
+        "byte-slice-round-16",
+        'local s="alwhsdozkvgrcnyj" assert(string.char(string.byte(s,1,-1))==s)',
+        1,
+        fuel=8192,
+    )
+    check(
+        "byte-slice-bytes-16",
+        'local s="alwhsdozkvgrcnyj" local t=table.pack(string.byte(s,1,-1)) assert(t.n==16) assert(t[16]==106 and t[1]==97)',
+        2,
+    )
+    check(
+        "byte-slice-round-19",
+        'local s="alwhsdozkvgrcnyjufq" assert(string.char(string.byte(s,1,-1))==s)',
+        1,
+        fuel=8192,
+    )
+    check(
+        "byte-slice-bytes-19",
+        'local s="alwhsdozkvgrcnyjufq" local t=table.pack(string.byte(s,1,-1)) assert(t.n==19) assert(t[19]==113 and t[1]==97)',
+        2,
+        fuel=8192,
+    )
+    check(
+        "byte-slice-round-25",
+        'local s="alwhsdozkvgrcnyjufqbmxite" assert(string.char(string.byte(s,1,-1))==s)',
+        1,
+        fuel=8192,
+    )
+    check(
+        "byte-slice-bytes-25",
+        'local s="alwhsdozkvgrcnyjufqbmxite" local t=table.pack(string.byte(s,1,-1)) assert(t.n==25) assert(t[25]==101 and t[1]==97)',
+        2,
+        fuel=8192,
+    )
+    check(
+        "byte-slice-round-32",
+        'local s="alwhsdozkvgrcnyjufqbmxitepalwhsd" assert(string.char(string.byte(s,1,-1))==s)',
+        1,
+        fuel=8192,
+    )
+    check(
+        "byte-slice-bytes-32",
+        'local s="alwhsdozkvgrcnyjufqbmxitepalwhsd" local t=table.pack(string.byte(s,1,-1)) assert(t.n==32) assert(t[32]==100 and t[1]==97)',
+        2,
+        fuel=8192,
+    )
+    check(
+        "byte-slice-round-63",
+        'local s="alwhsdozkvgrcnyjufqbmxitepalwhsdozkvgrcnyjufqbmxitepalwhsdozkvg" assert(string.char(string.byte(s,1,-1))==s)',
+        1,
+        fuel=32768,
+    )
+    check(
+        "byte-slice-bytes-63",
+        'local s="alwhsdozkvgrcnyjufqbmxitepalwhsdozkvgrcnyjufqbmxitepalwhsdozkvg" local t=table.pack(string.byte(s,1,-1)) assert(t.n==63) assert(t[63]==103 and t[1]==97)',
+        2,
+        fuel=8192,
+    )
+    check(
+        "byte-slice-head",
+        'assert(string.char(65,66,string.byte("cdefghijklmnopq",1,-1))=="ABcdefghijklmnopq")',
+        1,
+        fuel=8192,
+    )
+    check(
+        "byte-slice-shorthead",
+        'assert(string.char(65,66,string.byte("cdefghi",1,-1))=="ABcdefghi")',
+        1,
+        fuel=8192,
+    )
+    check("byte-slice-badnum", "assert(not pcall(string.char,1,2,-1))", 1)
+    check("byte-slice-badval", "assert(not pcall(string.char,256,2))", 1)
+    check("byte-slice-badstr", 'assert(not pcall(string.char,"a"))', 1)
+    check("byte-slice-empty", 'assert(string.char()=="" and string.char(0,255)== "\\0\\xff")', 1)
+    check("byte-slice-utf", 'assert(utf8.char(65,0x4f60,0x597D,0,66)=="A你好\\0B")', 1, fuel=8192)
+    check(
+        "byte-slice-wrong",
+        'assert(string.char(string.byte("abcdefghijklm",1,-1))=="abcdefghijkl")',
+        0,
+        fuel=8192,
+        status=FAILED,
+    )
+    check(
+        "byte-slice-badslot",
+        "local t={} for i=1,16 do t[i]=80+i end t[13]=2000 local function f()return string.char(table.unpack(t))end assert(not pcall(f))",
+        1,
+        fuel=8192,
+    )
+    check(
+        "byte-slice-bound",
+        'local s="abcdefghijklmnopq" assert(string.char(string.byte(s, 2, 14))=="bcdefghijklmn")',
+        1,
+        fuel=8192,
+    )
+    check(
+        "byte-slice-sparse",
+        "local function f(...t) t.n=45 return string.char(...) end assert(not pcall(f,65,66,67))",
+        1,
+        fuel=8192,
+    )
+    check("rune-range-1", 'assert(utf8.len("a汉bc",2,3)==1)', 1)
+    check("rune-range-2", 'assert(utf8.len("a汉bc",-5)==3)', 1)
+    check("rune-range-3", 'assert(utf8.len("a汉bc",7)==0)', 1)
+    check("rune-range-4", 'assert(utf8.len("123",-3,-1)==3 and utf8.len("a",2,0)==0)', 1)
+    check("rune-range-5", 'assert(utf8.len("",1,-1)==0)', 1)
+    check("rune-range-6", 'assert(not pcall(utf8.len,"x",3,-1))', 1)
+    check("rune-range-7", 'assert(not pcall(utf8.len,"xx",1,3))', 1)
+    check("rune-range-8", 'local n,p=utf8.len("a汉b",3) assert(n==nil and p==3)', 1)
+    check("rune-range-9", 'local n,p=utf8.len("hello\\xff",3,-1) assert(n==nil and p==6)', 1)
+    check("rune-range-10", 'local n,p=utf8.len("a\\xee",2) assert(n==nil and p==2)', 1)
+    check("rune-range-11", 'local n,p=utf8.len("a\\u{D800}",2,-1,true) assert(n==1 and p==nil)', 1)
+    check("rune-range-12", 'assert(not utf8.len("a\\u{D800}",2,-1,false))', 1)
+    check("rune-range-13", 'assert(utf8.codepoint("a汉b",2,3)==0x6C49)', 1)
+    check("rune-range-14", 'assert(utf8.codepoint("abc",-2)==98)', 1)
+    check("rune-range-15", 'assert(utf8.codepoint("abc",-2,-1)==98)', 1)
+    check("rune-range-16", 'assert(not pcall(utf8.codepoint,"ab",3))', 1)
+    check("rune-range-17", 'assert(not pcall(utf8.codepoint,"汉字",2))', 1)
+    check("rune-range-18", 'assert(not pcall(utf8.codepoint,"",1))', 1)
+    check("rune-range-19", 'assert(not pcall(utf8.codepoint,"abc",0,3))', 1)
+    check("rune-range-20", 'assert(select("#",utf8.codepoint("abcd",4,3))==0)', 1)
+    check(
+        "rune-range-21", 'assert(utf8.char(utf8.codepoint("a汉字!",1,-1))=="a汉字!")', 1, fuel=8192
+    )
+    check(
+        "rune-range-22",
+        'local a,b,c=utf8.codepoint("A\\0Z",1,3) assert(a==65 and b==0 and c==90)',
+        1,
+    )
+    check(
+        "rune-range-23",
+        'local t={utf8.codepoint("A\\0Z",1,-1)} assert(#t==3 and t[1]==65 and t[2]==0 and t[3]==90)',
+        1,
+    )
+    check("rune-range-24", 'local s="abcd\\xE3" assert(not pcall(utf8.codepoint,s,1,#s))', 1)
+    check("rune-range-25", 'assert(utf8.len("a汉bc",2,3)==2)', 0, status=FAILED)
+    check("rune-range-26", 'assert(utf8.codepoint("abc",-2)==99)', 0, status=FAILED)
+    check("rune-range-27", 'assert(pcall(utf8.codepoint,"a\\xFFb",1,3))', 0, status=FAILED)
+    check("rune-offset-1", 'local p,e=utf8.offset("a☃b",2) assert(p==2 and e==4)', 1)
+    check("rune-offset-2", 'local p,e=utf8.offset("a☃b",-2) assert(p==2 and e==4)', 1)
+    check("rune-offset-3", 'local p,e=utf8.offset("a☃b",0,3) assert(p==2 and e==4)', 1)
+    check("rune-offset-4", 'local p,e=utf8.offset("a☃b",0,-2) assert(p==2 and e==4)', 1)
+    check("rune-offset-5", 'local p,e=utf8.offset("a☃b",2,2) assert(p==5 and e==5)', 1)
+    check("rune-offset-6", 'local p,e=utf8.offset("a☃b",-1,2) assert(p==1 and e==1)', 1)
+    check("rune-offset-7", 'local p,e=utf8.offset("a☃b",4) assert(p==6 and e==6)', 1)
+    check("rune-offset-8", 'local p,e=utf8.offset("a☃b",5) assert(p==nil and e==nil)', 1)
+    check("rune-offset-9", 'local p,e=utf8.offset("a☃b",-4) assert(p==nil and e==nil)', 1)
+    check("rune-offset-10", 'local p,e=utf8.offset("",1) assert(p==1 and e==1)', 1)
+    check("rune-offset-11", 'assert(not utf8.offset("",-1))', 1)
+    check("rune-offset-12", 'assert(not pcall(utf8.offset,"a☃b",1,3))', 1)
+    check("rune-offset-13", 'assert(not pcall(utf8.offset,"a☃b",-1,3))', 1)
+    check("rune-offset-14", 'assert(not pcall(utf8.offset,"a☃b",1,7))', 1)
+    check("rune-offset-15", 'local p,e=utf8.offset("\\xE0\\x80",1,1) assert(p==1 and e==2)', 1)
+    check("rune-offset-16", 'local p,e=utf8.offset("a☃b",2) assert(e==2)', 0, status=FAILED)
+    check("rune-offset-17", 'assert(pcall(utf8.offset,"a☃b",1,3))', 0, status=FAILED)
+    check(
+        "rune-offset-18",
+        'local f,s,i=utf8.codes("A☃b") assert(i==0 and s=="A☃b" and type(f)=="function") local p,c=f(s,i) assert(p==1 and c==65) p,c=f(s,p) assert(p==2 and c==9731) p,c=f(s,p) assert(p==5 and c==98) assert(f(s,p)==nil)',
+        5,
+    )
+    check(
+        "rune-offset-19",
+        'local k=0 for p,c in utf8.codes("x☃y") do k=k+1 assert(c==utf8.codepoint("x☃y",p)) end assert(k==3)',
+        4,
+        fuel=8192,
+    )
+    check(
+        "rune-offset-20",
+        'local k=0 for p,c in utf8.codes("a\\u{D900}b",true) do k=k+1 end assert(k==3)',
+        1,
+    )
+    check("rune-offset-21", 'local f=utf8.codes("") assert(select("#",f("",0))==0)', 1)
+    check("rune-offset-22", 'local f=utf8.codes("") assert(not pcall(f,"abc\\xff",3))', 1)
+    check("rune-value-1", 'assert(string.char("65",66,67)=="ABC")', 1)
+    check("rune-value-2", 'assert(string.char(65.0)=="A")', 1)
+    check("rune-value-3", "assert(not pcall(string.char,65.1))", 1)
+    check("rune-value-4", "assert(not pcall(string.char,{}))", 1)
+    check("rune-value-5", "assert(not pcall(string.char,false,65))", 1)
+    check("rune-value-6", "assert(not pcall(string.char,256))", 1)
+    check("rune-value-7", "assert(not pcall(utf8.char,0x80000000))", 1)
+    check("rune-value-8", "assert(not pcall(utf8.char,-1,68))", 1)
+    check("rune-value-9", 'assert(utf8.char("65",66,67)=="ABC")', 1)
+    check("rune-value-10", 'assert(utf8.char(65.0)=="A")', 1)
+    check("rune-value-11", "assert(not pcall(utf8.char,65.1))", 1)
+    check("rune-value-12", "assert(not pcall(utf8.char,{}))", 1)
+    check(
+        "rune-value-13",
+        'local t=table.pack(utf8.codepoint("abcdefghijklm",1,-1)) assert(t.n==13 and t[13]==109)',
+        1,
+    )
+    check(
+        "rune-value-14",
+        'local t=table.pack(utf8.codepoint("abcdefghijklm",1,12)) assert(t.n==12 and t[12]==108)',
+        1,
+    )
+    check(
+        "rune-value-15", 'local s="a☃b" assert(utf8.len(s,nil,-1)==3 and utf8.len(s,1,nil)==3)', 1
+    )
+    check("rune-value-16", 'local s="a☃b" assert(utf8.codepoint(s,nil,1)==97)', 1)
+    check("rune-value-17", 'assert(select("#",utf8.codepoint("a",2,1))==0)', 1)
+    check("rune-value-18", 'assert(not pcall(utf8.len,"x",2,2))', 1)
+    check("rune-value-19", 'assert(not pcall(utf8.offset,"a",0,0))', 1)
+    check("rune-value-20", 'assert(not pcall(utf8.codepoint,"abé",4,4))', 1)
+    check(
+        "rune-value-21",
+        'local t=table.pack(utf8.codes("abc")) assert(t.n==3 and t[2]=="abc" and t[3]==0)',
+        1,
+    )
+    check(
+        "rune-value-22",
+        'local f=utf8.codes("xyz") local g=utf8.codes("β") assert(f==g) assert(f~=utf8.codes("X",true))',
+        2,
+    )
+    check(
+        "rune-value-23", 'local f,s,i=utf8.codes("x☃y") local p,c=f(s,i) assert(p==1 and c==120)', 1
+    )
+    check(
+        "rune-value-24",
+        'local f,s,i=utf8.codes("x☃y") local p,c=f(s,1) assert(p==2 and c==9731)',
+        1,
+    )
+    check(
+        "rune-value-25",
+        'local it=utf8.codes local s=0 for p,c in it("abc") do s=s+c end assert(s==294)',
+        1,
+    )
+    check(
+        "rune-value-26",
+        'local it=utf8.codes local s=0 for p,c in it("xyz") do if p==2 then break end s=s+c end assert(s==120)',
+        1,
+    )
+    check("rune-value-27", 'local f=utf8.codes("") assert(not pcall(f,"z\\x80",0))', 1)
+    check("rune-value-28", 'local f=utf8.codes("") assert(f("a",0)==1)', 1)
+    check(
+        "rune-value-29",
+        'local function q() for i,c in utf8.codes("bad\\x80") do assert(i) end end assert(not pcall(q))',
+        3,
+    )
+    check("rune-value-30", 'assert(not pcall(utf8.codes,"\\x80"))', 1)
+    check(
+        "rune-value-31", 'local s="A\\xFFB" local v,p=utf8.len(s,-2,-1) assert(not v and p==2)', 1
+    )
+    check("rune-value-32", 'local s="A☃b" assert(utf8.len(s,-3,-1)==nil)', 1)
+    check("rune-value-33", 'local s="A☃b" assert(utf8.offset(s,-1,-1)==2)', 1)
+    check("rune-value-34", 'local s="A☃b" assert(utf8.offset(s,2,2)==5)', 1)
+    check("rune-value-35", 'local s="A☃b" assert(utf8.offset(s,3,2)==6)', 1)
+    check("rune-value-36", 'local s="A☃b" assert(utf8.offset(s,1,6)==6)', 1)
+    check("rune-value-37", 'local s="A☃b" assert(utf8.offset(s,2,6)==nil)', 1)
+    # Literal headers preserve their source order even across lookup pages.
+    for n in (7, 8, 9, 16, 24, 31, 32, 63, 64, 127, 128, 255, 318):
+        body = "local s; " + 's="xx";' * n + 's="end"; assert(s=="end")'
+        check(f"literal-page-{n}", body, 1, fuel=8192 if n == 318 else 0)
+    for start in range(128, 256, 8):
+        octets = bytes(range(start, start + 8))
+        values = ",".join(map(str, octets)).encode()
+        check(f"latin-bytes-{start}", b'assert("' + octets + b'"==string.char(' + values + b"))", 1)
+    check(
+        "literal-cursor-call",
+        'local function f(a) return "a"..a end local t=f"x" assert(t=="ax")',
+        1,
+    )
+    check(
+        "literal-cursor-wrong",
+        'local function f(a) return "a"..a end local t=f"x" assert(t=="xa")',
+        0,
+        status=FAILED,
+    )
+    check("rune-stream-1", 'assert(not pcall(utf8.offset,"\\x9c", -1))', 1, fuel=0)
+    check("rune-stream-2", 'assert(not pcall(utf8.offset,"\\x80\\x80a", -1,3))', 1, fuel=0)
+    check("rune-stream-3", 'assert(not pcall(utf8.offset,"\\x80\\x80a", 0,2))', 1, fuel=0)
+    check("rune-stream-4", 'assert(utf8.offset("\\x80\\x80a", -3)==nil)', 1, fuel=0)
+    check("rune-stream-5", 'assert(utf8.offset("\\x80\\x80a",-1)==3)', 1, fuel=0)
+    check(
+        "rune-stream-6",
+        'local t=table.pack(utf8.codepoint("abcdefghijkl€b",1,-1)) assert(t.n==14 and t[13]==8364 and t[14]==98)',
+        1,
+        fuel=0,
+    )
+    check(
+        "rune-stream-7",
+        'local t=table.pack(utf8.codepoint("abcdefghijkl€",1,-1)) assert(t.n==13 and t[13]==8364)',
+        1,
+        fuel=0,
+    )
+    check(
+        "rune-stream-8",
+        'local t=table.pack(utf8.codepoint("abcdefghijkl€𨳊b",1,16)) assert(t.n==14 and t[13]==8364 and t[14]==0x28CCA)',
+        1,
+        fuel=8192,
+    )
+    check(
+        "rune-stream-9", 'local f=utf8.codes("x") assert(f("xy")==1 and f("xy",nil)==1)', 1, fuel=0
+    )
+    check(
+        "rune-stream-10",
+        'local f=utf8.codes("x") assert(f("xy",true)==1 and f("xy",{})==1)',
+        1,
+        fuel=0,
+    )
+    check(
+        "rune-stream-11",
+        'local f=utf8.codes("x") assert(f("xy","1")==2 and f("xy",1.0)==2)',
+        1,
+        fuel=0,
+    )
+    check(
+        "rune-stream-12",
+        'local f=utf8.codes("x") assert(f("xy",2)==nil and f("xy",-1)==nil)',
+        1,
+        fuel=0,
+    )
+    check("rune-stream-13", 'local f=utf8.codes("x") assert(f("x\\x90\\x91y",1)==4)', 1, fuel=0)
+    check(
+        "rune-stream-14", 'local f=utf8.codes("x") assert(not pcall(f,"x\\x90\\x91y",0))', 1, fuel=0
+    )
+    check("rune-stream-15", 'local f=utf8.codes("x") assert(not pcall(f,"\\xff",0))', 1, fuel=0)
+    check(
+        "rune-stream-16", 'local f=utf8.codes("x") assert(not pcall(f,"\\xf0\\x80",0))', 1, fuel=0
+    )
+    check(
+        "rune-stream-17",
+        'local s="x🌠abc" local n=0 for p,c in utf8.codes(s) do n=n+c end assert(n==120+0x1f320+97+98+99)',
+        1,
+        fuel=8192,
+    )
     # Counterexamples deliberately invert the result of one assertion.
     for name, src, count in [
         (

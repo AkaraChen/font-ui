@@ -185,6 +185,109 @@ SYNTAX_RANGES = [
 ]
 
 RANGES = [
+    ("library", "utf8", 37, 38, 2, "offset beyond the first and last byte"),
+    (
+        "library",
+        "utf8",
+        126,
+        145,
+        13,
+        "codes rejects invalid UTF-8 and stops at invalid indices",
+        [(13, 16), (126, 145)],
+    ),
+    *(
+        ("library", "utf8", i, i, 1, "offset checks its starting byte", [(13, 16), (i, i)])
+        for i in range(148, 156)
+    ),
+    (
+        "library",
+        "utf8",
+        158,
+        159,
+        2,
+        "length rejects both invalid endpoints",
+        [(13, 16), (158, 159)],
+    ),
+    (
+        "library",
+        "utf8",
+        161,
+        167,
+        2,
+        "offset counts the bytes actually present in a truncated sequence",
+    ),
+    ("library", "utf8", 170, 172, 11, "expand every byte into an array, then check positions"),
+    ("library", "utf8", 178, 180, 1, "decode the valid prefix of a damaged string"),
+    *(
+        (
+            "library",
+            "utf8",
+            i,
+            i,
+            1,
+            "diagnostic on a malformed sequence or an invalid byte range",
+            [(13, 16), (178, 178), (i, i)],
+        )
+        for i in [181, 182, 185, 186]
+    ),
+    (
+        "library",
+        "utf8",
+        183,
+        184,
+        1,
+        "an empty codepoint range returns no values",
+        [(178, 179), (183, 184)],
+    ),
+    (
+        "library",
+        "utf8",
+        201,
+        202,
+        2,
+        "character values outside the 31-bit encoding",
+        [(13, 16), (201, 202)],
+    ),
+    *(
+        (
+            "library",
+            "utf8",
+            i,
+            i,
+            2,
+            "invalid codepoint and length failure",
+            [(13, 16), (204, 207), (i, i)],
+        )
+        for i in [210, 213, 214, 217, 218, 219, 220, 224, 225, 226, 227]
+    ),
+    ("library", "utf8", 251, 252, 1, "six-byte escape boundaries"),
+    ("library", "utf8", 255, 256, 1, "five-byte escape lengths"),
+    ("library", "utf8", 259, 260, 1, "four-byte escape lengths"),
+    (
+        "library",
+        "utf8",
+        280,
+        289,
+        35,
+        "match positions and lengths in a mixed script string including NUL",
+        [(264, 264), (280, 289)],
+    ),
+    *(
+        ("library", "strings", i, i, 1, "character byte out of range", [(14, 17), (i, i)])
+        for i in [102, 103, 104, 105]
+    ),
+    *(
+        (
+            "library",
+            "strings",
+            i,
+            i,
+            1,
+            "repetition with an impossible result length",
+            [(14, 17), (i, i)],
+        )
+        for i in [114, 115]
+    ),
     (
         "language",
         "vararg",
@@ -1463,12 +1566,73 @@ INVALID = [
 ]
 
 
+# Keep each original call to check with its actual input. For individual
+# assertion groups, include the declaration, required locals and closing
+# end verbatim. Separately keep the entire function including checksyntax,
+# whose generated chunk requires load. Dynamic execution is never inferred
+# from the success of the other groups.
+UTF8_INPUTS = [
+    # Code points, bytes, original lines that create and pass the input.
+    (11, 11, [(170, 171), (173, 173)]),
+    (5, 13, [(175, 175)]),
+    (0, 0, [(231, 231)]),
+    (8, 20, [(234, 239)]),
+    (6, 30, [(243, 247)]),
+    (2, 12, [(251, 251), (253, 253)]),
+    (2, 10, [(255, 255), (257, 257)]),
+    (2, 8, [(259, 259), (261, 261)]),
+    (9, 17, [(264, 265)]),
+    (8, 26, [(273, 274)]),
+    (7, 28, [(276, 277)]),
+]
+
+
+def utf8_cases():
+    for points, size, call in UTF8_INPUTS:
+        line = call[-1][1]
+        # The byte-position loop includes one assertion per byte in each
+        # character and one per continuation, besides ten per character.
+        groups = [
+            (44, 47, 3, "length, reconstruction and initial offset"),
+            (51, 54, 1 + points, "code point range"),
+            (56, 76, 9 * points + 2 * size, "relative offsets and partial character ranges"),
+            (78, 84, points + 2, "iterating offsets up to one past the end"),
+            (86, 92, 2 * points + 1, "iterator yields byte positions and scalar values"),
+            (94, 99, points + 1, "pattern and character reconstruction"),
+            (101, 103, points, "agreement of forward and backward offsets"),
+        ]
+        for first, last, expected, topic in groups:
+            if not expected:
+                continue
+            prefix = [(19, 24), (42, 43)]
+            if first == 94:
+                prefix.append((86, 86))  # local i
+            spans = [*prefix, (first, last), (105, 105), *call]
+            yield ("library", "utf8", f"{line}-{first}", last, expected, topic, spans)
+        yield (
+            "library",
+            "utf8",
+            f"{line}-full",
+            line,
+            sum(g[2] for g in groups) + 2,
+            "complete check including compiled escapes",
+            [(19, 35), (40, 105), *call],
+        )
+
+
+for case in utf8_cases():
+    destination = OPEN_RANGES if case[2].endswith("-full") else RANGES
+    destination.append(case)
+
+
 def run_probe(case):
     """Shape one independent input and keep the raw glyphs beside its source."""
     name, origin, src, count, topic = case
     (ROOT / "chunks" / (name + ".lua")).write_bytes(src)
     attempts = []
-    for fuel in (0, 8192, 16384, 32768, 65536, 131072):
+    # Retry only on missing glyphs. A semantic stop is a result, even if a
+    # longer transport could have given the shaper more operations.
+    for fuel in (0, 8192, 16384, 32768, 65536, 131072, 262144):
         data = wire(src, None, fuel) if fuel else src
         try:
             d = shape(data, lua_bytes=len(src))

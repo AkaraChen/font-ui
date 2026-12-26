@@ -2,8 +2,8 @@
 
 from lex import BUILTINS, BYTES, SIGNED, SINGLE
 from lex import INTEGERS as UINT
-from machine import rename
-from runtime import COUNT, DATA, PTR, STRING, VAL
+from machine import rename, reorder
+from runtime import COUNT, DATA, PTR, RESULTS, STRING, VAL
 
 EMPTY = "emptyString"
 ZERO, ONE = UINT[:2]
@@ -12,6 +12,9 @@ STRINGLIKE = [*STRING, *PTR]
 
 def library(m, register, text, read_text, promote):
     r = m.rule
+    from runes import find_offset
+
+    find_offset(m, text, read_text, register, promote)
     argc = COUNT
     neg = SIGNED[: -len(UINT)]
     inc = rename(UINT[:-1], UINT[1:])
@@ -126,15 +129,38 @@ def library(m, register, text, read_text, promote):
         ["byteValues", "?", argc[1], 2, (3, position)],
         after=read_position,
     )
-    r(["byteValues", ZERO, argc], ["discardSource", "received", 3])
+    r(["byteValues", ZERO, RESULTS], ["discardSource", "received", 3])
     r(["byteValues", UINT[1:]], ["nextValue", "?", (2, dec)], after=read_source)
-    r(["nextValue", "close", UINT, argc], ["received", 4])
-    for i, c in enumerate(argc[:-1]):
+    r(["nextValue", "close", UINT, RESULTS], ["received", 4])
+    for i, c in enumerate(RESULTS[:-1]):
         r(
             ["nextValue", BYTES, UINT, c],
-            ["byteValues", "?", argc[i + 1], (2, byte), (3, position)],
+            ["byteValues", "?", RESULTS[i + 1], (2, byte), (3, position)],
             after=read_position,
         )
+    # When a thirteenth byte really exists, spill the preceding results
+    # once. Consume the remaining source register in order.
+    slots, _ = register("arg", VAL)
+    move = reorder(m, *register("target", DATA), promote)
+    last = len(RESULTS) - 1
+    r(
+        ["nextValue", BYTES, UINT, RESULTS[-1], *[UINT[:256]] * last],
+        [
+            "collectPack",
+            "nil",
+            ZERO,
+            "spillByte",
+            (2, byte),
+            3,
+            *[(j, slots) for j in range(5, 5 + last)],
+        ],
+    )
+    move(["saveByte", UINT, UINT, UINT, PTR], ["writeIndex", 2, 4, 5, "savedByte", 3, 4, 5])
+    r(["savedByte", ZERO], ["discardSource", "finishBytes"])
+    r(["savedByte", UINT[1:]], ["spillNext", "?", (2, dec)], after=read_source)
+    r(["spillNext", "close", UINT], ["finishBytes"])
+    r(["spillNext", BYTES, UINT, UINT[:-1]], ["saveByte", (2, byte), 3, (4, inc)])
+    move(["finishBytes", UINT, PTR], ["writeIndex", 2, "n", 3, "spread", 2, 3])
     r(
         ["sliceByte", BYTES, EMPTY, UINT[1:], ONE, "string.sub"],
         ["sliceNext", (2, single), (4, dec), ONE, "string.sub"],
@@ -163,8 +189,27 @@ def library(m, register, text, read_text, promote):
                 ],
             )
     r(["call", argc[1], [*neg, *UINT[256:]], "string.char"], ["raise", "charRangeError"])
-    r(["call", argc[1], PTR, "string.char"], ["read", 3, "wideChar"])
-    r(["wideChar", ["longBits", "wideNumber"], DATA, DATA], ["raise", "charRangeError"])
+    converters = ["string.char", "utf8.char"]
+    r(
+        ["call", argc[1], STRINGLIKE, "string.char"],
+        ["call", argc[1], 3, "math.tointeger", "checkedChar"],
+    )
+    r(["call", argc[1], VAL, converters], ["raise", "charRangeError"])
+    # Mixed-width arguments take the same checked conversion as individual
+    # calls. Large final arguments already arrive as a private snapshot.
+    for i, c in enumerate(argc[2:], 2):
+        r(
+            ["call", c, *[VAL] * i, converters],
+            [
+                "collectPack",
+                "nil",
+                ZERO,
+                *[(j, slots) for j in range(3, i + 3)],
+                "charArgs",
+                UINT[i],
+                i + 3,
+            ],
+        )
     r(["call", argc[3], STRINGLIKE, PTR, STRINGLIKE, "string.rep"], ["read", 4, "wideRep"])
     r(["wideRep", "longBits", PTR, DATA], ["read", 3, "boundHigh", "repWide"])
     r(["clamped", neg, "repWide"], ["got", EMPTY])
@@ -235,3 +280,29 @@ def wide_repetition(m, register, promote):
     move(["copyTail", PTR, D, STRINGLIKE], ["new", "repetition", 3, 4, "copyJoin", 2])
     r(["copyJoin", PTR, PTR], ["new", "pair", 2, 3, "got"])
     r(["wideRep", "longBits", PTR, DATA, STRINGLIKE], ["read", 3, "boundHigh", "repWide"])
+
+
+def char_results(m, register, promote):
+    r = m.rule
+    argc = COUNT
+    last = len(RESULTS) - 1
+    converters = ["string.char", "utf8.char"]
+    inc = rename(UINT[:-1], UINT[1:])
+    move = reorder(m, *register("target", DATA), promote)
+    move(["got", PTR, "spillByte", UINT, UINT], ["saveByte", 4, 5, UINT[last + 1], 2])
+    r(["got", UINT[:256], "checkedChar"], ["got", (2, rename(UINT[:256], SINGLE))])
+    r(["got", VAL, "checkedChar"], ["raise", "charRangeError"])
+    move(["got", PTR, "charArgs", UINT, converters], ["charRun", ONE, 4, 2, EMPTY, 5])
+    run = [UINT, UINT, PTR, STRINGLIKE, converters]
+    move(["charRun", *run], ["indexed", 2, 4, "charItem", *range(2, 7)])
+    move(["got", VAL, "charItem", *run], ["call", argc[1], 2, 8, "charPiece", *range(4, 9)])
+    r(["raise", VAL, "charPiece", *run], ["raise", 2])
+    move(["got", STRINGLIKE, "charPiece", *run], ["new", "pair", 2, 7, "charLink", 4, 5, 6, 8])
+    move(
+        ["charLink", PTR, UINT, UINT, PTR, converters], ["compare", 3, 4, "charDone", 2, 3, 4, 5, 6]
+    )
+    r(["sameValue", "charDone", PTR, UINT, UINT, PTR, converters], ["got", 3])
+    move(
+        ["different", "charDone", PTR, UINT[:-1], UINT, PTR, converters],
+        ["charRun", (4, inc), 5, 6, 3, 7],
+    )

@@ -182,7 +182,31 @@ def output(m, proj, copy, drop, register, promote):
         if g not in lex.IDENTIFIERS
     }
     r(["print", list(static)], [(2, static)])
-    stored = {t: "src." + t for t in LIT} | {t: "spell." + t for t in lex.IDENTIFIERS}
+    # The scanner numbers literal headers monotonically. A cursor can
+    # tag one ahead of execution, but its source position is unchanged.
+    # Select a page with the GDEF filter, then address its column in
+    # source order. The temporary selector is consumed before reading.
+    width = 8
+    cols = lex.bank("literalOffset", width)
+
+    def headers(items):
+        return [prefix + t for prefix in ("src.", "peek.") for t in items]
+
+    literals = headers(LIT)
+    place = a.change({src: [src, "letter"] for src in literals})
+    clear = a.change({c: [] for c in cols})
+    page = a.classified(
+        [
+            (["H", col, *[literals] * (i + 1)], [(i + 2, place), (1, clear)])
+            for i, col in enumerate(cols)
+        ]
+    )
+    assert page
+    for start in range(0, len(LIT), width):
+        group = LIT[start : start + width]
+        begin = a.lookup(6, [page], visible=["H", *cols, *headers(group)])
+        r(["print", group], ["letters", (2, rename(group, cols[: len(group)]))], after=[begin])
+    stored = {t: "spell." + t for t in lex.IDENTIFIERS}
     place_letter = a.change({src: [src, "letter"] for src in stored.values()})
     for lit, src in stored.items():
         begin = a.context([(["H", list(stored.values())], [(1, place_letter)])], visible=["H", src])

@@ -107,8 +107,17 @@ def utf8(m, text, read_text):
             "encodeRune",
         ],
     )
-    r(["call", COUNT[1], PTR, "utf8.char"], ["read", 3, "encodeNumber"])
-    r(["encodeNumber", "wideNumber", PTR, PTR], ["unpackWord", 3, 4, "encodeRune"])
+    r(["call", COUNT[1], PTR, "utf8.char"], ["read", 3, "encodeNumber", 3])
+    r(
+        ["call", COUNT[1], STRING, "utf8.char"],
+        ["call", COUNT[1], 3, "math.tointeger", "checkedRune"],
+    )
+    r(["encodeNumber", "wideNumber", PTR, PTR, PTR], ["unpackWord", 3, 4, "encodeRune"])
+    r(["encodeNumber", "longBits", DATA, DATA, PTR], ["raise", "charRangeError"])
+    r(
+        ["encodeNumber", DATA, DATA, DATA, PTR],
+        ["call", COUNT[1], 5, "math.tointeger", "checkedRune"],
+    )
     cont = rename(D, SINGLE[128:192])
     # RFC 3629 covers the first four lengths with scalar value constraints.
     # Lua also accepts extended encodings in lax mode.
@@ -123,8 +132,8 @@ def utf8(m, text, read_text):
                 "charsDone",
             ],
         )
-    r(["call", COUNT[1], SIGNED[: -len(UINT)], "utf8.char"], ["raise", "nil"])
-    r(["digits", *[D] * 6, "encodeRune"], ["raise", "nil"])
+    r(["call", COUNT[1], SIGNED[: -len(UINT)], "utf8.char"], ["raise", "charRangeError"])
+    r(["digits", *[D] * 6, "encodeRune"], ["raise", "charRangeError"])
     for args, mode in [
         ([], "strict"),
         ([O], "strict"),
@@ -136,6 +145,9 @@ def utf8(m, text, read_text):
             ["call", COUNT[1 + len(args)], *args, S, "utf8.codepoint"],
             ["print", 3 + len(args), text["close"], "runeHead", mode],
         )
+    from runes import scan
+
+    scan(m, text, read_text)
     # Drain to the end of the string after the first character.
     r(["runeHead"], ["firstByte", "?"], after=read_text)
     r(
@@ -166,16 +178,19 @@ def utf8(m, text, read_text):
             after=read_text if i > 1 else (),
         )
         r(["rune" + str(i), "close"], ["shortRune"])
-    r(["firstByte", "close", ["strict", "lax"]], ["raise", "nil"])
-    r(["firstByte", BYTES, ["strict", "lax"]], ["discardRune", "raise", "nil"])
+    r(["firstByte", "close", ["strict", "lax"]], ["raise", "utfInvalid"])
+    r(["firstByte", BYTES, ["strict", "lax"]], ["discardRune", "raise", "utfInvalid"])
     for i in range(1, 6):
         r(["rune" + str(i), BYTES], ["discardBadRune"])
     r(["shortRune", D], ["shortRune"])
-    r(["shortRune", ["strict", "lax"], ["width" + str(n) for n in range(2, 7)]], ["raise", "nil"])
+    r(
+        ["shortRune", ["strict", "lax"], ["width" + str(n) for n in range(2, 7)]],
+        ["raise", "utfInvalid"],
+    )
     r(["discardBadRune", D], ["discardBadRune"])
     r(
         ["discardBadRune", ["strict", "lax"], ["width" + str(n) for n in range(2, 7)]],
-        ["discardRune", "raise", "nil"],
+        ["discardRune", "raise", "utfInvalid"],
     )
     for i, minimum in [(3, 32), (4, 16), (5, 8), (6, 4)]:
         r(
@@ -188,15 +203,31 @@ def utf8(m, text, read_text):
                 ["strict", "lax"],
                 "width" + str(i),
             ],
-            ["discardRune", "raise", "nil"],
+            ["discardRune", "raise", "utfInvalid"],
         )
     r(
         ["runeResult", D, D[32:], D[13], Z, Z, Z, "strict", "width3"],
-        ["discardRune", "raise", "nil"],
+        ["discardRune", "raise", "utfInvalid"],
     )
-    r(["runeResult", D, D, D[16:], D[4], Z, Z, "strict", "width4"], ["discardRune", "raise", "nil"])
-    r(["runeResult", D, D, D, D[5:], Z, Z, "strict", "width4"], ["discardRune", "raise", "nil"])
+    r(
+        ["runeResult", D, D, D[16:], D[4], Z, Z, "strict", "width4"],
+        ["discardRune", "raise", "utfInvalid"],
+    )
+    r(
+        ["runeResult", D, D, D, D[5:], Z, Z, "strict", "width4"],
+        ["discardRune", "raise", "utfInvalid"],
+    )
     widths = ["width" + str(n) for n in range(2, 7)]
+    # Counting still validates every byte, but needs no heap object
+    # for the decoded scalar.
+    r(
+        ["runeResult", *[D] * 6, ["strict", "lax"], widths, "runeRange", UINT, UINT, "utf8.len"],
+        ["got", Z, "decodedPoint", (9, rename(widths, UINT[2:7])), 11, 12, "utf8.len"],
+    )
+    r(
+        ["runeResult", *[D] * 6, ["strict", "lax"], widths, "runeRange"],
+        ["packWord", *range(2, 8), "decodedPoint", (9, rename(widths, UINT[2:7]))],
+    )
     r(
         ["runeResult", *[D] * 6, ["strict", "lax"], widths],
         ["discardRune", "packWord", *range(2, 8)],

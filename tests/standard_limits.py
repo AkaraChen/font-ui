@@ -28,6 +28,7 @@ def measure(font, output):
         ("strings:404-409", excerpt("strings", 404, 409), [0, 8192, 16384, 32768, 65536]),
         ("strings:404", excerpt("strings", 404, 404), [0, 65536]),
         ("nextvar", ALL.with_name("nextvar.lua").read_bytes(), [0, 16384]),
+        ("utf8", ALL.with_name("utf8.lua").read_bytes(), [0, 262144]),
         ("dashboard-data", b"".join(script.splitlines(keepends=True)[:50]), [0, 8192]),
         ("dashboard", script, [0, 8192, 16384, 32768]),
     ]:

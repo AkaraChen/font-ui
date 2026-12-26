@@ -15,7 +15,9 @@ def loops(m, look, take, jump, remove, env, getenv, register, promote):
     restart = jump(WHILE)
     next_index = rename(SIGNED[:-1], SIGNED[1:])
     save_name, get_name = register("loopName", NAMES)
-    save_outer, get_outer = register("outer", ENV)
+    # The loop prologue consumes its scratch pointer before entering the body.
+    # No table extension is live while these binding rewrites run.
+    save_outer, get_outer = register("previous", ENV)
     # The loop item is always consumed by this same rewrite. Transfer it
     # first so other reads cannot encounter an outstanding bus mark.
     save_value, get_value = register("target", VAL)
@@ -151,7 +153,8 @@ def loops(m, look, take, jump, remove, env, getenv, register, promote):
     look(["got", "next", "loopFunction"], ["nextSequence"])
     look(["iterator", modes], ["openIterator", 2], [take])
     look(["iterator", "next"], ["nextSequence"], [take])
-    r(["iterator", "string.gmatch"], ["expr", "iterValue"])
+    r(["iterator", ["string.gmatch", "utf8.codes"]], ["expr", "iterValue"])
+    r(["got", ["string.gmatch", "utf8.codes"], "loopFunction"], ["got", 2, "iterValue"])
     r(["got", PTR, "loopFunction"], ["got", 2, "iterValue"])
     r(["post", BODY, PTR, "iterValue"], ["call", COUNT[0], 3, "yieldFn", 3], [take])
     r(["got", VAL, "yieldFn"], ["received", COUNT[1], 2, "yieldFn"])

@@ -121,11 +121,15 @@ BUILTINS = [
     "utf8.char",
     "utf8.len",
     "utf8.codepoint",
+    "utf8.offset",
+    "utf8.codes",
     "ipairs",
     "pairs",
     "next",
     "math.type",
     "math.tointeger",
+    "UTF8Iterator",
+    "UTF8IteratorLax",
 ]
 # First-class global functions and module members use ordinary lexical
 # bindings. Keep the callable and the identifier in distinct alphabets.
@@ -355,10 +359,16 @@ QUERY = bank("query", 128)
 
 def lex(a):
     # Standard PostScript names don't consume custom format-2 indices.
-    # Reserve H (the engine head) and n (the table length key).
-    raw = {
-        c: c if c.isascii() and c.isalpha() and c not in "Hn" else f"u{ord(c):04X}" for c in CHARS
-    }
+    # Reserve machine states H, n and divide, and leave punctuation alone.
+    from fontTools.agl import UV2AGL
+    from fontTools.ttLib.standardGlyphOrder import standardGlyphOrder
+
+    latin = set(standardGlyphOrder) - {"H", "n", "divide"}
+    raw = {}
+    for c in CHARS:
+        name = UV2AGL.get(ord(c))
+        use = name in latin and (c.isalpha() or ord(c) >= 160)
+        raw[c] = name if use else f"u{ord(c):04X}"
     a.cmap.update({ord(c): g for c, g in raw.items()})
     a.cmap[SEP] = "events"
     a.cmap.update({SEP + 1 + i: g for i, g in enumerate(QUERY)})

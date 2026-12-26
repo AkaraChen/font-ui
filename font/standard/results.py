@@ -557,7 +557,7 @@ def sparse_results(m, look, take, env, getenv, getcaller, register, remove, pop,
     move = reorder(m, *register("target", DATA), promote)
     n = [*SIGNED, *PTR]
     block = [n, PTR]
-    done = ["packWide", "spread", "wideExit", "arrayWide", "wideRest", "wideCall"]
+    done = ["packWide", "spread", "wideExit", "arrayWide", "wideRest", "wideCall", "wideChars"]
     r(["snapshot", *block], ["prepend", 2, 3, "spread", COUNT[0]])
     for i, c in enumerate(COUNT):
         move(
@@ -708,6 +708,19 @@ def sparse_results(m, look, take, env, getenv, getcaller, register, remove, pop,
         ],
     )
     move(["got", VAL, "foldItem", VAL, *fold], ["call", COUNT[2], 2, 4, 8, "foldRange", 5, 6, 7, 8])
+    converters = ["string.char", "utf8.char"]
+    r(
+        ["restArgs", "rp", U, PTR, COUNT[0], converters],
+        ["charRun", U[1], 3, 4, "emptyString", 6],
+        [take],
+    )
+    for i, c in enumerate(COUNT[1:], 1):
+        r(
+            ["restArgs", "rp", *block, c, *[VAL] * i, converters],
+            ["prepend", 3, 4, "wideChars", c, *range(6, i + 7)],
+            [take],
+        )
+    r(["wideResult", "wideChars", U, PTR], ["charRun", U[1], 3, 4, "emptyString"])
     r(["restArgs", "rp", *block, COUNT[0], "table.pack"], ["got", 4], [take])
     for i, c in enumerate(COUNT[1:], 1):
         r(

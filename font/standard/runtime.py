@@ -128,6 +128,7 @@ DATA = [
     "packWide",
     "wideRest",
     "wideCall",
+    "wideChars",
     "spread",
     "wideExit",
     "arrayWide",
@@ -609,7 +610,7 @@ def runtime(m):
     # before the same bank becomes the live set for the graph walk.
     save_roots, restore_roots = [], []
     masks = []
-    for prefix in ("", "env.", "caller.", "arg.", "outer.", "previous.", "active.", "library."):
+    for prefix in ("", "env.", "caller.", "arg.", "previous.", "active.", "library."):
         mask = "savedRoot." + prefix
         masks.append(mask)
         m.hide(mask)
@@ -756,6 +757,7 @@ def runtime(m):
         "converted",
         "foldText",
         "moreChars",
+        "charLink",
         "partAdded",
         "lowerTriple",
         "upperTriple",
@@ -774,6 +776,7 @@ def runtime(m):
         "upFrame",
         "delimiterUnit",
         "newIterator",
+        "newLoop",
         "modfPart",
         "subJoin",
         "subJoined",
@@ -1203,6 +1206,14 @@ def runtime(m):
     from formatting import formatting
 
     formatting(m, register, promote)
+    from runes import codes, intervals, offsets
+
+    intervals(m, register, promote)
+    offsets(m, register, promote)
+    codes(m, register, promote, look, take)
+    from strings import char_results
+
+    char_results(m, register, promote)
     from meta import meta
 
     meta(m, register, promote, remove, pop, env, getenv, getcaller)
