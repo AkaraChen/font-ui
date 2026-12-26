@@ -4,7 +4,6 @@ the terminator. Keep literal bytes beside the program for later copying."""
 import itertools
 from string import ascii_letters, digits
 
-from controls import PROPERTIES
 from machine import bank, rename
 from ot import seq
 
@@ -22,6 +21,60 @@ FIELDS = ["padding", "gap", "radius", "fill", "onClick", "label"]
 STYLES = ["body", "medium", "large", "small", "muted", "title"]
 COLORS = ["tint", "panel", "paper", "shade"]
 # Keep the original display banks and their ordinal wire IDs as prefixes.
+# Additional constructor fields. Position determines the display-list wire ID.
+PROPERTIES = [
+    "port",
+    "slot",
+    "px",
+    "py",
+    "wide",
+    "high",
+    "grow",
+    "stretch",
+    "grid",
+    "outline",
+    "shadow",
+    "icon",
+    "minWidth",
+    "maxWidth",
+    "above",
+    "below",
+    "viewport",
+    "inset",
+    "channel",
+    "initial",
+    "listen",
+    "toggle",
+    "choose",
+    "push",
+    "pop",
+    "all",
+    "visible",
+    "hidden",
+    "active",
+    "inactive",
+    "item",
+    "source",
+    "column",
+    "summary",
+    "series",
+    "axis",
+    "stroke",
+    "swatch",
+    "labelFrom",
+    "dataKey",
+    "tag",
+    "align",
+    "bind",
+    "rowFill",
+    "breakAt",
+    "cap",
+    "selectBy",
+    "divisor",
+    "shift",
+    "curve",
+    "guides",
+]
 FIELDS += PROPERTIES
 STYLES += ["brand", "inverse", "badge"]
 COLORS += ["ink", "border", "accent", "graphite", "silver", "mutedPaint"]
