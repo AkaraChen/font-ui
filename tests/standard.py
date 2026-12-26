@@ -127,6 +127,7 @@ def matrix():
         "COLR",
         "CPAL",
         "GDEF",
+        "GPOS",
         "GSUB",
         "OS/2",
         "cmap",

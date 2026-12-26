@@ -94,6 +94,9 @@ def display(a):
     from strip import strip
 
     strip(a, OUT, add)
+    from native import native
+
+    native(a, OUT, add)
 
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "shaper"))
@@ -176,6 +179,9 @@ def glyphs(a, add):
         (1, 2, 0),
         (2, 2, 1),
     ]
+    from native import tiles
+
+    tiles(a, OUT, add, cells, ui, COLORS)
     rules = []
     for i, (x, y, part) in enumerate(cells):
         slot = f"placement{i}"

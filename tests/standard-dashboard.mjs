@@ -1,3 +1,4 @@
+import { instrument, audit, fonts, controls } from './standard-dashboard-audit.mjs'
 import { recovery } from './standard-dashboard-recovery.mjs'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
@@ -14,8 +15,8 @@ const assets = [
   'app.txt',
   'Standard.ttf',
   'app.mjs',
-  'worker.mjs',
-  'layout.mjs',
+  'text.mjs',
+  'decode.mjs',
   'port.mjs',
   'modules.mjs',
   'flow.mjs',
@@ -24,6 +25,8 @@ const assets = [
 const disk = (f) => readFileSync('dist/standard-dashboard/' + f)
 const hash = (data) => createHash('sha256').update(data).digest('hex')
 const streams = JSON.parse(readFileSync(dir + 'streams.json'))
+for (const file of assets.filter(f => /\.(mjs|html)$/.test(f)))
+  assert.doesNotMatch(disk(file).toString(), /canvas|webassembly|bitmap|webgl|webgpu|<svg|new Worker/i)
 const server = createServer((req, res) => {
   const name = req.url.slice(1) || 'index.html'
   if (!assets.includes(name)) return res.writeHead(404).end()
@@ -85,21 +88,7 @@ async function exercise(width, dpr) {
   context.on('response', (r) => responses.push(r))
   context.on('requestfailed', (r) => errors.push(r.url()))
   page.on('pageerror', (e) => errors.push(e.message))
-  await page.addInitScript(() => {
-    window.seen = []
-    window.Worker = class extends Worker {
-      constructor(...args) {
-        super(...args)
-        this.addEventListener('message', ({ data: { bitmap, ...d } }) => {
-          if (d.pending) {
-            window.loading = performance.now()
-            return
-          }
-          seen.push({ ...d, pixels: bitmap && [bitmap.width, bitmap.height], at: performance.now() })
-        })
-      }
-    }
-  })
+  await instrument(page)
   let frame,
     count = 0
   async function wait(name, expected = 1, fail = false, start = 0) {
@@ -124,13 +113,13 @@ async function exercise(width, dpr) {
     const f = after.frame
     report.frames.push({ name, ms: Math.round(after.now - start), scroll: after.scroll, ...f })
     if (fail) {
-      assert.ok(f.error && !f.pixels)
+      assert.ok(f.error && !f.length)
       return
     }
     assert.ok(!f.error, f.error)
     assert.equal(after.width, f.width)
     assert.equal(f.width, page.viewportSize().width)
-    assert.deepEqual(f.pixels, [f.width * dpr, f.height * dpr])
+    assert.equal(f.length, await page.evaluate(() => document.querySelector("main").firstChild.length))
     assert.equal(new Set(keyList(f)).size, f.targets.length)
     for (const array of [f.targets, f.runs]) {
       for (const [i, a] of array.entries()) {
@@ -194,21 +183,29 @@ async function exercise(width, dpr) {
     }, value)
     await wait(name, 1, fail, start)
   }
-  const ready = page.waitForEvent('worker')
   const fontResponse = await observeFont(page, url + 'Standard.ttf', disk('Standard.ttf').length)
   await page.goto(url)
-  const worker = await ready
   await wait('initial')
   report.loading = await page.evaluate(() => window.loading)
   assert.ok(report.loading < frame.at)
-  report.wasm = [
-    await page.evaluate(() => typeof WebAssembly),
-    await worker.evaluate(() => typeof WebAssembly)
-  ]
-  assert.deepEqual(report.wasm, ['undefined', 'undefined'])
-  assert.equal(await worker.evaluate(() => typeof document), 'undefined')
-  assert.equal(await page.locator('canvas').count(), 1)
-  assert.equal(await page.locator('body *:not(canvas,script)').count(), 0)
+  report.fonts = await fonts(page)
+  assert.equal(report.fonts.length, 1)
+  assert.ok(report.fonts[0].isCustomFont)
+  assert.equal(report.fonts[0].familyName, 'Standard Lua UI')
+  const traces = await page.evaluate(() => probes)
+  assert.equal(traces.filter(t => !t.event).length, modules.size + 1)
+  for (const entry of traces) {
+    const id = entry.source === disk('loading.lua').toString() ? 'loading' :
+      [...modules].find(([, v]) => v === entry.source)?.[0]
+    assert.ok(id)
+    assert.equal(entry.start, 129)
+    assert.equal(entry.end, 130)
+    assert.deepEqual(entry.marks, streams[id + ':' + entry.event], id)
+  }
+  if (!mobile) {
+    writeFileSync(dir + 'initial.json', JSON.stringify(traces, null, 2))
+    writeFileSync(dir + 'display.txt', await page.evaluate(() => document.querySelector('main').textContent))
+  }
   for (const response of responses) {
     const file = response.url().slice(url.length) || 'index.html'
     assert.ok(assets.includes(file), file)
@@ -244,52 +241,6 @@ async function exercise(width, dpr) {
     'Supporting documentation'
   ])
     has(frame, s)
-  // Observe the actual native glyph measurements without replacing any data.
-  await worker.evaluate(() => {
-    const p = OffscreenCanvasRenderingContext2D.prototype
-    const fill = p.fillText,
-      read = p.getImageData
-    self.probes = []
-    self.queries = new Map()
-    self.widths = new Map()
-    let active
-    const measure = p.measureText
-    p.measureText = function (s, ...args) {
-      const result = measure.call(this, s, ...args)
-      if (s.length && s.charCodeAt(0) >= 0xea00 && s.charCodeAt(0) < 0xee00) widths.set(s, result.width)
-      return result
-    }
-    p.fillText = function (s, ...args) {
-      active = undefined
-      if (s.startsWith('\ue800')) {
-        const input = s.split('\ue810')[0]
-        if (!queries.has(input)) {
-          active = {}
-          queries.set(input, active)
-        }
-      }
-      if (s.includes('\u0100'))
-        probes.push({
-          input: s.split('\u0100')[0].replaceAll('\u01a0', '\n'),
-          event: s.split('\u0100')[1].split('\u01b1')[0]
-        })
-      return fill.call(this, s, ...args)
-    }
-    p.getImageData = function (...args) {
-      const image = read.call(this, ...args)
-      const probe = active || probes.at(-1)
-      if (probe && !probe.marks) {
-        probe.marks = []
-        for (let x = 2; x < image.width; x += 2) {
-          let y = 0
-          while (y < image.height && image.data[(y * image.width + x) * 4 + 3] < 128) y++
-          if (image.height - y === 129) break
-          probe.marks.push(image.height - y - 1)
-        }
-      }
-      return image
-    }
-  })
   const before = count
   if (a.y === b.y) await page.mouse.click((a.x + a.w + b.x) / 2, a.y + 20)
   else await page.touchscreen.tap(a.x + 10, (a.y + a.h + b.y) / 2)
@@ -297,13 +248,13 @@ async function exercise(width, dpr) {
   assert.equal(count, before + 1)
   has(frame, '-3.8%$1,111.11Revenue dipped slightlyNovember vs. October')
   has(frame, '-20%1,234')
-  const probes = await worker.evaluate(() => self.probes)
+  const probes = await page.evaluate(n => self.probes.slice(n), traces.length)
   assert.deepEqual(
     probes.map((p) => p.event),
     ['A', 'Y']
   )
   for (const p of probes) {
-    const name = [...modules].find(([, v]) => v === p.input)?.[0]
+    const name = [...modules].find(([, v]) => v === p.source)?.[0]
     assert.ok(name)
     assert.deepEqual(p.marks, streams[name + ':' + p.event])
   }
@@ -339,6 +290,11 @@ async function exercise(width, dpr) {
   }
   preserved()
   await capture('two')
+  await page.evaluate(() => scrollTo(0, document.documentElement.scrollHeight))
+  const bottom = await page.evaluate(() => scrollY + innerHeight)
+  assert.equal(bottom, frame.height)
+  await page.screenshot({path:dir + width + '-footer.png'})
+  await page.evaluate(() => scrollTo(0, 0))
   if (mobile) {
     await resize(320, 844)
     preserved()
@@ -429,9 +385,9 @@ async function exercise(width, dpr) {
     const start = await clock()
     await page.evaluate(
       (points) => {
-        const canvas = document.querySelector('canvas')
+        const mount = document.querySelector('main')
         for (const { x, y } of points)
-          canvas.dispatchEvent(new MouseEvent('click', { clientX: x + 8, clientY: y + 8 }))
+          mount.dispatchEvent(new MouseEvent('click', { clientX: x + 8, clientY: y + 8 }))
       },
       [...'230A'].map((k) => find(frame, k))
     )
@@ -491,14 +447,22 @@ async function exercise(width, dpr) {
     // independent HarfBuzz runs, not merely their final presentation.
     const expected = JSON.parse(readFileSync(dir + 'operations.json'))
     const advances = JSON.parse(readFileSync(dir + 'advances.json'))
-    const data = await worker.evaluate(() => ({
+    const data = await page.evaluate(() => ({
       queries: Object.fromEntries(queries),
       widths: Object.fromEntries(widths)
     }))
     report.operations = {}
     for (const [name, op] of Object.entries(expected)) {
       if (!op.browser) continue
-      const observed = data.queries[op.input]?.marks
+      let observed = data.queries[op.input]?.marks
+      if (op.pad) {
+        observed = []
+        for (let j = 0; j < 64; j++) {
+          const page = data.queries['\ue800' + op.input[1] + String.fromCharCode(0xf380 + j) + '\ue801'].marks
+          observed.push(...page)
+          if (page.length < 64) break
+        }
+      }
       assert.deepEqual(observed, op.ot.output, name)
       report.operations[name] = { input: op.input, output: observed }
     }
@@ -511,23 +475,20 @@ async function exercise(width, dpr) {
     has(frame, '8,592')
     await paste(readFileSync('standard/app.lua', 'utf8'), 'counter')
     for (const k of 'ABA') await tap(k)
-    const counter = await worker.evaluate(() => self.probes.at(-1))
+    const counter = await page.evaluate(() => self.probes.at(-1))
     assert.deepEqual(counter.marks, streams['counter:ABA'])
+    assert.deepEqual(frame.targets.map(t => t.label), ['Stars 2', 'Votes 5'])
     await capture('counter')
-    report.deleted = await worker.evaluate(
-      async ([control, src]) => {
-        const bytes = Uint8Array.from(atob(control), (c) => c.charCodeAt(0))
-        self.fonts.add(await new FontFace('Control', bytes).load())
-        const ctx = new OffscreenCanvas(2, 2).getContext('2d')
-        ctx.font = '64px Control'
-        ctx.textRendering = 'geometricPrecision'
-        return ctx.measureText(src.replaceAll('\n', '\u01a0') + '\u0100Y\u01b1' + '\u01b0'.repeat(16384))
-          .width
-      },
-      [readFileSync(dir + 'control.ttf', 'base64'), probes.at(-1).input]
-    )
-    assert.equal(report.deleted, 0)
+    const actual = await page.evaluate(() => ({
+      probes, queries: [...queries.values()], advances: Object.fromEntries(widths)
+    }))
+    writeFileSync(dir + 'native.json', JSON.stringify(actual))
+    await key('e')
+    report.controls = await controls(page, dir)
+    has(frame, 'Total Revenue')
+    has(frame, '0 of 10 selected')
   }
+  report.audit = await audit(page)
   report.offlineRequests = requests.length - loaded
   assert.equal(report.offlineRequests, 0)
   assert.deepEqual(errors, [])

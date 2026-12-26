@@ -1,20 +1,121 @@
-// The browser lends one surface, the viewport and input. Only the worker
-// owns the layout. Resolve clicks against the exact presented frame.
-const canvas = document.querySelector('canvas')
-const ui = new Worker('./worker.mjs', { type: 'module' })
-const source = async file => {
+import { load } from './modules.mjs'
+import { flow } from './flow.mjs'
+import { mount, node } from './port.mjs'
+
+const source = async (file) => {
   const response = await fetch(file)
   if (!response.ok) throw new Error(file)
   return response.text()
 }
-const [program, loading] = await Promise.all([source('./app.txt'), source('./loading.lua')])
-const output = canvas.getContext('bitmaprenderer')
-// While a narrower layout is shaping, keep the old pixels at their
-// original scale and origin. Otherwise mobile browsers zoom the page out
-// to fit the old surface, changing the viewport again during reflow.
-canvas.style.maxWidth = '100%'
-canvas.style.objectFit = 'cover'
-canvas.style.objectPosition = 'left top'
+const [example, loading, face] = await Promise.all([
+  source('./app.txt'),
+  source('./loading.lua'),
+  new FontFace('Standard', 'url(./Standard.ttf)').load()
+])
+document.fonts.add(face)
+let app, state, view, frame, focus, keyboard
+let generation = 0,
+  revision = 0
+const emit = (detail) => dispatchEvent(new CustomEvent('presentation', { detail }))
+
+// Before returning to the browser always restore the last valid string.
+// The mount keeps its extent while the same node is borrowed by Range.
+let content = ''
+function restore() {
+  if (node.data !== content) node.data = content
+}
+
+function present(result, info) {
+  const { content: text, ...meta } = result
+  content = text
+  mount.style.width = meta.width + 'px'
+  mount.style.height = meta.height + 'px'
+  restore()
+  const { reveal } = info
+  if (reveal) {
+    const y = mount.getBoundingClientRect().top + reveal.y
+    if (y < 0 || y + reveal.height > innerHeight) scrollBy(0, y - (innerHeight - reveal.height) / 2)
+  }
+  emit({ ...meta, ...info, length: text.length })
+}
+
+function commit(next, proposed, viewport, key, show, reset = false) {
+  const model = next.project(proposed)
+  const changed = reset || model.route !== frame?.route
+  const result = flow(model, viewport, !changed && show && key)
+  // A queued click may cross several navigations, even a round trip.
+  // Keep the capability only while the same target remains visible.
+  for (const t of result.targets) {
+    const old = !reset && frame?.targets.find((prev) => prev.key === t.key)
+    t.generation = old ? old.generation : ++generation
+  }
+  const target = result.targets.find((t) => t.key === key)
+  app = next
+  view = viewport
+  state = proposed
+  frame = { ...result, route: model.route }
+  focus = changed ? undefined : target?.key
+  keyboard = !!(focus && show)
+  const reveal = changed ? { y: 0, height: 1 } : keyboard && { y: target.y, height: target.h }
+  present(frame, { focus, reveal, revision: current })
+}
+
+let current
+async function process(data) {
+  current = data.revision
+  try {
+    if (data.type === 'start') {
+      view = data
+      const pending = await load(loading)
+      present(flow(pending.project(pending.initial), view), { pending: true })
+    }
+    if (data.repeat) return
+    const k = data.key
+    if (data.type === 'start' || data.type === 'apply' || k === 'e') {
+      let last = 0
+      const next = await load(data.program || example, async () => {
+        if (performance.now() - last < 240) return
+        restore()
+        await new Promise((resolve) => setTimeout(resolve, 0))
+        last = performance.now()
+      })
+      return commit(next, next.initial, view, undefined, false, true)
+    }
+    if (!frame) return
+    if (data.type === 'resize') {
+      if (view.width === data.width && view.height === data.height && view.scale === data.scale) return
+      return commit(app, state, data, focus, keyboard)
+    }
+    if (data.type === 'blur' || k === 'Escape') {
+      if (focus) return commit(app, state, view)
+      return
+    }
+    if (k === 'r') return commit(app, app.initial, view, undefined, false, true)
+    const { targets } = frame
+    if (k === 'Tab' && targets.length) {
+      let i = targets.findIndex((t) => t.key === focus)
+      if (i < 0 && data.shift) i = 0
+      const next = targets[(i + (data.shift ? -1 : 1) + targets.length) % targets.length]
+      return commit(app, state, view, next.key, true)
+    }
+    const click = data.type === 'click'
+    if (!click && !['Enter', ' '].includes(k)) return
+    const key = click ? data.hit?.key : focus
+    if (!targets.some((t) => t.key === key && (!click || t.generation === data.hit.generation))) {
+      if (keyboard) commit(app, state, view)
+      else focus = undefined
+      return
+    }
+    commit(app, app.step(state, key), view, key, !click)
+  } catch (e) {
+    console.warn(e.message)
+    restore()
+    emit({ error: e.message, revision: current })
+  } finally {
+    restore()
+  }
+}
+
 // Keep a scrollbar gutter once it appears until the next viewport change.
 // Otherwise a breakpoint could alternate between a short and a tall frame.
 let viewportWidth, viewportHeight, available
@@ -25,60 +126,46 @@ function size() {
     available = innerWidth
   }
   available = Math.min(available, document.documentElement.clientWidth || innerWidth)
-  // The inline baseline gap can change when moving between displays.
-  const inset = Math.max(0, document.body.offsetHeight - canvas.offsetHeight)
-  return { width: available, height: Math.max(1, innerHeight - inset), scale: devicePixelRatio }
+  return { width: available, height: innerHeight, scale: devicePixelRatio }
 }
-let targets = [], revision = 0, viewport = size(), deferred
-ui.onmessage = ({ data }) => {
-  if (data.error) console.warn(data.error)
-  // The worker serializes all inputs. A paste can invalidate presentation
-  // while an earlier navigation, focus change or resize is still in flight.
-  // Retain exactly the latest committed presentation until the new revision
-  // succeeds or rejects. An error never rolls the worker's state back.
-  if (data.bitmap) {
-    if (!data.reveal && deferred?.reveal?.y === 0) data.reveal = deferred.reveal
-    deferred?.bitmap.close()
-    deferred = data
-  }
-  if (data.revision !== revision || !deferred) return
-  const { bitmap, width, height, reveal, targets:next } = deferred
-  deferred = undefined
-  if (next) targets = next
-  // Swap the native pixels, logical extent and scroll position in one task.
-  // An independently composited canvas could still show the previous page
-  // when its scroll position changes.
-  if (bitmap) {
-    canvas.style.width = width + 'px'
-    canvas.style.height = height + 'px'
-    if (canvas.width !== bitmap.width) canvas.width = bitmap.width
-    if (canvas.height !== bitmap.height) canvas.height = bitmap.height
-    output.transferFromImageBitmap(bitmap)
-  } else if (bitmap === null) output.transferFromImageBitmap(null)
-  if (reveal) {
-    const y = canvas.getBoundingClientRect().top + reveal.y
-    if (y < 0 || y + reveal.height > innerHeight) scrollBy(0, y - (innerHeight - reveal.height) / 2)
-  }
+
+// Bind coordinates at event time. Process the resulting capabilities in
+// order, including events queued while a new program is still loading.
+const queue = []
+function enqueue(data) {
+  queue.push(data)
+  if (queue.length === 1)
+    setTimeout(async () => {
+      while (queue.length) {
+        await process(queue[0])
+        queue.shift()
+      }
+    }, 0)
 }
-ui.postMessage({ type: 'start', revision, program, loading, ...viewport })
+let viewport = size()
+enqueue({ type: 'start', revision, ...viewport })
 const send = (type, fields) => {
   if (type === 'resize' || type === 'click' || type === 'key') {
     const next = size()
     if (next.width !== viewport.width || next.height !== viewport.height || next.scale !== viewport.scale) {
-      targets = []
       viewport = next
-      ui.postMessage({ type: 'resize', revision:++revision, ...viewport })
+      enqueue({ type: 'resize', revision: ++revision, ...viewport })
     }
     if (type === 'resize') return
   }
   if (type === 'apply' || (!fields?.repeat && ['r', 'e'].includes(fields?.key))) revision++
   if (type === 'click') {
-    fields.hit = targets.findLast(t => fields.x >= t.x && fields.x < t.x + t.w &&
-      fields.y >= t.y && fields.y < t.y + t.h)
+    fields.hit =
+      view?.width === viewport.width &&
+      view?.height === viewport.height &&
+      view?.scale === viewport.scale &&
+      frame?.targets.findLast(
+        (t) => fields.x >= t.x && fields.x < t.x + t.w && fields.y >= t.y && fields.y < t.y + t.h
+      )
   }
-  ui.postMessage({ type, revision, ...fields })
+  enqueue({ type, revision, ...fields })
 }
-canvas.onclick = e => send('click', { x: e.offsetX, y: e.offsetY })
+mount.onclick = (e) => send('click', { x: e.offsetX, y: e.offsetY })
 addEventListener('blur', () => send('blur'))
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) send('blur')
@@ -96,12 +183,12 @@ requestAnimationFrame(function watchDensity() {
 })
 // A native scrollbar can change the usable width without a window resize.
 new ResizeObserver(() => send('resize')).observe(document.documentElement)
-addEventListener('keydown', e => {
+addEventListener('keydown', (e) => {
   if (e.altKey || e.ctrlKey || e.metaKey) return
   if (['Tab', 'Enter', ' ', 'Escape'].includes(e.key)) e.preventDefault()
   send('key', { key: e.key, shift: e.shiftKey, repeat: e.repeat })
 })
-addEventListener('paste', e => {
+addEventListener('paste', (e) => {
   const program = e.clipboardData.getData('text/plain')
   if (program) send('apply', { program })
 })

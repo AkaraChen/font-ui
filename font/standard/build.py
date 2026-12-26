@@ -47,6 +47,7 @@ def build(*, passes=256, out=Path("dist/standard")):
     fb.setupCPAL([[tuple(v / 255 for v in bytes.fromhex(c[1:].ljust(8, "f"))) for c in palette]])
     fb.setupCOLR({g: [(g, palette.index(c))] for g, c in a.colors.items()}, version=0)
     a.install(fb.font)
+    fb.font["GPOS"] = a.gpos
     fb.font["head"].created = fb.font["head"].modified = 3800000000
     fb.font.recalcTimestamp = False
     out.mkdir(parents=True, exist_ok=True)

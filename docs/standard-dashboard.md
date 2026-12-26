@@ -1,4 +1,4 @@
-# 用标准 OpenType 运行 Dashboard
+# 用一个原生文本节点运行 Dashboard
 
 ## 打开与操作
 
@@ -10,7 +10,7 @@ bash standard/dashboard/build.sh
 python3 -m http.server 8192 --bind 127.0.0.1 --directory dist/standard-dashboard
 ```
 
-用 Chromium 打开 <http://127.0.0.1:8192/>。要主动禁用 WebAssembly，可用 `--js-flags=--jitless` 启动 Chromium。等待加载文字消失，随后可以断网操作。直接打开本地文件无法加载模块 Worker。
+用 Chromium 打开 <http://127.0.0.1:8192/>。要主动禁用 WebAssembly，可用 `--js-flags=--jitless` 启动 Chromium。等待加载文字消失，随后可以断网操作。请通过 HTTP 打开，模块、Lua 和字体都使用相对地址。新页面只有一个 main 和一个显示文字的 Text，CSP 禁用 Worker。新路径全程不调用 Canvas、离屏图形接口或 Wasm。独立计数器的旧入口和旧测试保留在 standard/ 下。
 
 - 依次点击收入、新客户、收入，核对收入回到 $1,250.00，新客户仍为 1,543。右上日历把四卡统一切到上期，再点击恢复本期。
 - 选择 7 天，核对 Dec 25 – Dec 31、桌面 2,025、手机 1,629。在 Documents 勾选前两行。表头半选，此时再点表头会全选，再点一次清空。
@@ -28,19 +28,37 @@ python3 -m http.server 8192 --bind 127.0.0.1 --directory dist/standard-dashboard
 ## 执行和显示
 
 1. [通用字体](standard.md)每次执行一个完整的多行 Lua chunk。一次使用一个独立的有界环境。[Metric](../standard/dashboard/lua/cards/metric.lua)、[Document](../standard/dashboard/lua/docs/row.lua)、分组、快捷入口等复用源码。组件使用函数、局部绑定和闭包。对照 [4189 源码](../shaper/browser/site/dashboard.lua)，这里把单文件重构为多个可独立求值的片段，保留四卡两期、92 天、十行记录及十个入口。大于 127 的原始读数和尺寸可以用十进制文本表示。
-2. `port` 注册同名片段，`slot` 按原顺序挂载。频道的 `listen` 给出事件键。命中时 Worker 将键送入处理模块，由字体执行 Action 并返回频道和变更。第二次[标准排版](../font/standard/strip.py)用前一状态和变更完成单选、单项/整组切换、压栈去重或返回。状态仅存在内存中。宿主回填各频道、匹配可见性和空/半/全选状态。订阅 `bind` 的模块在激活时收到 Y，执行其 Lua 回调。相同输入的排版结果只在当前程序内缓存。粘贴替换会清空缓存。
-3. Canvas 不公开字形列表。原计数器仍使用七项加载端口。Dashboard 用可选的 U+01B1 请求整条记录，GSUB 把完整的 out 序列变成等宽、不同墨迹高度的字形。Worker 在独立测量缓冲中用 fillText 和只读 getImageData 测量字高。130、129 是起止高度，中间的 1–128 对应 0–127。没有完整标记就拒绝该帧。Canvas 的换行别名与原版一致。16,384 个 U+01B0 由第一个 lookup 删除，只提供排版工作预算。
-4. [通用布局](../standard/dashboard/flow.mjs)分配尺寸、网格、换行和命中矩形。主线程接收输入、跟踪视口、匹配已呈交的命中区域和交换位图。Worker 在提交前复核目标的持续有效性。消失过的键即使随后再次出现，也不会接收旧点击。新版本还在执行时，主线程保留最近一次成功但尚未呈交的结果。新程序失败就呈交这份位图及其命中和滚动信息，新程序成功则关闭暂存位图。
+2. `port` 注册同名片段，`slot` 按原顺序挂载。频道的 `listen` 给出事件键。命中时宿主将键送入处理模块，由字体执行 Action 并返回频道和变更。第二次[标准排版](../font/standard/strip.py)用前一状态和变更完成单选、单项/整组切换、压栈去重或返回。状态仅存在内存中。宿主回填各频道、匹配可见性和空/半/全选状态。订阅 `bind` 的模块在激活时收到 Y，执行其 Lua 回调。相同输入的排版结果只在当前程序内缓存。粘贴替换会清空缓存。
+3. [回读端口](../standard/dashboard/port.mjs)把原文、事件及控制码写入同一个 Text，用 Range 测量独立的前缀字符。每次回到浏览器事件循环之前都会把节点恢复成已提交的显示串。[应用入口](../standard/dashboard/app.mjs)在首次执行和替换程序时分批让出主线程。解析失败时保留上一次成功的文字、命中区、滚动位置及焦点。有效程序仅在排版完成后提交。
+4. [通用布局](../standard/dashboard/flow.mjs)接收视口及字体输出的边界条件、布局记录、图标号、事件键与标签。JS 按约束分配尺寸、网格、换行和命中矩形。坐标在宿主侧与已显示的矩形比较。事件按输入顺序处理，提交时检查目标代次。中途消失的键即使再次出现，也不会接收旧点击。切换路由时同步把文字和滚动位置切到新页。
 5. 侧栏会压缩可用宽度，滚动条还可能占用额外空间。[标题栏](../standard/dashboard/lua/header.lua)在可用宽度小于 275 时省略分隔线。[图例](../standard/dashboard/lua/graph/legend.lua)在内宽小于 240 时上下排列标签与数值。两个判断均使用通用排版约束。
+
+### 从原文到显示串
+
+实际输入可在浏览器 DevTools 中给 [port.mjs](../standard/dashboard/port.mjs) 的 `node.data` 赋值处加断点，也可以在验收文件 `native.json` 中检查。用 `document.querySelector('main').firstChild.data` 读取当前提交的文字。以 64 CSS px 排 1024 UPM 的 TTF，1 字体单位等于 1/16 CSS px。
+
+| 阶段 | 送进 Text 的内容 | 读出的结果 |
+| --- | --- | --- |
+| Lua | U+01B2 × 320，原文，U+0100，事件串，U+01B0 × 16,384 | 宽度 129 开始，1 至 128 减一得到七位输出，130 结束 |
+| 状态、行选择、商、格式化 | U+E811 × 130，U+E800，操作码及操作数，U+E801 | 相同的起止符、索引或字符 |
+| 图表参数和外观 | 66 或 74 个 U+E811，U+E800，选择码，U+E801，256 个 U+E813 | 每页 64 个参数字节，或至多九组边约束和字形地址 |
+| 自然宽度和合计 | 字母、图标或 U+EA00 加单项量的字符序列 | Range 直接读 hmtx 累计推进量 |
+| 呈交 | 每个字形之前带定位码，所有记录首尾相接，无换行 | GPOS 二维偏移与 COLR/CPAL 彩色轮廓 |
+
+换行、回车、制表、纵向制表和换页按顺序一对一传成 U+01A0–01A4，避免 HTML 分行。保留空格，用 `white-space:pre` 和 `text-rendering:geometricPrecision`。首个查找删除预算字符 U+01B0 和 U+E813。GSUB 计算产生的许多字形共享一个源簇，Range 无法直接逐一访问。[字体](../font/standard/native.py)让前缀的每个原字符轮流取走一个输出标记，保留各自的簇和独立推进量。容量不足时可增加前缀直至 4096 格，缺首尾标记或精度异常会拒绝整帧。实际可用长度仍受浏览器排版预算限制。
+
+用 U+E811 探测私用区请求，避免与拉丁字符分属不同的排版段。完整曲线表有 2574 个字节，一次读取在 Chromium 上会截断。U+F380 加页号向同一张表请求小段。外观先送 U+E580 加参数，再送 U+E700 加颜色序号，返回四条边、三字节地址和固定尺寸标志。相对远边的约束以 64 为起点。
+
+[显示串生成](../standard/dashboard/text.mjs)只调度通用图元。以横纵坐标各加 8 为起点，负向余量留给焦点框。U+F800 编码两个方向的 1024 px 块，U+F340 编码 1/16 px 横向和 1/4 px 纵向小数，U+F440、U+F640 编码 32 px 步长。以上四组为零时可省略。U+F400 和 U+F600 总是给出各自低五位，随后是实际字形字符。GPOS 通过 GDEF 过滤各轴的标记，PairPos 叠加位移，链式 SinglePos 抵消带定位码的文字和图标的自然推进量。整串共用 50 px 的基线，不为控件设置 CSS。底色和边框按四的幂拼接，圆角用 1–16 px 的象限字形，曲线由原有斜边、填充条及渐变字形组成。字库生成只读通用规则、Geist 及图标轮廓，不依赖 Lua 文件。
 
 ### 分段排版的数据与造型
 
-[Lua 数据源](../standard/dashboard/lua/docs/sources.lua)通过 `source` 引用上一个片段，`selectBy` 指定操作。Worker 按列号绑定字体已经输出的字段。通用[记录规则](../font/standard/records.py)用 GSUB 把操作名、行号及操作数变成要挂载的行号序列。排版器只按返回的顺序装配行。
+[Lua 数据源](../standard/dashboard/lua/docs/sources.lua)通过 `source` 引用上一个片段，`selectBy` 指定操作。宿主按列号绑定字体已经输出的字段。通用[记录规则](../font/standard/records.py)用 GSUB 把操作名、行号及操作数变成要挂载的行号序列。排版器只按返回的顺序装配行。
 
 - `tail` 比较末端序号与 Lua 的 `cap`。`first`、`last` 取首尾。`equal`、`except` 比较逐字节配对的文本。`member` 判断键是否属于回填的频道。筛选、状态徽标、分组、选中汇总均使用这一协议。
 - `column` 的每个数字引用一个列，0 表示单位推进量。合计取对应度量字形串的排版宽度。[访问量片段](../standard/dashboard/lua/graph/reductions.lua)指定 `column="23"`，即测量第 2、3 列的堆叠。`highest` 按 12 个二进制位从高到低淘汰较小者，再取首个并列项。峰值数字、日期和坐标轴共用同一个返回行。
 - `divisor` 选择分母的度量列。`shift` 指定分子十进制移位。商来自字体内的[十进制标尺](../font/standard/ruler.py)。`summary` 指定 `number` 或 `percent`，千位分隔与百分号由字体输出。
-- [图表 Lua](../standard/dashboard/lua/graph/area.lua)选择高度、层、调色板、曲线和网格数。[字体造型表](../font/standard/plots.py)通过 GSUB 输出采样权重、斜率限制系数、边距、步距、网格字形、渐变序列及每个弦字形的垂直连接位置。曲线 1 为单调三次，2 为直线。[浏览器排版](../standard/dashboard/series.mjs)把测量值按这些权重定位，对齐最近连接点，缩放并呈交原生文字。没有路径绘制、像素写入、叠加控件或旧引擎回退。
+- [图表 Lua](../standard/dashboard/lua/graph/area.lua)选择高度、层、调色板、曲线和网格数。[字体造型表](../font/standard/plots.py)通过 GSUB 输出采样权重、斜率限制系数、边距、步距、网格字形、渐变序列及每个弦字形的垂直连接位置。曲线 1 为单调三次，2 为直线。[浏览器排版](../standard/dashboard/series.mjs)把测量值按这些权重定位，对齐最近连接点，用固定尺寸的字形拼接并呈交原生文字。没有路径绘制、像素写入、叠加控件或旧引擎回退。
 
 只改 Lua 即可验证下列变化。将 Dec 31 的桌面访问量从 355 改成 755，30 天最忙日从 Dec 17 的 821 变为 Dec 31 的 1,016。把 [filter.lua](../standard/dashboard/lua/docs/filter.lua) 的排除条件从 Done 改成 In progress，Projects 过滤后应保留 Table of contents 并隐藏 Cover page。把 `curve=1, guides=5` 换为 `curve=2, guides=3` 可以切换到直线和三根网格线。
 
@@ -53,6 +71,19 @@ npx playwright install chromium
 node tests/standard-dashboard.mjs
 ```
 
-最后一条也接受一个以斜杠结尾的实页 URL。结果保存在 `test-results/standard-dashboard/`，包括原文、字形簇和推进量、删除 GSUB 对照、字体哈希、网络清单、触摸点、视口、截图与双帧延迟。其中 `operations.json` 保存独立 ot 的输入、字形、行号及删除 GSUB 对照，`advances.json` 保存度量字形推进量。浏览器回放时从原生 fillText 与 getImageData 的实际数据核对结果，另测带滚动条的 320 像素视口、切页和重排中的错误粘贴，输出 `recovery.json`。原计数器仍按 [standard.md](standard.md) 复测。两组 CI 独立运行。
+浏览器命令也可追加一个以斜杠结尾的实页 URL。最后再执行以下命令，把记录的真实输入交给普通 HarfBuzz 的 `ot` shaper，逐簇核对每项读数和全部 GPOS 坐标。
 
-保留标准 Lua 子集的词法、数值和调用边界。原始单文件 Dashboard 仍需要旧实现。新应用有 98 个模块，独立堆之间通过显示记录和状态频道组合。首次排版需逐个执行，后续首次激活一批项目仍会有明显等待。每次批量测量至多 4,094 个符号，单次投影至多 128 行，窗口上限 127，单项度量 0–1023，排名量 0–4095，整除结果限四位，事件键限大小写字母和数字。超出预算、无效源文、字体加载失败或系统缺少相关 Canvas 接口时无法完成排版。断网可继续操作当前页面，离线刷新需要另外的静态文件服务。
+```sh
+python3 tests/standard-dashboard-native.py
+```
+
+验收目录为 `test-results/standard-dashboard/`。
+
+- `browser.json` 记录 Chromium 版本、响应哈希、CDP 实际字体、输入点、状态、截图文件名和两次动画帧后的延迟。`recovery.json` 包含重排、滚动、切页时的错误粘贴和有效宽 305 px 的实测。
+- `initial.json` 和 `native.json` 保存原文、控制码、探测格数、预算字符数、回读结果与中间记录。`display.txt` 是初次呈交的完整文字。`operations.json`、`glyphs.json` 和 `advances.json` 是独立排版与删除 GSUB 对照。`replay.json`、`clusters.json`、`placements.json` 保存复算结果。
+- `boundaries.json` 复现混用脚本、长表和分页的差别。`controls.json` 记录关字体、去 GSUB、去 GPOS、去 COLR 时的首格宽度与实际字体。去 GSUB 后已排好的显示串仍能显示，此时新输入不再生成合法记录。去 GPOS 后回读仍可用，字形失去二维定位。
+- [浏览器拦截](../tests/standard-dashboard-audit.mjs)在导航前安装。新会话以 `--jitless` 禁用 WebAssembly，拦截画布和离屏对象的创建与方法，并在创建 Worker 时直接失败。每个动画帧核对原节点与最近提交的文字。另按 [standard.md](standard.md) 跑旧计数器回归。可从基线 `a29c15b` 单独构建原 Dashboard，用该版本的测试重放 4191。
+
+当前实测环境为 Linux 和 Playwright Chromium。手机为触摸与 DPR 模拟。未验证实体手机、其他浏览器、系统缩放与辅助技术。可见内容是私用区排版串，原生复制和读屏无法直接还原语义。此路径要求支持 Range、自定义字体、GSUB、GDEF、GPOS 和 COLR/CPAL。字体加载失败时无备用渲染器。冷启和换源会逐个运行 98 个 Lua 模块，首次激活多项仍会停顿。加载后断网可继续操作，离线刷新需另行提供静态文件。
+
+保留标准 Lua 子集的词法、数值和调用边界。原始单文件 Dashboard 仍需要旧实现。新应用有独立的模块堆，通过显示记录和状态频道组合。坐标范围为 [−8, 8184) CSS px。单次投影至多 128 行，窗口上限 127，单项度量 0–1023，排名量 0–4095，整除结果限四位，事件键限大小写字母和数字。

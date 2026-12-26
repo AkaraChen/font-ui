@@ -12,7 +12,7 @@ const dir = 'test-results/standard/'
 const read = file => JSON.parse(readFileSync(dir + file))
 const cases = Object.fromEntries(read('cases.json').map(c => [c.name, c]))
 const placements = read('placements.json')
-const files = ['index.html', 'app.mjs', 'worker.mjs', 'layout.mjs', 'Standard.ttf', 'app.lua']
+const files = ['index.html', 'app.mjs', 'worker.mjs', 'layout.mjs', 'decode.mjs', 'Standard.ttf', 'app.lua']
 const hash = bytes => createHash('sha256').update(bytes).digest('hex')
 const disk = file => readFileSync('dist/standard/' + file)
 const server = createServer((req, res) => {

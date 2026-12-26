@@ -1,4 +1,4 @@
-import { decode } from './layout.mjs'
+import { decode } from './decode.mjs'
 import { wire, measure, transition } from './port.mjs'
 
 // Scalar extensions of the shared flow stream (controls.py). The names
@@ -14,7 +14,7 @@ function property(node, id, value) {
   node[fields[id]] = value
 }
 
-export function load(bundle) {
+export async function load(bundle, pause) {
   const sources = new Map(), cache = new Map()
   function shape(id, events = '') {
     const k = id + '\x1f' + events
@@ -44,6 +44,7 @@ export function load(bundle) {
   }
   for (const id of ids.slice(1)) {
     const n = shape(id)
+    if (pause) await pause()
     if (n.listen) {
       for (const key of n.listen) {
         if (handlers.has(key)) throw Error('Duplicate event')
