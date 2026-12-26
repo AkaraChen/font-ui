@@ -22,11 +22,12 @@ jobs:
           bash standard/dashboard/build.sh
           cmp dist/standard/Standard.ttf dist/standard-dashboard/Standard.ttf
           python tests/standard-dashboard.py
-      - name: Navigate and edit offline with WebAssembly disabled
+      - name: Audit a single native node offline with Wasm and graphics APIs blocked
         run: |
           npm ci
           npx playwright install --with-deps chromium
           node tests/standard-dashboard.mjs
+          python tests/standard-dashboard-native.py
       - uses: actions/upload-artifact@v4
         if: always()
         with:

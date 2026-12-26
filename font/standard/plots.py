@@ -55,10 +55,27 @@ def profiles(a, out):
 
     def publish(base, rows):
         mapping = {}
+        pages = []
+        rows = list(rows)
+        select = a.change({f"profile.{base}.{i}": "paged" for i in range(len(rows))})
         for i, row in enumerate(rows):
             key = f"profile.{base}.{i}"
             a.cmap[base + i] = key
-            mapping[key] = [out[n] for n in row]
+            mapping[key] = values = [out[n] for n in row]
+            # Bound the distance each cell scans. Reuse the same page
+            # selectors for all profiles, including the empty end page.
+            chunks = {}
+            for j in range(len(values) // 64 + 1):
+                page = f"profile.page{j}"
+                a.cmap[0xF380 + j] = page
+                chunks[page] = values[64 * j : 64 * j + 64]
+            pages.append(
+                (
+                    [key, list(chunks)],
+                    [(0, select), (1, a.change(chunks))],
+                )
+            )
+        a.context(pages, repeat=1)
         a.change(mapping, repeat=1)
 
     def basis(linear):

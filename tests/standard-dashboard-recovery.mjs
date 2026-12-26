@@ -1,4 +1,5 @@
-// Verify the presented bitmap, not just the last message from the worker.
+// Check the text the browser actually painted, including interrupted input.
+import { instrument, audit } from './standard-dashboard-audit.mjs'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { writeFileSync } from 'node:fs'
@@ -10,16 +11,8 @@ export async function recovery(browser, url, dir) {
     const page = await chrome.newPage({ viewport: { width, height } })
     const record = { width, height, samples: [], requests: [] }
     cases.push(record)
+    await instrument(page)
     await page.addInitScript(() => {
-      window.seen = []
-      window.Worker = class extends Worker {
-        constructor(...args) {
-          super(...args)
-          this.addEventListener('message', ({ data: { bitmap, ...d } }) => {
-            if (!d.pending) seen.push(d)
-          })
-        }
-      }
       window.rejectNext = () => {
         const clipboardData = new DataTransfer()
         clipboardData.setData('text/plain', 'return function() return Row {')
@@ -60,7 +53,7 @@ export async function recovery(browser, url, dir) {
       const png = await page.screenshot({ fullPage: true, path: dir + file })
       const sample = await page.evaluate(() => ({
         scroll: scrollY,
-        width: document.querySelector('canvas').width,
+        width: document.querySelector('main').offsetWidth,
         doc: document.documentElement.scrollWidth,
         route: seen.findLast((f) => !f.error).route
       }))
@@ -73,6 +66,7 @@ export async function recovery(browser, url, dir) {
     async function close() {
       record.events = await page.evaluate(() => seen)
       assert.deepEqual(record.requests, [])
+      record.audit = await audit(page)
       await page.close()
     }
     return { page, target, latest, act, tap, shot, close }
@@ -151,7 +145,7 @@ export async function recovery(browser, url, dir) {
     assert.deepEqual(
       await page.evaluate(() => [
         document.documentElement.clientWidth,
-        document.querySelector('canvas').getBoundingClientRect().right,
+        document.querySelector('main').getBoundingClientRect().right,
         scrollX
       ]),
       [305, 305, 0]

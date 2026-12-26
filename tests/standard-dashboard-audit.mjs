@@ -1,0 +1,198 @@
+import assert from 'node:assert/strict'
+import { readFileSync, writeFileSync } from 'node:fs'
+
+// Install before navigation. Fail at the boundary of any new execution
+// realm, so a hidden/offscreen probe cannot run before a worker hook.
+export async function instrument(page) {
+  page.on('worker', (worker) => assert.fail('Unexpected worker ' + worker.url()))
+  await page.addInitScript(() => {
+    window.calls = []
+    function reject(name) {
+      calls.push(name)
+      throw Error('Forbidden ' + name)
+    }
+    for (const name of [
+      'Worker',
+      'SharedWorker',
+      'OffscreenCanvas',
+      'HTMLCanvasElement',
+      'CanvasRenderingContext2D',
+      'OffscreenCanvasRenderingContext2D'
+    ]) {
+      const cls = globalThis[name]
+      if (!cls) continue
+      globalThis[name] = new Proxy(cls, { construct: () => reject(name) })
+      for (const method of Object.getOwnPropertyNames(cls.prototype)) {
+        const d = Object.getOwnPropertyDescriptor(cls.prototype, method)
+        if (typeof d.value === 'function' && method !== 'constructor')
+          Object.defineProperty(cls.prototype, method, { ...d, value: () => reject(name + '.' + method) })
+      }
+    }
+    for (const [method, i] of [
+      ['createElement', 0],
+      ['createElementNS', 1]
+    ]) {
+      const original = Document.prototype[method]
+      Document.prototype[method] = function (...args) {
+        if (/(^|:)canvas$/i.test(args[i])) reject(method)
+        return original.apply(this, args)
+      }
+    }
+    if (typeof WebAssembly !== 'undefined') reject('WebAssembly available at load')
+    window.seen = []
+    window.probes = []
+    window.queries = new Map()
+    window.widths = new Map()
+    window.framesChecked = 0
+    let first,
+      presented = '',
+      record
+    addEventListener('presentation', ({ detail: d }) => {
+      const n = document.querySelector('main').firstChild
+      first ||= n
+      if (first !== n || n.nodeType !== Node.TEXT_NODE) reject('node replaced')
+      if (!d.error) presented = n.data
+      if (d.pending) window.loading = performance.now()
+      else seen.push({ ...structuredClone(d), at: performance.now() })
+    })
+    requestAnimationFrame(function check() {
+      if (first) {
+        if (first.data !== presented || !first.isConnected) reject('uncommitted text painted')
+        framesChecked++
+      }
+      requestAnimationFrame(check)
+    })
+    // Observe the actual DOM input and independent cluster advances.
+    // These hooks never supply or alter any input, result or metric.
+    const read = Range.prototype.getBoundingClientRect
+    Range.prototype.getBoundingClientRect = function () {
+      const rect = read.call(this)
+      const n = this.startContainer
+      if (n.parentElement?.localName !== 'main' || (first && n !== first)) reject('other measurement node')
+      if (this.startOffset === 0) {
+        const s = n.data
+        const payload = s.replace(/^[\u01b2\ue811]+/, '')
+        const input = payload.replace(/[\u01b0\ue813]+$/, '')
+        record = undefined
+        if (s.startsWith('\u01b2') || s.startsWith('\ue811')) {
+          record = { input, cells: s.length - payload.length, fuel: payload.length - input.length, marks: [] }
+          if (s.startsWith('\u01b2')) {
+            const [source, event] = input.split('\u0100')
+            record.source = source.replace(/[\u01a0-\u01a4]/g, (c) => '\n\r\t\v\f'[c.charCodeAt(0) - 0x1a0])
+            record.event = event
+            probes.push(record)
+          } else queries.set(input, record)
+        } else widths.set(s, rect.width)
+      }
+      if (record) {
+        if (!this.startOffset) record.start = rect.width
+        else if (rect.width === 130) record.end = rect.width
+        else record.marks.push(rect.width - 1)
+      }
+      return rect
+    }
+  })
+}
+
+export async function audit(page) {
+  const snapshot = await page.evaluate(() => ({
+    wasm: typeof WebAssembly,
+    calls,
+    framesChecked,
+    elements: [...document.body.querySelectorAll('*')].map((e) => e.tagName),
+    nodes: [...document.querySelector('main').childNodes].map((n) => n.nodeType)
+  }))
+  assert.equal(snapshot.wasm, 'undefined')
+  assert.deepEqual(snapshot.calls, [])
+  assert.deepEqual(snapshot.elements, ['MAIN'])
+  assert.deepEqual(snapshot.nodes, [3])
+  assert.ok(snapshot.framesChecked > 0)
+  assert.equal(page.workers().length, 0)
+  return snapshot
+}
+
+export async function fonts(page) {
+  const session = await page.context().newCDPSession(page)
+  await session.send('DOM.enable')
+  await session.send('CSS.enable')
+  const { root } = await session.send('DOM.getDocument')
+  const { nodeId } = await session.send('DOM.querySelector', { nodeId: root.nodeId, selector: 'main' })
+  const { fonts } = await session.send('CSS.getPlatformFontsForNode', { nodeId })
+  await session.detach()
+  return fonts
+}
+
+export async function controls(page, dir) {
+  const results = {}
+  // Minimal segmentation and length probes. Browser cutoffs can move.
+  // Only the framed, same-script run is a cross-version requirement.
+  const boundaries = await page.evaluate(() => {
+    const n = document.querySelector('main').firstChild,
+      frame = n.data,
+      r = new Range()
+    const sample = (prefix, size, payload) => {
+      n.data = prefix.repeat(size) + payload
+      const data = []
+      for (let i = 0; i < size; i++) {
+        r.setStart(n, i)
+        r.setEnd(n, i + 1)
+        const w = r.getBoundingClientRect().width
+        if (!w) break
+        data.push(w)
+        if (w === 130) break
+      }
+      return { cells: size, read: data.length, head: data.slice(0, 4), end: data.at(-1) }
+    }
+    const short = '\ue800\ue802\ue840\ue801'
+    const result = {
+      mixed: sample('\u01b2', 32, short),
+      same: sample('\ue811', 32, short),
+      unpaged: sample('\ue811', 2600, '\ue800\uf301\ue801' + '\ue813'.repeat(4096)),
+      page: sample('\ue811', 66, '\ue800\uf301\uf380\ue801' + '\ue813'.repeat(256)),
+      css: getComputedStyle(n.parentElement).whiteSpace
+    }
+    n.data = frame
+    return result
+  })
+  assert.deepEqual(boundaries.same.head, [129, 98, 130])
+  assert.equal(boundaries.page.end, 130)
+  assert.equal(boundaries.css, 'pre')
+  writeFileSync(dir + 'boundaries.json', JSON.stringify(boundaries, null, 2))
+  // Same real mount and input in all cases. Switch only the font.
+  for (const which of ['no-font', 'no-GSUB', 'no-GPOS', 'no-COLR']) {
+    const bytes = which === 'no-font' ? '' : readFileSync(dir + which + '.ttf', 'base64')
+    const first = await page.evaluate(
+      async ([name, bytes]) => {
+        const main = document.querySelector('main')
+        if (bytes)
+          document.fonts.add(
+            await new FontFace(
+              name,
+              Uint8Array.from(atob(bytes), (c) => c.charCodeAt(0))
+            ).load()
+          )
+        main.style.fontFamily = bytes ? name : 'monospace'
+        const n = main.firstChild,
+          frame = n.data,
+          r = new Range()
+        const { cells, input, fuel } = probes[0]
+        n.data = '\u01b2'.repeat(cells) + input + '\u01b0'.repeat(fuel)
+        r.setStart(n, 0)
+        r.setEnd(n, 1)
+        const width = r.getBoundingClientRect().width
+        n.data = frame
+        return width
+      },
+      [which, bytes]
+    )
+    results[which] = { first, fonts: await fonts(page) }
+    if (which === 'no-font' || which === 'no-GSUB') assert.notEqual(first, 129)
+    else assert.equal(first, 129)
+    await page.screenshot({ path: dir + which + '.png' })
+  }
+  writeFileSync(dir + 'controls.json', JSON.stringify(results, null, 2))
+  await page.evaluate(() => {
+    document.querySelector('main').style.fontFamily = 'Standard'
+  })
+  return results
+}
