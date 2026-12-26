@@ -1,21 +1,40 @@
 import { chromium, firefox, webkit } from 'playwright'
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { createServer } from 'node:http'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { PNG } from 'pngjs'
 import { instrument } from './standard-dashboard-audit.mjs'
 
-const url = process.argv[2] || 'http://127.0.0.1:8192/'
+const server = createServer((req, res) => {
+  const name = new URL(req.url, 'http://localhost').pathname.slice(1) || 'index.html'
+  if (!/^[\w.-]+\.(html|txt|mjs|lua|ttf)$/.test(name)) return res.writeHead(404).end()
+  res.setHeader('content-type', name.endsWith('html') ? 'text/html' :
+    name.endsWith('.mjs') ? 'text/javascript' : name.endsWith('.ttf') ? 'font/ttf' : 'text/plain')
+  try { res.end(readFileSync('dist/standard-dashboard/' + name)) }
+  catch { res.writeHead(404).end() }
+})
+if (!process.argv[2]) await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+const url = process.argv[2] || 'http://127.0.0.1:' + server.address().port + '/'
 const dir = process.env.SHOTS || 'test-results/paint'
 mkdirSync(dir, { recursive: true })
 const mobile = !!process.env.MOBILE
-const viewport = mobile ? { width: 393, height: 852 } : { width: 1448, height: 832 }
-const dpr = mobile ? 3 : 2
+const viewport = mobile ? { width: 393, height: 852 } : { width: 1447, height: 838 }
+const dpr = Number(process.env.DPR) || (mobile ? 3 : 2)
 async function exercise(name, type) {
   const options = type === chromium ? { args: ['--js-flags=--jitless'], channel: 'chromium' } : {}
   if (process.env.CHROME && type === chromium) {
     delete options.channel
     options.executablePath = process.env.CHROME
   }
+  if (process.env.WK && type === webkit) options.executablePath = process.env.WK
+  if (name === 'software') options.args.push('--disable-gpu')
+  if (name === 'chrome') options.channel = 'chrome'
   const browser = await type.launch(options)
+  if (type === chromium) {
+    const session = await browser.newBrowserCDPSession()
+    const {gpu} = await session.send('SystemInfo.getInfo')
+    console.log(name, gpu.auxAttributes.glRenderer, gpu.featureStatus.rasterization)
+    await session.detach()
+  }
   const report = { engine: name, version: browser.version(), viewport, dpr, log: [], captures: [] }
   console.log(name, browser.version())
   const page = await browser.newPage({ viewport, deviceScaleFactor: dpr,
@@ -80,16 +99,30 @@ async function exercise(name, type) {
     await capture('ready')
     await tap('A')
     await capture('clicked')
+    if (!mobile) {
+      await tap('A')
+      await tap('8')
+      await capture('acme')
+      await tap('A')
+      await capture('acme-clicked')
+    }
   } catch (e) {
     report.failure = e.message
+    console.log(name, e.message)
     await capture('failed')
   } finally {
-    Object.assign(report, await page.evaluate(() => ({...paint, calls, text: document.querySelector('main').textContent.slice(0,64),
-      targets: seen.at(-1)?.targets?.slice(0,3), framesChecked})))
+    Object.assign(report, await page.evaluate(() => ({...window.paint, calls: window.calls, text: document.querySelector('main')?.textContent.slice(0,64),
+      targets: window.seen?.at(-1)?.targets?.slice(0,3), framesChecked: window.framesChecked})))
     writeFileSync(dir+'/'+name+'.json', JSON.stringify(report,null,2))
     console.log(name, report.failure, report.log.slice(-4), report.cell, report.screens)
     await browser.close()
   }
 }
-await Promise.all(Object.entries({chromium,webkit,firefox}).filter(([name]) =>
-  !process.env.ENGINE || process.env.ENGINE === name).map(args => exercise(...args)))
+const engines = {chromium,webkit,firefox,software: chromium,chrome: chromium}
+const jobs = (process.env.ENGINE || 'chromium,webkit,firefox').split(',')
+const results = await Promise.allSettled(jobs.map(name => exercise(name, engines[name])))
+server.close()
+for (const result of results) if (result.status === 'rejected') {
+  console.error(result.reason)
+  process.exitCode = 1
+}
