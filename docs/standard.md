@@ -35,9 +35,12 @@ npm ci
 npx playwright install chromium
 node tests/standard.mjs
 node tests/standard-dashboard.mjs
+python3 tests/standard-dashboard-native.py
 ```
 
-[浏览器测试](../tests/standard.mjs)也可传入以斜杠结尾的静态预览 URL。它核对所有响应与本地文件，检查主线程和 Worker 的 WebAssembly 都为 undefined，加载后断网，再触摸、粘贴、旋转式改变宽度，记录测量和原生送字，比较独立字形。TTF 大于 Chromium 默认的单响应调试缓存时也要核对原件。[测试观测器](../tests/standard-font-response.mjs)在 Worker 的独立调试会话增大响应缓存，待会话启用后原样放行首次字体请求。测试从此会话读取浏览器实际收到的二进制响应，没有向 Worker 注入字体或另行下载。结果在 test-results/standard。CI 中 [Standard OpenType](../.github/workflows/standard.yml) 的通过条件包括复现官方入口的已知中断。
+[Dashboard 联调](../tests/standard-dashboard.mjs)在页面断网后，分别粘贴 #1337 原程序、当前条件版和只改条件的版本。每一步同时核对 Range 输入、事件序列、独立 ot 的输出、目标标签与可见文字。桌面点击和移动触摸都要求 isTrusted。ABA 后三份程序分别得到 2 / 5、0 / 5、2 / 5。后两份再按 B 分别得到 0 / 0、2 / 10。
+
+[浏览器测试](../tests/standard.mjs)也可传入以斜杠结尾的静态预览 URL。它核对所有响应与本地文件，检查主线程和 Worker 的 WebAssembly 都为 undefined，加载后断网，再触摸、粘贴、旋转式改变宽度，记录测量和原生送字，比较独立字形。TTF 大于 Chromium 默认的单响应调试缓存时也要核对原件。[测试观测器](../tests/standard-font-response.mjs)在 Worker 的独立调试会话增大响应缓存，待会话启用后原样放行首次字体请求。测试从此会话读取浏览器实际收到的二进制响应，没有向 Worker 注入字体或另行下载。结果在 test-results/standard。单节点 Dashboard 在页面会话读取原响应。另在 test-results/standard-dashboard/replay.json 核对浏览器实际使用的字形簇和 GPOS 坐标，去掉 GPOS 后定位偏移应全部为零。CI 中 [Standard OpenType](../.github/workflows/standard.yml) 的通过条件包括复现官方入口的已知中断。
 
 ## 官方用例与对照
 
@@ -62,7 +65,7 @@ node tests/standard-dashboard.mjs
 
 ## 验证边界
 
-- 当前调度为 256 × 128 次栈改写。896 个三元组地址，96 个普通标识符槽，每个至多 16 个字符，64 个函数位置，32 个 if 和 8 个 elseif 位置，32 个 for、12 个 repeat 和 8 个 while 位置，11 层保存的调用者，6 个实参，320 个普通字符串槽。标签耗尽后保留未编号的词元，避免从零开始复用已分配的目标。堆没有回收器。写入新表项、循环变量和闭包都会占用地址。递归、长循环或长输入可能先耗尽排版预算。普通 GSUB 的表头和子表偏移量是 16 位，生成器使用共享表头、ClassDef、分割的替换表以及 ExtensionSubst。
+- 当前调度为 256 × 128 次栈改写。896 个三元组地址，96 个普通标识符槽，每个至多 16 个字符，64 个函数位置，32 个 if 和 8 个 elseif 位置，32 个 for、12 个 repeat 和 8 个 while 位置，15 层保存的调用者，6 个实参，320 个普通字符串槽。标签耗尽后保留未编号的词元，避免从零开始复用已分配的目标。堆没有回收器。写入新表项、循环变量和闭包都会占用地址。递归、长循环或长输入可能先耗尽排版预算。普通 GSUB 的表头和子表偏移量是 16 位，生成器使用共享表头、ClassDef、分割的替换表以及 ExtensionSubst。
 - 已覆盖条件、短路、嵌套块、局部绑定、函数、可变参数、部分多返回、循环、部分标签跳转、表、部分元表及协程行为。字符串按字节比较，包括单独构造的字符串、拼接树和 NUL。测试通道把非 ASCII 原文逐字节映射到 cmap，保留多字节 UTF-8 字符在 Lua 字符串中的长度与偏移，传输后缀单独按码点映射。纯 ASCII 入口使用原始 UTF-8 缓冲区。浏览器输入仍为可打印 ASCII 及空白，单字符事件键限大小写字母和数字。属性顺序、Row、Column、Text、Space、Action、7 位 out 序列和 text_output 输出阶段保持兼容。
 - 直接数值主要覆盖 −1279 至 1279 的整数及部分三位小数。更大的十进制整数、十六进制和移位结果使用 11 个六位分组保存 64 位整数，最高分组保留四位。数值文本、分数、科学计数法、UTF-8、二进制字符串等仅覆盖部分操作。缺少完整 64 位算术、IEEE 浮点、类型转换、字符串模式、动态装载、元方法分派、协程栈与多个标准库。长括号识别 0 至 4 个等号。字段名与按内容拼出的键可以互访，内建名称、组件属性仍有保留拼写。词法、语法诊断及作用域检查均有边界。独立环境没有文件系统、进程、随机熵源、调试运行时或 Lua 测试专用 C 接口。每个涉及这些依赖的文件仍单独检查。
 - 通过条件为同一字体产生真实断言或输出。没有外部解释器、应用专属字形或 WebAssembly 回退。单次排版无法完成超大生成程序，例如 `big.lua` 中含 26 万余项的动态装载测试。
@@ -102,6 +105,9 @@ python3 tests/standard_limits.py --font dist/long/Standard.ttf --output limits-l
 
 
 ### 库、作用域和多值
+
+- [多个返回值](../font/standard/results.py)在被调用函数结束时保留实际个数。空 return 和自然结束返回零项，显式 nil 占一项。作为最后一个返回表达式时，调用的各项结果可以接到之前的值后面。递归合并的列表最多保存 12 项。表构造器检查分隔符后是否还有下一字段，保留末尾调用的所有结果。非末尾、括号和逻辑运算只取一个值。直接调用的实参数、赋值目标数和单条 return 的显式表达式个数仍有限制。
+- constructs.lua 第 133–146 行组合递归调用、分号和表构造，第 221–236 行检验多值在括号、and、or 中的调整。vararg.lua 第 82–101 行核对递归传参和缺参，另测第 152–159 行正负索引的 select。反例故意把被调整掉的第二项当作存在，或忽略结尾分号前的第二项，均须得到 assert.fail。
 
 - [模块规则](../font/standard/modules.py)用字符串内容查询已提供的库。string、math、table、utf8、coroutine 和 debug 各有独立身份，按需用普通表项构造。别名共享修改。debug 目前仅有部分元表操作。没有文件搜索器、外部装载器或通用 package 实现，未提供的模块留下 `unsupported.module`。同一个全局名可以被局部名称遮蔽。常用未发生绑定的内建调用保留紧凑词元，尚未完整处理所有动态重绑定。
 - `bwcoercion.lua` 原件共 1792 字节，负责安装六个字符串位运算元方法，自身没有断言。完整源文件的返回以及辅助对照分列记录。对照在原文前保存 assert 引用，后面执行运算并检查结果，其中故意改错的一项必须出现 `assert.fail`。所有对照都不计入原文覆盖。
