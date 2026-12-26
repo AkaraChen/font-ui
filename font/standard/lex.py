@@ -322,6 +322,10 @@ TOKENS = [
     "eof",
     "bad",
 ]
+# Quoted bytes, identifier comparison columns, and the VM's stored
+# values have disjoint lifetimes. Reuse their GIDs without changing
+# any visible glyph, input codepoint, or the final heap alphabet.
+SCAN_SPACE = ["heap." + v for v in [*SIGNED, *LIT, *NAMES]]
 EVENT = bank("event", len(KEYS))
 SOURCE = ["src." + s for s in TOKENS]
 PC = "cursor"
@@ -368,7 +372,7 @@ def lex(a):
         ]
     )
     once([([chars], [], [], [chars]), ([chars], [(0, stop)])])
-    change({"events": []})
+    change({"events": "frameRequest"})
     # Quoted and commented bytes must not participate in name recognition.
     other = [raw[c] for c in CHARS if c not in "\n\r"]
     rules = [
@@ -376,11 +380,16 @@ def lex(a):
         ([other], [(0, sub(other, "comment"))], ["comment"], []),
     ]
     quoted = {}
+    scratch = iter(SCAN_SPACE)
+
+    def quote_bytes(chars):
+        return [next(scratch) for _ in chars]
+
     printable = chars[:95] + chars[97:]
     newline = [raw["\n"], raw["\r"]]
     for i, c in enumerate("\"'"):
         q = raw[c]
-        letters = bank(f"quoted{i}.", len(printable))
+        letters = quote_bytes(printable)
         escaped = f"escape{i}"
         space = f"skipSpace{i}"
         quoted[space] = "longTrim"
@@ -420,7 +429,7 @@ def lex(a):
         stop = [raw["]"], *[raw["="]] * depth, raw["]"]]
         for comment in (True, False):
             tag = f"long{depth}.{int(comment)}"
-            letters = bank(tag + ".", len(chars)) if not comment else [tag + "Body"] * len(chars)
+            letters = quote_bytes(chars) if not comment else [tag + "Body"] * len(chars)
             group = [tag, *letters]
 
             def delimiter(seq, last):
@@ -1014,8 +1023,11 @@ def intern(a, alphabet):
     alphabet = [*digits, alphabet[-1]]
     size = len(alphabet)
     width = 2 * 80 + 1
-    ref = [bank(f"ref{i}.", size) for i in range(width)]
-    cand = [bank(f"other{i}.", size) for i in range(width)]
+    # own and compare consume the column markers on every pass.
+    scratch = SCAN_SPACE
+    assert len(scratch) >= 2 * width * size
+    columns = [scratch[i : i + size] for i in range(0, 2 * width * size, size)]
+    ref, cand = columns[:width], columns[width:]
     same, miss, valid = [bank(prefix, size) for prefix in ("same", "miss", "valid")]
     select = a.context(
         [([other], [], [[other, root]], []), ([other], [(0, a.change({other: root}))])],

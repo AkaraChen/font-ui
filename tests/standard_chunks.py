@@ -53,7 +53,7 @@ def matrix():
         name, data, passed, syntax=VALID, status=RETURNED, *, origin=None, branches=None, fuel=0
     ):
         data = data.encode() if isinstance(data, str) else data
-        value = shape(wire(data, "", fuel) if fuel else data, lua_bytes=len(data))
+        value = shape(wire(data, None, fuel) if fuel else data, lua_bytes=len(data))
         path = "chunks/" + name
         (ROOT / (path + ".lua")).write_bytes(data)
         dump(path + ".json", value)
@@ -80,6 +80,7 @@ def matrix():
                 **{k: v for k, v in value.items() if k not in ["glyphs", "output", "complete"]},
             }
         )
+        return value
 
     # The unmodified cases are deliberately independent of the file driver.
     for category, file, first, last, passed, branches in [
@@ -446,6 +447,36 @@ def matrix():
         status=FAILED,
         fuel=32768,
     )
+    # A plain chunk can return arbitrary references. No event port means
+    # no extra call, even if a table has a __call hook or a closure throws.
+    for name, body in [
+        ("decimal", "return 1e4+1"),
+        ("word", "return 0x10000"),
+        ("string", 'return "a" .. "bc"'),
+        ("table", "return {k=1}"),
+        ("thread", 'return coroutine.create(function() error("unexpected") end)'),
+        ("hook", 'return setmetatable({}, {__call=function() error("unexpected") end})'),
+        ("closure", 'return function() error("unexpected") end'),
+    ]:
+        check("chunk-return-" + name, body, 0)
+    check("chunk-return-padded", 'return function() error("unexpected") end', 0, fuel=8192)
+    for name, body, tail in [
+        ("nils", "return nil,2,nil", ["nil", "num2", "nil"]),
+        ("tail", "local function f()return 11,22,33 end return f()", ["num33", "num22", "num11"]),
+        (
+            "mixed",
+            "local function f()return 11,22,33 end return 1,f()",
+            ["num33", "num22", "num11", "num1"],
+        ),
+    ]:
+        tag = "chunk-return-" + name
+        data = check(tag, body, 0)
+        stream = [x for _, x, _ in data["glyphs"]]
+        start = stream.index("chunk.done") + 1
+        assert stream[start : start + len(tail) + 1] == ["argc" + str(len(tail)), *tail], (
+            name,
+            stream[start : start + 8],
+        )
     check("scientific-integral", "assert(1e4==10000 and 1e6+1==1000001)", 1, fuel=8192)
     check("ratio-compare", "assert(1/3==2/6 and 2/3~=1/3)", 1)
     check("wrong-ratio", "assert(1/3==1/2)", 0, status=FAILED)

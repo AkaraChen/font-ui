@@ -1133,7 +1133,15 @@ def runtime(m):
     r(["discard", ENV, VAL], ["restore", "?", 3], after=getcaller)
     r(["restore", ENV, VAL, "got"], [(2, env), "got", 3])
     r(["returnTo", "eof", VAL, "main"], ["unwind", 3, "main"])
-    r(["unwind", PTR, "main"], ["events", 2])
+    # A heap reference can be a string, a number, a table or even a
+    # callable object. Invoke it only when the input includes the event
+    # port. A bare chunk has no implicit call on its return value.
+    m.hide("frameRequest")
+    request = proj(
+        [(["H", "returnedRef", "frameRequest"], [(1, const(["returnedRef"], "events"))])]
+    )
+    r(["unwind", PTR, "main"], ["returnedRef", 2], after=[request])
+    r(["returnedRef", PTR], ["chunk.done", 2])
     r(["unwind", VAL, "main"], ["chunk.done", 2])
     # Handler lookup uses the key value, independently of presentation order.
     next_event = proj([(["H", EVENT], [(1, a.change(rename(EVENT, ["bus." + v for v in KEY])))])])

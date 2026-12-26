@@ -95,7 +95,9 @@ def dump(name, record):
 
 
 def wire(src, events, pad=0):
-    return src + ("\u0100" + events + "\u01b0" * pad).encode()
+    # A missing event port requests a plain chunk, even when padded.
+    port = "" if events is None else "\u0100" + events
+    return src + (port + "\u01b0" * pad).encode()
 
 
 def label_limits():
@@ -504,7 +506,7 @@ if __name__ == "__main__":
         # are transport code points, even when the Lua input is non-ASCII.
         source_size = len(program)
         if opts.events is not None or opts.pad:
-            program = wire(program, opts.events or "", opts.pad)
+            program = wire(program, opts.events, opts.pad)
         result = shape(program, lua_bytes=source_size)
         print(json.dumps(result))
         raise SystemExit(

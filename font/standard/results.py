@@ -106,6 +106,10 @@ def results(m, look, take, env, getenv, getcaller, register, remove, pop):
     for i, count in enumerate(RESULTS):
         tail = [VAL] * i
         pattern = ["exitList", count, *tail]
+        # Stack order is last result first. Keep the arity to distinguish
+        # a missing value from an explicit nil at either end.
+        if i:
+            r([*pattern, "main"], ["chunk.done", count, *range(3, 3 + i)])
         r([*pattern, "block", ENV], pattern[:2] + list(range(3, 3 + i)))
         r(
             [*pattern, "got"],

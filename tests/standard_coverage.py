@@ -1011,7 +1011,7 @@ def run_probe(case):
     (ROOT / "chunks" / (name + ".lua")).write_bytes(src)
     attempts = []
     for fuel in (0, 8192, 16384, 32768, 65536):
-        data = wire(src, "", fuel) if fuel else src
+        data = wire(src, None, fuel) if fuel else src
         try:
             d = shape(data, lua_bytes=len(src))
             break
