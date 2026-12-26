@@ -99,7 +99,7 @@ def syntax(m, look, take, remove, ops):
     r(["checkStmt", "eof", "main"], ["syntax.valid", "stmt", "main"], after=[remove, reset])
     from labels import JUMPS, LABELS
 
-    r(["checkStmt", [*LABELS, *JUMPS, "jumpOut"]], ["validate"], [take])
+    r(["checkStmt", [*LABELS, *JUMPS, "jumpOut", "jumpLocal"]], ["validate"], [take])
     r(["checkStmt", "semi"], ["validate"], [take])
     r(["checkStmt", ["if", *IF]], ["checkExpr", "condition"], [take])
     r(["checkStmt", alt, "inThen"], ["validate", "inElse"], [take])

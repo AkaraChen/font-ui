@@ -42,9 +42,45 @@ def resolve(a, names, tokens, once, change, sub):
     # Backtrack sequences are nearest-first. Identical spellings in an
     # outer block already in scope are not valid new label declarations.
     scopes = ["blockDo", "endDo", "then", "thenElse", *FI, *BODY, *NEXT, *ELSE, *FUN, *END]
+    # A complete intervening function with no jumps or labels cannot
+    # affect a jump in its enclosing function. Hide its scope markers
+    # only in this projection, then put the exact tokens back. Never
+    # resolve a jump into or out of a function using this simplification.
+    fn, finish = bank("jumpFn", len(FUN)), bank("jumpEnd", len(END))
+    once(
+        [([FUN, END], [(0, a.change(rename(FUN, fn))), (1, a.change(rename(END, finish)))])],
+        visible=[*FUN, *END, *branch, *LABELS, *last],
+    )
+    internal = [*scopes, "local", "global"]
+    hidden = ["jumpInner." + s for s in internal]
+    once(
+        [([internal], [(0, a.change(rename(internal, hidden)))], [fn], [])],
+        visible=[*fn, *finish, *internal],
+    )
+    # Each simple local crossed on a backward edge contributes exactly
+    # one environment cell. A list declaration needs a separate count.
+    single = "singleLocal"
+    once(
+        [
+            (["local", names, "comma"], []),
+            (["local", names, "lt"], []),
+            (["local", names], [(0, sub("local", single))]),
+        ],
+        visible=[*tokens, *branch, *last],
+    )
+    rewind = {
+        (exit, n): a.change(
+            {
+                go: [*(["jumpOut"] if exit else []), *(["jumpLocal"] * n), dst]
+                for go, dst in zip(branch, JUMPS)
+            }
+        )
+        for exit in (False, True)
+        for n in range(1, 5)
+    }
     checks = []
     for go, label, end in zip(branch, LABELS, last):
-        visible = [go, label, end, *scopes, "local", "global", "eof"]
+        visible = [go, label, end, *scopes, single, "local", "global", "eof"]
         tests = []
         for dest in (label, end):
             for mark in (label, end):
@@ -61,6 +97,18 @@ def resolve(a, names, tokens, once, change, sub):
                     ([go], [(0, invalid)], ["endDo", dest], []),
                 ]
             )
+        for n in range(1, 5):
+            decls = [single] * n
+            tests.extend(
+                [
+                    ([go], [(0, rewind[False, n])], [*decls, label], []),
+                    ([go], [(0, invalid)], [], [*decls, label]),
+                    ([go], [(0, local)], [], [*decls, end]),
+                    ([go], [(0, invalid)], [], ["endDo", *decls, label]),
+                ]
+            )
+            for opening in ["then", "thenElse", "blockDo"]:
+                tests.append(([go], [(0, rewind[True, n])], [opening, *decls, label], []))
         for decl in ["local", "global"]:
             tests.extend(
                 [([go], [(0, invalid)], [], [decl, label]), ([go], [(0, local)], [], [decl, end])]
@@ -72,4 +120,11 @@ def resolve(a, names, tokens, once, change, sub):
         [(["boot", "badLabel"], [(0, sub("boot", "syntax.error.label"))])],
         visible=["boot", "badLabel"],
     )
-    change(rename(last, LABELS) | dict.fromkeys(branch, "unresolvedGoto"))
+    change(
+        rename(last, LABELS)
+        | dict.fromkeys(branch, "unresolvedGoto")
+        | rename(fn, FUN)
+        | rename(finish, END)
+        | rename(hidden, internal)
+        | {single: "local"}
+    )

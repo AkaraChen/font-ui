@@ -39,6 +39,11 @@ SPECIAL = ["rxAny", "rxEnd", *TESTS]
 CAPTURES = ["rxOpen", "rxClose", "rxPosition"]
 ERRORS = {
     "noErrorObject": "<no error object>",
+    "zeroModError": "attempt to perform 'n%0'",
+    "missingValueError": "value expected",
+    "zeroDivideError": "attempt to divide by zero",
+    "getLoopError": "'__index' chain too long; possible loop",
+    "setLoopError": "'__newindex' chain too long; possible loop",
     **DIAGNOSTICS,
     "subInvalid": "invalid use of '%' in replacement string",
     "subTableError": "invalid replacement value (a table)",

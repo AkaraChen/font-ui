@@ -51,10 +51,10 @@ def display(a):
     req = bank("request", len(QUERY))
     # Duplicate registrations invalidate the entire frame, even before
     # the first input. Mark filtering compares each key independently.
-    for action in bank("action", len(KEY)):
-        a.context(
-            [([action, action], [(0, a.change({action: "duplicate"}))])], visible=[action], repeat=1
-        )
+    actions = bank("action", len(KEY))
+    invalidate = a.change(dict.fromkeys(actions, "duplicate"))
+    for action in actions:
+        a.context([([actions, actions], [(0, invalidate)])], visible=[action], repeat=1)
     a.context(
         [(["H", "halt"], [(0, a.change({"H": "complete"}))])],
         visible=["H", "halt", "duplicate"],
@@ -80,8 +80,9 @@ def display(a):
         repeat=1,
     )
     actions = []
+    select = a.change(dict.fromkeys(slots, "selected"))
     for q, s in zip(req, slots):
-        k = a.context([([q, s], [(1, a.change({s: "selected"}))])], visible=[q, s])
+        k = a.context([([req, slots], [(1, select)])], visible=[q, s])
         actions.append(([q], [(0, k)]))
     a.context(actions, repeat=1)
     a.context(

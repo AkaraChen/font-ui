@@ -19,19 +19,114 @@ from standard import FONT, ROOT, dump, sha, shape, wire
 # as regressions. They never receive credit for an expected interruption.
 # Remove an item from this set as soon as the real assertions succeed.
 OPEN_RANGES = [
+    (
+        "library",
+        "math",
+        16,
+        20,
+        3,
+        "integer precision from log, floor and a shift",
+        [(14, 14), (16, 20)],
+    ),
+    (
+        "language",
+        "math",
+        144,
+        154,
+        360,
+        "integer floor division in nested loops with subtype conversions",
+    ),
     ("language", "closure", 164, 181, 1, "closures across break and do with a math call"),
-    ("language", "closure", 196, 223, 10, "different captures after forward and backward jumps"),
     ("library", "closure", 239, 277, 20, "upvalue identity and joining"),
-    ("language", "math", 138, 139, 2, "multiplication wraparound", [(14, 14), (138, 139)]),
-    ("language", "math", 172, 182, 10, "floor division at integer bounds", [(14, 14), (172, 182)]),
     ("library", "events", 471, 498, 14, "metatables of primitive types", [(6, 6), (471, 498)]),
-    ("language", "events", 502, 504, 2, "recursive delegation must raise"),
     ("library", "pm", 125, 151, 11, "charset construction with 128 return values"),
     ("library", "pm", 213, 221, 2, "runtime loading from a replacement"),
     ("library", "pm", 262, 272, 4, "large repetitions and backtracking"),
     ("library", "pm", 422, 449, 206, "identity and reuse after substitution"),
 ]
 RANGES = [
+    ("language", "math", 705, 707, 3, "cancellation around the 23-bit boundary"),
+    (
+        "library",
+        "math",
+        109,
+        128,
+        9,
+        "modf values and result types",
+        [(14, 14), (44, 46), (84, 86), (109, 128)],
+    ),
+    ("library", "math", 722, 725, 4, "floor and ceil beyond the integer range"),
+    ("language", "math", 794, 796, 2, "implicit coercions do not change the variables"),
+    (
+        "language",
+        "math",
+        158,
+        159,
+        2,
+        "floating floor division and result types",
+        [(84, 86), (158, 159)],
+    ),
+    (
+        "language",
+        "math",
+        161,
+        170,
+        6,
+        "mixed floor division with variables",
+        [(84, 86), (161, 170)],
+    ),
+    (
+        "library",
+        "math",
+        782,
+        782,
+        1,
+        "large positive float vs integer maximum",
+        [(14, 14), (782, 782)],
+    ),
+    (
+        "library",
+        "math",
+        788,
+        788,
+        1,
+        "large negative float vs integer minimum",
+        [(14, 14), (788, 788)],
+    ),
+    ("library", "math", 748, 751, 4, "tointeger for strings, table and NaN"),
+    ("language", "closure", 196, 223, 10, "different captures after forward and backward jumps"),
+    ("language", "math", 138, 139, 2, "multiplication wraparound", [(14, 14), (138, 139)]),
+    ("language", "math", 172, 182, 10, "floor division at integer bounds", [(14, 14), (172, 182)]),
+    ("language", "goto", 124, 137, 3, "backward jump creates a fresh local"),
+    ("language", "goto", 140, 154, 1, "two labels inside a conditional"),
+    ("language", "goto", 156, 162, 0, "jump over a block of infinite loops"),
+    ("language", "math", 184, 184, 1, "division by negative one", [(14, 14), (184, 184)]),
+    (
+        "language",
+        "math",
+        630,
+        638,
+        8,
+        "integer remainders with signed limits",
+        [(14, 14), (84, 86), (630, 638)],
+    ),
+    ("library", "math", 774, 774, 1, "fmod rejects integer zero", [(64, 67), (774, 774)]),
+    ("library", "math", 778, 779, 2, "min and max need a value", [(64, 67), (778, 779)]),
+    *(
+        ("library", "math", a, b, n, topic, [(14, 14), (84, 86), (a, b)])
+        for a, b, n, topic in [
+            (124, 127, 2, "integer and fractional result types"),
+            (716, 718, 3, "rounding an integer at either bound"),
+            (720, 720, 1, "ceiling the lowest integer"),
+            (734, 734, 1, "tointeger lower bound"),
+            (736, 736, 1, "tointeger upper bound"),
+            (769, 772, 4, "fmod keeps the sign of the dividend"),
+            (780, 781, 2, "maximum of one or more arguments"),
+            (783, 787, 5, "integer maximum and decimal minima"),
+            (789, 790, 2, "minimum near the largest integer"),
+        ]
+    ),
+    ("language", "events", 502, 504, 2, "recursive delegation must raise"),
     ("language", "literals", 261, 279, 4, "distinct long-bracket levels and comment delimiters"),
     ("language", "math", 20, 20, 1, "wrap below the signed lower bound", [(14, 14), (20, 20)]),
     ("language", "math", 135, 137, 3, "signed ordering and wraparound", [(14, 14), (135, 137)]),
@@ -577,6 +672,14 @@ def observe():
             0,
             "invalid escape sequence",
         )
+    probe(
+        "goto",
+        33,
+        {"category": "reject", "ranges": [(33, 35)], "diagnostics": ["syntax.error.label"]},
+        excerpt("goto", 33, 35),
+        0,
+        "leaving a block cannot enter a local's scope",
+    )
     for first, last in [(248, 254), (258, 259)]:
         probe(
             "constructs",
@@ -589,6 +692,23 @@ def observe():
             excerpt("constructs", first, last),
             0,
             "captured or to-be-closed binding is immutable",
+        )
+    for n in (40, 41):
+        raw = excerpt("goto", n, n)
+        i = raw.index(b"[[") + 2
+        j = raw.index(b"]]", i)
+        probe(
+            "goto",
+            n,
+            {
+                "category": "reject",
+                "lines": [n, n],
+                "byte_range_in_line": [i, j],
+                "diagnostics": ["syntax.error.label"],
+            },
+            raw[i:j],
+            0,
+            "jump target belongs to another block",
         )
     for n in (738, 741):
         line = excerpt("nextvar", n, n)

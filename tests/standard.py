@@ -375,7 +375,13 @@ return function() return Text(tostring(n)) end""",
         ("B", "Votes", 0),
         "AA",
     )
-    case("overflow", text.replace("n + step", "n + 1279"), "AA")
+    pair(
+        "wide-counter",
+        text.replace("n + step", "n + 1279"),
+        ("A", "Stars", 2558),
+        ("B", "Votes", 0),
+        "AA",
+    )
     case("wrong-handler", text.replace("function() n = n + step end", "Text(name)"), "")
     # Same layout protocol and key sequence. Only the predicate changes.
     pair("toggle", demo.decode(), ("A", "Stars", 0), b)

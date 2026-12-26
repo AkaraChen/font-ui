@@ -12,7 +12,7 @@ from runtime import DATA, PTR
 from words32 import D, Z
 
 
-def bitops(m, register):
+def bitops(m, register, promote):
     r = m.rule
     numbers = [*PTR, *SIGNED]
     ptr, get = register("target", numbers)
@@ -71,7 +71,7 @@ def bitops(m, register):
     r(
         [
             "post",
-            [t for t in TOKENS if t not in ("power", "lp", "ls", "dot", "colon")],
+            [t for t in TOKENS if t not in ("power", "widePart", "lp", "ls", "dot", "colon")],
             PTR,
             "complement",
         ],
@@ -105,8 +105,10 @@ def bitops(m, register):
     ops = ["bitAnd", "bitOr", "bitXor"]
     rhs, operand = register("bitOperand", D)
     output, result = register("bitResult", D)
+    from longarith import long_arithmetic
     from widealu import wide_alu
 
+    long_arithmetic(m, register, promote, rhs, operand, output, result)
     wide_alu(m, ptr, get, rhs, operand, output, result)
     for op in ops:
         for a, b in [(PTR, numbers), (SIGNED, PTR)]:

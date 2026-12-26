@@ -204,7 +204,7 @@ try {
   assert.deepEqual(labels(results.burst),['Stars 8','Votes 20'])
   compare('burst',await trace())
   for(const name of ['rename','stride','swap','same','callback','parallel','equivalent','keys',
-    'padding','radius','fill','fixed','long']) {
+    'padding','radius','fill','fixed','wide-counter','long']) {
     let frame=await apply(name)
     assert.ok(frame.targets,name+' '+frame.error)
     for (const key of cases[name].events) {
@@ -215,6 +215,10 @@ try {
     assert.equal(raw.events,cases[name].events)
     compare(name,raw)
     const png=await capture(name)
+    if(name==='wide-counter') {
+      assert.deepEqual(labels(frame),['Stars 2558','Votes 0'])
+      assert.deepEqual(raw.draw.filter(g=>g.cp<0xe400).map(g=>g.text),['Stars','2558','Votes','0'])
+    }
     if(name==='fill') assert.equal(pixel(png,90,90),'fafafa')
     if(name==='radius') assert.equal(pixel(png,64,64),'f0f0f1')
     if(name==='padding') assert.equal(frame.targets[0].h,54)

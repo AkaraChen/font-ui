@@ -18,17 +18,20 @@ def numbers(m, take, register, look, promote):
     low = bank("digit", BASE)
     high = {i: f"high{i + LIMIT // BASE}" for i in range(-LIMIT // BASE, LIMIT // BASE)}
     highs = list(high.values())
+    # Carry or bit operations can put the result outside the immediate
+    # range. Keep the high digit until the full value is reassembled.
+    extended = {
+        i: high.get(i, f"extraHigh{i + LIMIT // BASE * 2}")
+        for i in range(-2 * LIMIT // BASE, 2 * LIMIT // BASE)
+    }
     units = {g: low[i % BASE] for i, g in VALUES.items()}
     blocks = {g: high[i // BASE] for i, g in VALUES.items()}
     inverse = {g: VALUES[-i] for i, g in VALUES.items()}
     from runtime import PTR
 
-    # Decimal input can have more digits than a single stack value.
-    # Preserve successive source groups in a numeric record. Unlike a
-    # concatenation tree it never compares equal to a string.
-    look(["post", "widePart", UINT, "neg"], ["moreDigits", (3, inverse)], [take])
+    # Keep a pending unary minus until the complete literal has been
+    # assembled. Integer continuations use decimal64 in both directions.
     look(["post", "widePart", [*SIGNED, *PTR]], ["moreDigits", 3], [take])
-    r(["moreDigits", UINT, SIGNED], ["new", "longInteger", 2, 3, "got"], [take])
     r(
         ["moreDigits", UINT, PTR],
         ["read", "?", "extendNumber", 2, 3, (3, register("target", PTR)[0])],
@@ -36,23 +39,11 @@ def numbers(m, take, register, look, promote):
         register("target", PTR)[1],
     )
     r(
-        ["extendNumber", "longInteger", UINT, [*SIGNED, *PTR], UINT, PTR],
-        ["new", "longInteger", 5, 6, "got"],
-    )
-    r(
         ["extendNumber", "decimalValue", UINT, UINT, UINT[100:1000], PTR],
         ["new", "longFraction", 5, 6, "got"],
     )
-    for kind in ("longInteger", "longFraction"):
-        r(["classOf", kind, UINT, [*SIGNED, *PTR]], ["got", "kind.number"])
-        r(
-            ["numberType", kind, UINT, [*SIGNED, *PTR]],
-            ["got", "kind.integer" if kind == "longInteger" else "kind.float"],
-        )
-    r(
-        ["mathDecimal", "longInteger", UINT, [*SIGNED, *PTR], "math.tointeger"],
-        ["new", "longInteger", 3, 4, "got"],
-    )
+    r(["classOf", "longFraction", UINT, PTR], ["got", "kind.number"])
+    r(["numberType", "longFraction", UINT, PTR], ["got", "kind.float"])
     for mode in ("scaleUp", "scaleDown"):
         look(["post", mode, UINT], ["exponent", ZERO, 3, mode], [take])
         r(["post", mode, PTR], ["read", 3, "floatingBase", mode], [take])
@@ -116,7 +107,12 @@ def numbers(m, take, register, look, promote):
     look(["post", "decimalPart", UINT], ["decimalLiteral", 3], [take])
     r(["decimalLiteral", UINT[:1000], UINT], ["new", "decimalValue", 2, 3, "got"], [take])
     r(
-        ["post", [t for t in TOKENS if t not in ("power", "lp", "ls", "dot")], PTR, "neg"],
+        [
+            "post",
+            [t for t in TOKENS if t not in ("power", "widePart", "lp", "ls", "dot")],
+            PTR,
+            "neg",
+        ],
         ["read", 3, "negNumber"],
     )
     r(
@@ -130,8 +126,12 @@ def numbers(m, take, register, look, promote):
 
     r(["atom", "bitXor"], ["expr", "complement"], [take])
     r(
-        ["post", [t for t in TOKENS if t != "power"], SIGNED, "complement"],
-        ["got", (3, {g: VALUES.get(~i, "overflow") for i, g in VALUES.items()})],
+        ["post", [t for t in TOKENS if t != "power"], UINT[-1], "complement"],
+        ["expandBits", 3, "invertBits"],
+    )
+    r(
+        ["post", [t for t in TOKENS if t != "power"], SIGNED[:-1], "complement"],
+        ["got", (3, {g: VALUES[~i] for i, g in VALUES.items() if ~i in VALUES})],
     )
     for op, fn in [("bitOr", or_), ("bitAnd", and_), ("bitXor", xor)]:
         r([op, SIGNED, SIGNED], [op + "Low", (2, units), (2, blocks), (3, units), (3, blocks)])
@@ -143,7 +143,7 @@ def numbers(m, take, register, look, promote):
         for i, h in high.items():
             r(
                 [op + "High", h, low, highs],
-                ["packInt", 3, (4, {g: high.get(fn(i, j), "overflow") for j, g in high.items()})],
+                ["packInt", 3, (4, {g: extended[fn(i, j)] for j, g in high.items()})],
             )
     for op, sign in [("add", 1), ("sub", -1)]:
         a = op + "Low"
@@ -159,15 +159,21 @@ def numbers(m, take, register, look, promote):
         # Keep the adjustment separate until both high digits are known.
         for amount, digits in [(0, low), (sign, carry)]:
             for i, h in high.items():
-                mapping = {g: high.get(j + sign * i + amount, "overflow") for j, g in high.items()}
+                mapping = {g: extended[j + sign * i + amount] for j, g in high.items()}
                 r(
                     [op + "Adjust", h, digits, highs],
                     ["packInt", (3, rename(digits, low)), (4, mapping)],
                 )
+
+    def packed(n):
+        if n in VALUES:
+            return ["got", VALUES[n]]
+        return ["packLong", *[UINT[(n >> (6 * k)) & (15 if k == 10 else 63)] for k in range(11)]]
+
     for i, d in enumerate(low):
         r(
-            ["packInt", d, highs],
-            ["got", (3, {h: VALUES.get(j * BASE + i, "overflow") for j, h in high.items()})],
+            ["packInt", d, list(extended.values())],
+            [(3, {h: packed(j * BASE + i) for j, h in extended.items()})],
         )
 
     # Double and halve, deferring one addition for each odd digit.
@@ -182,6 +188,8 @@ def numbers(m, take, register, look, promote):
             ["times", list(half), list(twice)],
             ["times", (2, half), (3, twice), *(["plus", 3] if odd else [])],
         )
+    r(["times", UINT[2:], SIGNED], ["wideTimes", 2, 3])
+    r(["post", TOKENS, PTR, "plus", SIGNED], ["add", 3, 5])
     r(["post", TOKENS, SIGNED, "plus", SIGNED], ["add", 3, 5])
 
     for op in ORDERS:
@@ -346,18 +354,34 @@ def numbers(m, take, register, look, promote):
     r(["call", COUNT[1], PTR, "math.type"], ["read", 3, "numberType"])
     r(["numberType", "decimalValue", SIGNED, SIGNED], ["got", "kind.float"])
     r(["call", COUNT[1], VAL, "math.type"], ["got", "nil"])
-    save, fetch = register("limit", SIGNED)
+    from runtime import STRING
+
+    comparable = [*PTR, *SIGNED, *STRING]
+    select, read_selected = register("target", comparable)
     for name, cmp in [("math.min", "le"), ("math.max", "ge")]:
-        r(["call", COUNT[1], SIGNED, name], ["got", 3])
+        r(["call", COUNT[0], name], ["raise", "missingValueError"])
+        r(["call", COUNT[1], VAL, name], ["got", 3])
         for i in range(2, len(COUNT)):
             r(
-                ["call", COUNT[i], *([SIGNED] * i), name],
-                [cmp, 3, (3, save), 4, "choose", COUNT[i - 1], "?", 4, *range(5, 5 + i - 2), name],
-                after=fetch,
+                ["call", COUNT[i], *([comparable] * i), name],
+                [
+                    cmp,
+                    3,
+                    (3, select),
+                    4,
+                    "choose",
+                    COUNT[i - 1],
+                    "?",
+                    4,
+                    *range(5, 5 + i - 2),
+                    name,
+                ],
+                after=read_selected,
             )
     for truth, j in [("true", 6), ("false", 5)]:
-        r(["got", truth, "choose", COUNT, SIGNED, SIGNED], ["call", 4, j])
+        r(["got", truth, "choose", COUNT, comparable, comparable], ["call", 4, j])
 
+    save, fetch = register("limit", SIGNED)
     r(
         ["got", SIGNED, "otherProduct", SIGNED, SIGNED],
         [(2, save), "mul", 4, 5, "compareProduct", "?"],
@@ -366,6 +390,7 @@ def numbers(m, take, register, look, promote):
     r(["got", SIGNED, "compareProduct", SIGNED], ["compare", 2, 4])
     # Work with magnitudes. For opposite signs a non-zero remainder
     # requires the next lower quotient. Lua's remainder follows the divisor.
+    r(["call", COUNT[2], ZERO, SIGNED, "math.fmod"], ["raise", "zeroDivideError"])
     for numbers, sign in [(UINT, "positive"), (negative, "minus")]:
         r(
             ["call", COUNT[2], SIGNED, numbers, "math.fmod"],

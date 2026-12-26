@@ -60,6 +60,10 @@ def conversions(m, register):
     for sign, mapping in zip(signs, [pos, neg]):
         r(["baseDigit", end, U, sign, bases], ["numberEnd", 2, "got", (3, mapping)])
     r(["baseDigit", BYTES, U, signs, bases], ["badNumeric", 2])
+    r(["call", COUNT[1], STRING, "math.tointeger"], ["numberText", 3, "toInteger"])
+    r(["mathDecimal", "table", DATA, DATA, "math.tointeger"], ["got", "nil"])
+    r(["got", "nil", "toInteger"], ["got", "nil"])
+    r(["got", nums, "toInteger"], ["call", COUNT[1], 2, "math.tointeger"])
     r(["call", COUNT[1], SIGNED, "tonumber"], ["got", 3])
     r(["call", COUNT[1], STRING, "tonumber"], ["numberText", 3, "toNumber"])
     r(["call", COUNT[1], PTR, "tonumber"], ["read", 3, "numericType", 3])
@@ -68,7 +72,6 @@ def conversions(m, register):
             "numericType",
             [
                 "decimalValue",
-                "longInteger",
                 "longFraction",
                 "ratio",
                 "wideNumber",

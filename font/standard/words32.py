@@ -93,7 +93,7 @@ def wide(m, look, take, register, promote):
                 ),
             ],
         )
-    bitops(m, register)
+    bitops(m, register, promote)
 
 
 def utf8(m, text, read_text):

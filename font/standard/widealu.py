@@ -15,6 +15,18 @@ def wide_alu(m, ptr, get, rhs, operand, output, result):
     relations = [*ordered, unsigned]
     operations = [*relations, "add", "sub"]
     r(["call", COUNT[2], numbers, numbers, unsigned], ["expandBits", 3, "wideRhs", 4, unsigned])
+    # A normalized mantissa of decimal order >= 19 exceeds the entire
+    # signed integer range. The operand on the right may have already
+    # been expanded into the comparison queue.
+    for mantissa, left, right in [(U[1:], "more", "less"), (SIGNED[: -len(U)], "less", "more")]:
+        r(
+            ["scientificOther", wide, numbers, numbers, U[19:], mantissa, ordered],
+            ["ordered", right, 7],
+        )
+        r(
+            ["wordKind", "scientific", U[19:], mantissa, "wideLhs", ordered],
+            ["clearRight", "ordered", left, 6],
+        )
     # The decimal reader already fetched one operand. Keep the two
     # limbs in order and feed them directly to the shared bit expander.
     r(
@@ -42,13 +54,13 @@ def wide_alu(m, ptr, get, rhs, operand, output, result):
         marks = [(j, save) for j in range(2, 13)]
         r(
             ["bits", *[D] * 11, "wideRhs", numbers, op],
-            ["expandBits", "?", *marks, (14, ptr), "wideLhs", op],
+            [*marks, "expandBits", "?", (14, ptr), "wideLhs", op],
             after=get,
         )
         if op in ("add", "sub"):
             r(
                 ["bits", *[D] * 11, "savedLeft", wide, numbers, numbers, op],
-                ["wordKind", *marks, 14, 15, 16, "wideLhs", op],
+                [*marks, "wordKind", 14, 15, 16, "wideLhs", op],
             )
             r(
                 ["bits", *[D] * 11, "wideLhs", op],

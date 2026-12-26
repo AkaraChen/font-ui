@@ -151,7 +151,6 @@ DATA = [
     "returnMore",
     *COUNT,
     *OP,
-    "longInteger",
     "longFraction",
     "ratio",
 ]
@@ -382,6 +381,8 @@ def runtime(m):
 
     # Reading an address passes the three fields to the continuation.
     reads = [
+        "floorBoth",
+        "jumpParent",
         "found",
         "invoke",
         "printed",
@@ -567,6 +568,11 @@ def runtime(m):
 
     r(["statement", LABELS], ["stmt"], [take])
     r(["statement", "jumpOut", "block", ENV], ["leave", "?", 4], [take], getenv)
+    # Leaving a binding changes the active head only. A closure which
+    # captured the old cell still sees it after a backward jump.
+    r(["statement", "jumpLocal"], ["dropLocal", "?"], [take], getenv)
+    r(["dropLocal", PTR], ["read", 2, "jumpParent"])
+    r(["jumpParent", ENV, VAL, NAMES], [(2, env), "stmt"])
     for branch, go in zip(JUMPS, jump(LABELS)):
         r(["statement", branch], ["stmt"], after=[remove, go])
     r(["statement", "lp"], ["expr", "group", "ignore"], [take])
@@ -961,8 +967,10 @@ def runtime(m):
     r(["statement", FI, "block", ENV], ["leave", "?", 4], [take], getenv)
     r(["leave", ENV, ENV], [(3, env), "stmt"])
 
+    from decimal64 import decimal64
     from output import output
     from syntax import syntax
 
+    decimal64(m, register, promote, take)
     syntax(m, look, take, remove, OP)
     return output(m, proj, copy, drop, register, promote) | rename(tagged, SOURCE)

@@ -37,13 +37,6 @@ def equality(m, register, text, read_text, promote):
         ["mul", 3, "?", "otherProduct", 4, 5, (6, value)],
         after=read_value,
     )
-    r(
-        ["classify", "longInteger", DATA, DATA, PTR, PTR],
-        ["read", "?", "matchInteger", 5, 6, (6, other)],
-        after=get_other,
-    )
-    r(["matchInteger", "longInteger", DATA, DATA, PTR, PTR], ["strings", 5, 6])
-    r(["matchInteger", DATA, DATA, DATA, PTR, PTR], ["different"])
     for op in ["lt", "le", "ge", "gt", "compare"]:
         state = "classify" if op == "compare" else "decimalHead"
         tail = [] if op == "compare" else [op]

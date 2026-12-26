@@ -108,8 +108,43 @@ def access(m, register, promote):
         r(["got", BUILTINS, mode + "Hook", VAL], [mode + "Invoke", 2, 4])
     r(["got", "nil", ["getMeta", "getHook"], keys, PTR], ["got", "nil"])
     move(["got", "nil", ["setMeta", "setHook"], keys, PTR, VAL], ["writeIndex", 6, 4, 5])
-    move(["indexHook", "table", ENV, DATA, "get", PTR, keys, PTR], ["metaRead", 7, 6])
-    move(["indexHook", "table", ENV, DATA, "set", PTR, keys, PTR, VAL], ["metaWrite", 9, 7, 6])
+    # Only table-to-table delegation is a pure walk. Keep one checkpoint
+    # per walk, doubling the distance to the next checkpoint (Brent).
+    # Encountering the very same table again proves a cycle. Finish the
+    # walk at a function handler, which may mutate the chain on its own.
+    one, zero = INTEGERS[1], INTEGERS[0]
+    double = {n: INTEGERS[min(2 * i, len(INTEGERS) - 1)] for i, n in enumerate(INTEGERS)}
+    dec = dict(zip(INTEGERS[1:], INTEGERS))
+    renew = {n: dec[v] for n, v in double.items() if n != zero}
+    for mode in ("get", "set"):
+        start, check, link = mode + "Chain", mode + "Check", mode + "Link"
+        write = mode == "set"
+        move(
+            ["indexHook", "table", ENV, DATA, mode, PTR, keys, PTR, *([VAL] if write else [])],
+            [start, 6, 7, 9 if write else "nil", 8],
+        )
+        move(
+            [start, PTR, keys, VAL, PTR, link, PTR, INTEGERS, INTEGERS],
+            ["compare", 2, 7, check, 2, 3, 4, 7, 8, 9],
+        )
+        move([start, PTR, keys, VAL, PTR], ["compare", 2, 5, check, 2, 3, 4, 5, zero, one])
+        r(
+            ["sameValue", check, PTR, keys, VAL, PTR, INTEGERS, INTEGERS],
+            ["raise", mode + "LoopError"],
+        )
+        target = ["metaWrite", 5, 4, 3] if write else ["metaRead", 4, 3]
+        move(
+            ["different", check, PTR, keys, VAL, PTR, zero, INTEGERS[1:]],
+            [*target, link, 3, (8, renew), (8, double)],
+        )
+        move(
+            ["different", check, PTR, keys, VAL, PTR, INTEGERS[1:], INTEGERS],
+            [*target, link, 6, (7, dec), 8],
+        )
+        r(["raise", VAL, link, PTR, INTEGERS, INTEGERS], ["raise", 2])
+    r(["got", VAL, "getLink", PTR, INTEGERS, INTEGERS], ["got", 2])
+    r(["setLink", PTR, INTEGERS, INTEGERS], [])
+    r(["raise", VAL, "stmt"], ["raise", 2])
     callables = [*PTR, *BUILTINS]
     move(["getInvoke", callables, VAL, PTR], ["call", COUNT[2], 3, 4, 2, "firstHook"])
     move(["setInvoke", callables, VAL, PTR, VAL], ["call", COUNT[3], 5, 3, 4, 2, "ignoreHook"])
@@ -197,7 +232,9 @@ def operators(m, register, promote, args):
     r(["got", FALSY, "hookValue", ["lt", "le"]], ["got", "false"])
     r(["got", VAL, "hookValue", ops], ["got", 2])
 
-    suffix = [t for t in TOKENS if t not in ("power", "lp", "ls", "dot", "colon", *METHODS)]
+    suffix = [
+        t for t in TOKENS if t not in ("power", "widePart", "lp", "ls", "dot", "colon", *METHODS)
+    ]
     for op, name in [("lengthOf", "__len"), ("neg", "__unm"), ("complement", "__bnot")]:
         field = SPELL[name]
         r(["post", suffix, PTR, op], ["read", 3, "unaryReceiver", field, 3])

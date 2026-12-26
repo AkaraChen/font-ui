@@ -1,7 +1,6 @@
 """Lex a whole buffer. Identifiers are compared by spelling, including
 the terminator. Keep literal bytes beside the program for later copying."""
 
-import itertools
 from string import ascii_letters, digits
 
 from labels import JUMPS, LABELS, resolve
@@ -255,6 +254,7 @@ TOKENS = [
     *LABELS,
     *JUMPS,
     "jumpOut",
+    "jumpLocal",
     "unresolvedGoto",
     *NAMES,
     *FUN,
@@ -776,11 +776,9 @@ def lex(a):
     change({i: ["else", i] for i in IF[16:]})
     number(a, "repeat", REPEAT)
     fixed = bank("repeatHead", len(REPEAT))
+    fix_repeat = a.change(rename(REPEAT, fixed))
     a.context(
-        [
-            ([h, "until"], [(0, sub(h, f)), (1, sub("until", u))])
-            for h, f, u in zip(REPEAT, fixed, UNTIL)
-        ],
+        [([h, "until"], [(0, fix_repeat), (1, sub("until", u))]) for h, u in zip(REPEAT, UNTIL)],
         visible=[*REPEAT, "until"],
         repeat=len(REPEAT),
     )
@@ -790,11 +788,10 @@ def lex(a):
     # Resolve functions and both kinds of conditional in the same pass.
     # Resolved delimiters disappear from the next pass's projection.
     paired = bank("paired", len(FUN) + len(IF))
-    pairs = [
-        ([f, "end"], [(0, sub(f, p)), (1, sub("end", e))]) for f, p, e in zip(FUN, paired, END)
-    ]
-    for i, p, e, f in zip(IF, paired[len(FUN) :], ELSE, FI):
-        begin = (0, sub(i, p))
+    mark = a.change(rename(FUN + IF, paired))
+    pairs = [([f, "end"], [(0, mark), (1, sub("end", e))]) for f, e in zip(FUN, END)]
+    for i, e, f in zip(IF, ELSE, FI):
+        begin = (0, mark)
         finish = sub("end", [f, "end"] if i in IF[16:] else f)
         pairs.append(([i, "then", "end"], [begin, (1, sub("then", "pairedThen")), (2, finish)]))
         pairs.append(
@@ -804,9 +801,10 @@ def lex(a):
             )
         )
     resolved = bank("loop", len(LOOP))
-    for head, tag, body, end in zip(LOOP, resolved, BODY, NEXT):
+    mark_loop = a.change(rename(LOOP, resolved))
+    for head, body, end in zip(LOOP, BODY, NEXT):
         pairs.append(
-            ([head, "do", "end"], [(0, sub(head, tag)), (1, sub("do", body)), (2, sub("end", end))])
+            ([head, "do", "end"], [(0, mark_loop), (1, sub("do", body)), (2, sub("end", end))])
         )
     pairs.append((["do", "end"], [(0, sub("do", "blockDo")), (1, sub("end", "endDo"))]))
     a.context(
@@ -838,12 +836,17 @@ def lex(a):
 
 
 def number(a, item, labels):
-    rules = [
-        ([item], [(0, a.change({item: dst}))], [prev], [])
-        for prev, dst in itertools.pairwise(labels)
-    ]
+    # Select a row then a column on the same glyph. Only the result
+    # of the second substitution survives as a label. This shares both
+    # selectors instead of allocating a unique lookup per destination.
+    width = 12
+    rows = bank("labelRow", (len(labels) + width - 1) // width)
+    choose = [a.change({item: row}) for row in rows]
+    col = [a.change(dict(zip(rows, labels[j::width]))) for j in range(min(width, len(labels)))]
+    actions = [[(0, choose[i // width]), (0, col[i % width])] for i in range(len(labels))]
+    rules = [([item], ops, [prev], []) for prev, ops in zip(labels, actions[1:])]
     a.context(
-        [*rules, ([item], [], [labels[-1]], []), ([item], [(0, a.change({item: labels[0]}))])],
+        [*rules, ([item], [], [labels[-1]], []), ([item], actions[0])],
         visible=[item, *labels],
         repeat=1,
     )

@@ -133,10 +133,10 @@ def output(m, proj, copy, drop, register, promote):
         ["print", 3, char(":"), char(" "), "print", 4],
     )
     r(
-        ["printed", ["longInteger", "longFraction"], INTEGERS, VAL, PTR],
+        ["printed", "longFraction", INTEGERS, VAL, PTR],
         ["print", 4, "read", 5, "joined"],
     )
-    r(["joined", ["longInteger", "longFraction"], INTEGERS, VAL], ["print", 3])
+    r(["joined", "longFraction", INTEGERS, VAL], ["print", 3])
     r(["printed", "pair", VAL, VAL, PTR], ["print", 4, "read", 5, "joined"])
     r(["joined", "pair", VAL, VAL], ["print", 3])
     r(["printed", "string", VAL, "nil", PTR], ["print", 3])

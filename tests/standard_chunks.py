@@ -397,7 +397,70 @@ def matrix():
     check("missing-binding", "assert(unassigned == 2)", 0, status=FAILED)
     check("unsupported-dead", "if false then x = other.field end assert(true)", 1)
     check("zero-divisor", "if true then x = 3 // 0 end", 0, status="runtime-error")
-    check("unavailable-value", "assert(1279 + 1 == 0)", 0, status=INCOMPLETE)
+    # Explicit, independently computed products (modulo 2^64), floor
+    # quotients and remainders. These controls have no official origin.
+    for i, (x, y, product, quotient, remainder) in enumerate(
+        [
+            (33947133190812553, -123456, -3566370472886326336, -274973538677, -95159),
+            (9223372036854775807, -24859716918083, -9223347177137857725, -371017, -5554941624604),
+            (-6643318899553391267, 4624189246412, -6339390939714656996, -1436646, 4084547422885),
+            (-90154592602282, -7569188553717, 8838663990052833458, 11, -6893518511395),
+        ]
+    ):
+        check(
+            "mixed-digits-" + str(i),
+            f"local x,y={x},{y} assert(x*y=={product}) assert(x//y=={quotient}) assert(x%y=={remainder})",
+            3,
+            fuel=32768,
+        )
+    check("float-floor-wrong", "assert(3.5 // -1.5 == -2.0)", 0, status=FAILED, fuel=8192)
+    check("floor-type-wrong", 'assert(math.type(3.5 // 1)=="integer")', 0, status=FAILED, fuel=8192)
+    check("wrong-integer-conversion", 'assert(math.tointeger("34.3")==34)', 0, status=FAILED)
+    check("wrong-wide-print", 'assert(tostring(1279+1279)=="2557")', 0, status=FAILED, fuel=8192)
+    check("unavailable-value", "assert(1279 + 1 == 0)", 0, status=FAILED)
+    check(
+        "jump-shadow",
+        "local x=4 local i=0 ::L:: assert(x==4) local x=9 if i==0 then i=1 goto L end assert(x==9)",
+        3,
+    )
+    check(
+        "jump-captured",
+        "local i=0 local f ::L:: local x=i if i==0 then f=function()return x end i=1 goto L end assert(f()==0 and x==1)",
+        1,
+    )
+    check(
+        "jump-captured-wrong",
+        "local i=0 local f ::L:: local x=i if i==0 then f=function()return x end i=1 goto L end assert(f()==x)",
+        0,
+        status=FAILED,
+    )
+    check("immediate-carry", "assert(1279+1==1280 and ~1279==-1280 and 3*512==1536)", 1, fuel=8192)
+    check("wide-maximum", "assert(9223372036854775807==math.maxinteger)", 1, fuel=8192)
+    check(
+        "wide-print-min", 'assert(tostring(math.mininteger)=="-9223372036854775808")', 1, fuel=8192
+    )
+    check(
+        "wide-print-max", 'assert(tostring(math.maxinteger)=="9223372036854775807")', 1, fuel=8192
+    )
+    check("wide-abs", "assert(math.abs(math.mininteger)==math.mininteger)", 1, fuel=8192)
+    check("wide-product", "assert(0x1234*0x5678==0x6260060)", 1, fuel=8192)
+    check("wide-product-wrong", "assert(0x1234*0x5678==0x6260061)", 0, status=FAILED, fuel=8192)
+    check("wide-zero", "assert(not pcall(function()return 0x1000//0 end))", 1, fuel=8192)
+    check("wide-floor-wrong", "assert(-10001//10==-1000)", 0, status=FAILED, fuel=8192)
+    check("wide-rem-wrong", "assert(-10000%9==-1)", 0, status=FAILED, fuel=8192)
+    for i, expr in enumerate(
+        [
+            "-10001//10==-1001",
+            "-10001//-10==1000",
+            "10001//-10==-1001",
+            "10001//10==1000",
+            "10//-10001==-1",
+            "0//-10001==0",
+            "math.fmod(-10000,9)==-1 and -10000%9==8",
+            "math.fmod(10000,-9)==1 and 10000%-9==-8",
+        ]
+    ):
+        check("signed-wide-" + str(i), f"assert({expr})", 1, fuel=8192)
     check(
         "signed",
         "assert(127+1==128) assert(-1203+1010==-193) assert(-7*81 == -567) assert(-18<=-17) assert(1279-128==1151)",
@@ -664,6 +727,27 @@ assert(not a[6])""",
     check(
         "meta-add-once",
         "local n=0 local a=setmetatable({},{__add=function(a,b) n=n+1 return 8 end}) assert(a+2==8 and n==1)",
+        1,
+        fuel=8192,
+    )
+    for name, expr, hook in [
+        ("delegate-read", "return a.x", "__index"),
+        ("delegate-write", "a.x=2", "__newindex"),
+    ]:
+        cycle = (
+            f"local a,b={{}},{{}} setmetatable(a,{{{hook}=b}}) setmetatable(b,{{{hook}=a}}) "
+            f"local ok,e=pcall(function() {expr} end) "
+        )
+        check(
+            name,
+            cycle + f'assert(not ok and string.find(e,"{hook}") and string.find(e,"loop"))',
+            1,
+            fuel=8192,
+        )
+        check(name + "-wrong", cycle + "assert(ok)", 0, status=FAILED, fuel=8192)
+    check(
+        "delegate-present",
+        "local a,b={},{x=12} setmetatable(a,{__index=b}) setmetatable(b,{__index=a}) assert(a.x==12)",
         1,
         fuel=8192,
     )

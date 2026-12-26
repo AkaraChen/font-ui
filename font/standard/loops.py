@@ -14,7 +14,9 @@ def loops(m, look, take, jump, remove, env, getenv, register, promote):
     next_index = rename(SIGNED[:-1], SIGNED[1:])
     save_name, get_name = register("loopName", NAMES)
     save_outer, get_outer = register("outer", ENV)
-    save_value, get_value = register("loopValue", VAL)
+    # The loop item is always consumed by this same rewrite. Transfer it
+    # first so other reads cannot encounter an outstanding bus mark.
+    save_value, get_value = register("target", VAL)
     save_limit, get_limit = register("limit", SIGNED)
 
     r(["statement", "blockDo"], ["scope", "?"], [take], getenv)
@@ -173,10 +175,10 @@ def loops(m, look, take, jump, remove, env, getenv, register, promote):
             (2, save_outer),
             (3, save_value),
             4,
-            "?",
-            "valueEnter",
             "?2",
+            "valueEnter",
             "?3",
+            "?",
             4,
             5,
             6,
@@ -184,7 +186,7 @@ def loops(m, look, take, jump, remove, env, getenv, register, promote):
             (7, save_name),
             8,
         ],
-        after=[*get_name, promote("?2"), *get_outer, promote("?3"), *get_value],
+        after=[*get_value, promote("?2"), *get_name, promote("?3"), *get_outer],
     )
     r(
         ["valueEnter", ENV, VAL, VAL, PTR, NAMES, NAMES, FOR],

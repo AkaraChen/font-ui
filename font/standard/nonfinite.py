@@ -14,7 +14,6 @@ def nonfinite(m, register):
     finite = [
         "decimalValue",
         "scientific",
-        "longInteger",
         "longFraction",
         "ratio",
         "wideNumber",
@@ -98,11 +97,15 @@ def nonfinite(m, register):
     )
     r(["call", COUNT[1], PTR, "math.modf"], ["read", 3, "modfValue", 3])
     r(
+        ["modfValue", "scientific", U[19:], SIGNED, PTR],
+        ["new", "decimalValue", zero, zero, "modfPart", 5],
+    )
+    r(
         ["modfValue", "decimalValue", SIGNED, SIGNED, PTR],
         ["new", "decimalValue", 3, zero, "modfPart", 4],
     )
     r(
-        ["modfValue", ["longBits", "wideNumber", "longInteger"], DATA, DATA, PTR],
+        ["modfValue", ["longBits", "wideNumber"], DATA, DATA, PTR],
         ["new", "decimalValue", zero, zero, "modfPart", 5],
     )
     r(["modfPart", PTR, [*PTR, *SIGNED, pos, neg]], ["received", COUNT[2], 2, 3])
