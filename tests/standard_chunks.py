@@ -4,6 +4,10 @@ Only line ranges and hashes identify the source. All syntax, condition,
 assertion and completion observations come from the shaped glyphs.
 """
 
+import argparse
+from concurrent.futures import ProcessPoolExecutor
+from functools import partial
+
 import uharfbuzz as hb
 
 from standard import ALL, FONT, ROOT, dump, sha, shape, wire
@@ -47,42 +51,75 @@ def excerpt(file, first, last):
     return b"".join(line + b"\n" for line in data.split(b"\n")[first - 1 : last])
 
 
-def matrix():
-    (ROOT / "chunks").mkdir(parents=True, exist_ok=True)
-    records = []
+def run_case(
+    name,
+    data,
+    passed,
+    syntax=VALID,
+    status=RETURNED,
+    *,
+    origin=None,
+    branches=None,
+    fuel=0,
+    required_glyph=None,
+    tail=None,
+    inspect_heap=False,
+):
+    data = data.encode() if isinstance(data, str) else data
+    value = shape(wire(data, None, fuel) if fuel else data, lua_bytes=len(data))
+    path = "chunks/" + name
+    (ROOT / (path + ".lua")).write_bytes(data)
+    dump(path + ".json", value)
+    observed = (
+        value["syntax"],
+        value["status"],
+        value["assertions_passed"],
+        value["assertions_failed"],
+    )
+    expected = (syntax, status, passed, int(status == FAILED))
+    assert observed == expected, (name, expected, observed, value.get("next"), value["trace"])
+    if branches is not None:
+        assert [g for g in value["trace"] if g.startswith("if")] == branches, name
+    assert not value["output"] and not value["complete"]
+    if required_glyph is not None:
+        assert any(g == required_glyph for _, g, _ in value["glyphs"]), name
+    if tail is not None:
+        stream = [x for _, x, _ in value["glyphs"]]
+        start = stream.index("chunk.done") + 1
+        assert stream[start : start + len(tail) + 1] == ["argc" + str(len(tail)), *tail], (
+            name,
+            stream[start : start + 8],
+        )
+    if inspect_heap:
+        glyphs = [g for _, g, _ in value["glyphs"]]
+        cells = [g for g in glyphs if g.startswith("cell")]
+        assert len(cells) == len(set(cells))
+        assert "free1024" in glyphs and "pausedCursor" not in glyphs
+        if status == INCOMPLETE:
+            assert len(cells) == 1024 and "heapFull" in glyphs
+        else:
+            assert len(cells) < 1024 and len(cells) + glyphs.count("vacant") == 1024
 
-    def check(
-        name, data, passed, syntax=VALID, status=RETURNED, *, origin=None, branches=None, fuel=0
-    ):
-        data = data.encode() if isinstance(data, str) else data
-        value = shape(wire(data, None, fuel) if fuel else data, lua_bytes=len(data))
-        path = "chunks/" + name
-        (ROOT / (path + ".lua")).write_bytes(data)
-        dump(path + ".json", value)
-        observed = (
-            value["syntax"],
-            value["status"],
-            value["assertions_passed"],
-            value["assertions_failed"],
-        )
-        expected = (syntax, status, passed, int(status == FAILED))
-        assert observed == expected, (name, expected, observed, value.get("next"), value["trace"])
-        if branches is not None:
-            assert [g for g in value["trace"] if g.startswith("if")] == branches, name
-        assert not value["output"] and not value["complete"]
-        records.append(
-            {
-                "name": name,
-                "official": origin,
-                "input": data.decode("utf-8", errors="backslashreplace"),
-                "bytes": len(data),
-                "source_sha256": sha(data),
-                "fuel": fuel,
-                "expected": {"syntax": syntax, "status": status, "assertions": passed},
-                **{k: v for k, v in value.items() if k not in ["glyphs", "output", "complete"]},
-            }
-        )
-        return value
+    return {
+        "name": name,
+        "official": origin,
+        "input": data.decode("utf-8", errors="backslashreplace"),
+        "bytes": len(data),
+        "source_sha256": sha(data),
+        "fuel": fuel,
+        "expected": {"syntax": syntax, "status": status, "assertions": passed},
+        **{k: v for k, v in value.items() if k not in ["glyphs", "output", "complete"]},
+    }
+
+
+def matrix(workers=1):
+    (ROOT / "chunks").mkdir(parents=True, exist_ok=True)
+    cases = {}
+
+    def check(name, *args, **kwargs):
+        # Each worker owns a distinct source and raw glyph file.
+        assert name not in cases, name
+        cases[name] = partial(run_case, name, *args, **kwargs)
 
     # Counterexamples deliberately invert the result of one assertion.
     for name, src, count in [
@@ -1258,6 +1295,291 @@ def matrix():
     ]:
         check(name, src, count, status=status, fuel=fuel)
 
+    check(
+        "pack-sparse-holes",
+        "local t=table.pack(1,nil,3) t[14]=14 local z=table.pack(table.unpack(t,1,16)) assert(z[1]==1 and z[2]==nil and z[14]==14 and z.n==16)",
+        1,
+        fuel=32768,
+    )
+    check(
+        "pack-sparse-offset",
+        "local t={[4]=7,[23]=99} local z=table.pack(0,table.unpack(t,4,23)) assert(z[1]==0 and z[2]==7 and z[21]==99 and z.n==21)",
+        1,
+        fuel=32768,
+    )
+    check(
+        "spread-front",
+        "local t={[1]=8,[5]=9,[12]=18,[19]=2} local function u(a,b,c,...) return a,b,c,table.pack(...) end local a,b,c,z=u(1,2,table.unpack(t,1,20)) assert(a==1 and b==2 and c==8 and z.n==19 and z[4]==9 and z[11]==18 and z[18]==2)",
+        1,
+        fuel=32768,
+    )
+    check(
+        "spread-index-once",
+        "local n=0 local t=setmetatable({},{__index=function(_,k) n=n+1 assert(k==n) return k end}) local z=table.pack(table.unpack(t,1,21)) assert(z.n==21 and n==21 and z[20]==20)",
+        22,
+        fuel=32768,
+    )
+    check(
+        "spread-index-fail",
+        "local t=setmetatable({},{__index=function(_,k) if k>13 then error('boom') end return k end}) assert(not pcall(table.unpack,t,1,20))",
+        1,
+        fuel=32768,
+    )
+    check(
+        "spread-return-fixed",
+        "local t={[1]=21,[12]=45} local function u(...) return select('#',...),... end assert(u(table.unpack(t,1,12))==12)",
+        1,
+        fuel=32768,
+    )
+    check(
+        "spread-nine",
+        "local t={[1]=12,[9]=24} local function u(...) return select('#',...) end assert(u(table.unpack(t,1,9))==9)",
+        1,
+        fuel=32768,
+    )
+    check(
+        "spread-fifteen",
+        "local t={[1]=12,[15]=24} local function u(...) return select('#',...) end assert(u(table.unpack(t,1,15))==15)",
+        1,
+        fuel=32768,
+    )
+    check(
+        "spread-truncate",
+        "local t={[1]=12,[15]=24} local z=table.pack(table.unpack(t,1,15),20) assert(z.n==2 and z[1]==12 and z[2]==20)",
+        1,
+        fuel=32768,
+    )
+    check(
+        "spread-locals",
+        "local t={[1]=12,[15]=24} local a,b=table.unpack(t,1,15) assert(a==12 and b==nil)",
+        1,
+        fuel=32768,
+    )
+    check(
+        "spread-constructor",
+        "local t={[1]=12,[15]=24} local z={7,table.unpack(t,1,15)} assert(z[1]==7 and z[2]==12 and z[16]==24)",
+        1,
+        fuel=32768,
+    )
+    check(
+        "spread-wrong-n",
+        "local t={[1]=12,[15]=24} local z=table.pack(table.unpack(t,1,15)) assert(z.n==14)",
+        0,
+        status=FAILED,
+        fuel=32768,
+    )
+    check(
+        "spread-min-leading",
+        "local t={} for i=1,23 do t[i]=i end assert(math.min(0,table.unpack(t))==0)",
+        1,
+        fuel=32768,
+    )
+    check(
+        "spread-max",
+        "local t={} for i=1,23 do t[i]=i end assert(math.max(table.unpack(t))==23)",
+        1,
+        fuel=32768,
+    )
+    check(
+        "spread-max-leading",
+        "local t={} for i=1,23 do t[i]=i end assert(math.max(-4,table.unpack(t))==23)",
+        1,
+        fuel=32768,
+    )
+    check(
+        "spread-min-twelve",
+        "local t={} for i=1,12 do t[i]=i end assert(math.min(table.unpack(t))==1)",
+        1,
+        fuel=32768,
+    )
+    check(
+        "spread-max-twelve",
+        "local t={} for i=1,12 do t[i]=i end assert(math.max(55,table.unpack(t))==55)",
+        1,
+        fuel=32768,
+    )
+    check(
+        "spread-select",
+        "local t={} for i=1,15 do t[i]=i end assert(select(13,table.unpack(t))==13)",
+        1,
+        fuel=32768,
+    )
+    check(
+        "spread-prepend-return",
+        "local t={[1]=8,[5]=9,[12]=18,[19]=2} local function u(...) return 98,99,... end local z=table.pack(u(table.unpack(t,1,20))) assert(z.n==22 and z[1]==98 and z[2]==99 and z[3]==8 and z[21]==2)",
+        1,
+        fuel=32768,
+    )
+    check(
+        "spread-protected",
+        "local t={[1]=8,[5]=9,[12]=18,[19]=2} local z=table.pack(pcall(table.unpack,t,1,20)) assert(z.n==21 and z[1]==true and z[2]==8 and z[20]==2)",
+        1,
+        fuel=32768,
+    )
+    check(
+        "spread-protected-twelve",
+        "local t={[1]=8,[5]=9,[12]=18} local z=table.pack(pcall(table.unpack,t,1,12)) assert(z.n==13 and z[1]==true and z[2]==8 and z[13]==18)",
+        1,
+        fuel=32768,
+    )
+    check(
+        "spread-select-twelve",
+        "local t={[1]=8,[5]=9,[12]=18} local z=table.pack(select(8,table.unpack(t,1,12))) assert(z.n==5 and z[5]==18)",
+        1,
+        fuel=32768,
+    )
+    check(
+        "spread-negative",
+        "local t={[1]=8,[5]=9,[12]=18} local z=table.pack(select(-3,table.unpack(t,1,12))) assert(z.n==3 and z[3]==18)",
+        1,
+        fuel=32768,
+    )
+    check(
+        "spread-zero",
+        "local t={[1]=8,[5]=9,[12]=18} local z=table.pack(select(0,table.unpack(t,1,12))) assert(false)",
+        0,
+        status="runtime-error",
+        fuel=32768,
+    )
+    check(
+        "spread-over-end",
+        "local t={[1]=8,[5]=9,[12]=18} local z=table.pack(select(18,table.unpack(t,1,12))) assert(z.n==0)",
+        1,
+        fuel=32768,
+    )
+    check(
+        "spread-invalid-negative",
+        "local t={} local function f(...) return select(-20,...) end assert(not pcall(function() f(table.unpack(t,1,16)) end))",
+        1,
+        fuel=32768,
+    )
+    check(
+        "spread-invalid-zero",
+        "local t={} local function f(...) return select(0,...) end assert(not pcall(function() f(table.unpack(t,1,16)) end))",
+        1,
+        fuel=32768,
+    )
+    check(
+        "spread-echo",
+        "local t={} for i=1,16 do t[i]=i end local function f(a,...) return a,... end local z=table.pack(f(table.unpack(t))) assert(z.n==16 and z[1]==1 and z[16]==16)",
+        1,
+        fuel=32768,
+    )
+    check(
+        "spread-32",
+        "local t={} for i=1,32 do t[i]=i end local function f(a,b,c,...) return a+b+c,select('#',...) end local a,b=f(table.unpack(t)) assert(a==6 and b==29)",
+        1,
+        fuel=32768,
+    )
+    check(
+        "spread-40",
+        "local t={} for i=1,40 do t[i]=i end local function f(a,b,c,...) return a+b+c,select('#',...) end local a,b=f(table.unpack(t)) assert(a==6 and b==37)",
+        1,
+        fuel=32768,
+    )
+    check(
+        "spread-shift-10000",
+        "local function u(a,b,...t) assert(a==10 and b==nil and t[1]==20 and t.n==9998 and t[9998]==30) end local function g(...t) t.n=10000 t[1]=10 t[3]=20 t[10000]=30 return u(...) end g()",
+        1,
+        fuel=32768,
+    )
+    check(
+        "spread-forward-10000",
+        "local function f(...t) t.n=10000 return ... end local function g(...t) assert(t.n==10000) end g(f())",
+        1,
+        fuel=32768,
+    )
+    check(
+        "spread-prefix-10000",
+        "local function f(...t) t.n=10000 return ... end local function g(a,...t) assert(a==1 and t.n==10000) end g(1,f())",
+        1,
+        fuel=32768,
+    )
+    check(
+        "spread-prefix-twelve",
+        "local function f(a,b,...t) assert(a==1 and b==2 and t.n==10 and t[1]==3 and t[10]==12) end local t={} for i=1,12 do t[i]=i end f(table.unpack(t))",
+        1,
+        fuel=32768,
+    )
+    check(
+        "vararg-entry-writable",
+        "local function f (...t) t[1]=7 return ... end assert(f(5)==7)",
+        1,
+        fuel=32768,
+    )
+    check(
+        "vararg-inner-shadow",
+        "local function f (...t) do local t={} t=7 assert(t==7) end return ... end assert(f(5)==5)",
+        2,
+        fuel=32768,
+    )
+    check(
+        "vararg-captured-write",
+        "local function f (...t) return function() t=1 end end",
+        0,
+        "syntax.error.const",
+        REJECTED,
+        fuel=32768,
+    )
+    check(
+        "vararg-local-shadow",
+        "local function f (...t) local t=1 t=4 return t end assert(f()==4)",
+        1,
+        fuel=32768,
+    )
+    check(
+        "local-eight",
+        "local a,b,c,d,e,f,g,h=1,nil,3,4,5,6,7,8 assert(a==1 and b==nil and c==3 and d==4 and e==5 and f==6 and g==7 and h==8)",
+        1,
+        fuel=32768,
+    )
+    check(
+        "local-missing",
+        "local a,b,c,d,e,f,g,h=1,2,3 assert(a==1 and b==2 and c==3 and d==nil and h==nil)",
+        1,
+        fuel=32768,
+    )
+    check(
+        "local-excess",
+        "local t={[1]=11,[8]=3,[10]=28} local a,b,c,d,e,f,g,h=table.unpack(t,1,10) assert(a==11 and b==nil and h==3)",
+        1,
+        fuel=32768,
+    )
+    check(
+        "local-spread",
+        "local t={[1]=1,[8]=8,[14]=14} local a,b,c,d,e,f,g,h=table.unpack(t,1,14) assert(a==1 and h==8)",
+        1,
+        fuel=32768,
+    )
+    check(
+        "local-prepend",
+        "local a,b,c,d,e,f,g,h=1,table.unpack({2,3,4,5,6,7,8}) assert(a==1 and h==8)",
+        1,
+        fuel=32768,
+    )
+    check(
+        "vararg-param-shadow",
+        "local function f(...x) local function g(x) x=1 return x end return g() end assert(f()==1)",
+        1,
+        fuel=32768,
+    )
+    check(
+        "vararg-assigned-first",
+        "local function f(...x) x,y={},1 end",
+        0,
+        "syntax.error.const",
+        REJECTED,
+        fuel=32768,
+    )
+    check(
+        "vararg-assigned-last",
+        "local function f(...x) y,x=1,{} end",
+        0,
+        "syntax.error.const",
+        REJECTED,
+        fuel=32768,
+    )
+
     # The unmodified cases are deliberately independent of the file driver.
     for category, file, first, last, passed, branches in [
         *(("language", "strings", n, n, 1, []) for n in range(21, 38)),
@@ -1718,10 +2040,14 @@ def matrix():
     for index, expr in enumerate(
         ["0x10000000000000000p0", "0x11111111111111.0", "0x.0000000000000000001p1"]
     ):
-        trace = check(
-            f"hex-precision-{index}", f"assert({expr}~=0)", 0, status=INCOMPLETE, fuel=8192
+        check(
+            f"hex-precision-{index}",
+            f"assert({expr}~=0)",
+            0,
+            status=INCOMPLETE,
+            fuel=8192,
+            required_glyph="binaryPrecision",
         )
-        assert any(g == "binaryPrecision" for _, g, _ in trace["glyphs"])
     # The scanner discards exactly one initial newline and normalizes
     # interior line endings for each delimiter depth. A repeated LF or
     # CR is two breaks. Opposite pairs consume just one logical line.
@@ -1767,13 +2093,7 @@ def matrix():
         ),
     ]:
         tag = "chunk-return-" + name
-        data = check(tag, body, 0)
-        stream = [x for _, x, _ in data["glyphs"]]
-        start = stream.index("chunk.done") + 1
-        assert stream[start : start + len(tail) + 1] == ["argc" + str(len(tail)), *tail], (
-            name,
-            stream[start : start + 8],
-        )
+        check(tag, body, 0, tail=tail)
     check("scientific-integral", "assert(1e4==10000 and 1e6+1==1000001)", 1, fuel=8192)
     check("ratio-compare", "assert(1/3==2/6 and 2/3~=1/3)", 1)
     check("wrong-ratio", "assert(1/3==1/2)", 0, status=FAILED)
@@ -2125,15 +2445,7 @@ def matrix():
             0,
         ),
     ]:
-        result = check(name, program, count, status=status, fuel=262144)
-        glyphs = [g for _, g, _ in result["glyphs"]]
-        cells = [g for g in glyphs if g.startswith("cell")]
-        assert len(cells) == len(set(cells))
-        assert "free1024" in glyphs and "pausedCursor" not in glyphs
-        if status == INCOMPLETE:
-            assert len(cells) == 1024 and "heapFull" in glyphs
-        else:
-            assert len(cells) < 1024 and len(cells) + glyphs.count("vacant") == 1024
+        check(name, program, count, status=status, fuel=262144, inspect_heap=True)
 
     check("extended-wrap", "assert(0x1234567890abcdef01==0x34567890abcdef01)", 1, fuel=8192)
     check("shift-to-top", "assert((1<<63)>>63 == 1)", 1, fuel=8192)
@@ -3776,6 +4088,14 @@ assert(x == 5)"""
         "local f=function() if true then return end assert(false) end assert(f()==nil)",
         1,
     )
+    if workers == 1:
+        records = [case() for case in cases.values()]
+    else:
+        # Keep full glyph traces local to each process. The summary follows
+        # declaration order, independent of how long a shape takes.
+        with ProcessPoolExecutor(workers) as pool:
+            jobs = [pool.submit(case) for case in cases.values()]
+            records = [job.result() for job in jobs]
     dump(
         "chunks.json",
         {"harfbuzz": hb.version_string(), "font_sha256": sha(FONT), "records": records},
@@ -3787,4 +4107,6 @@ assert(x == 5)"""
 
 
 if __name__ == "__main__":
-    matrix()
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--workers", type=int, default=1)
+    matrix(parser.parse_args().workers)

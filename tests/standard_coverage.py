@@ -46,23 +46,16 @@ OPEN_RANGES = [
         8,
         "load a multiline function and compare short circuit results",
     ),
-    (
-        "language",
-        "vararg",
-        59,
-        70,
-        2,
-        "twenty unpacked values sent to variadic and fixed-arity callees",
-        [(25, 25), (55, 70)],
-    ),
+    ("library", "vararg", 137, 139, 1, "load a chunk returning the main vararg list"),
+    ("library", "vararg", 142, 150, 9, "run a loaded vararg chunk with five arguments and none"),
     (
         "library",
         "vararg",
-        75,
-        75,
-        1,
-        "forward all twenty unpacked arguments to math.max",
-        [(25, 25), (55, 56), (72, 75)],
+        249,
+        257,
+        26,
+        "vararg reads do not allocate and the argument table supports writes",
+        [(234, 257)],
     ),
     (
         "library",
@@ -192,6 +185,51 @@ SYNTAX_RANGES = [
 ]
 
 RANGES = [
+    (
+        "language",
+        "vararg",
+        59,
+        70,
+        2,
+        "twenty unpacked values sent to variadic and fixed-arity callees",
+        [(25, 25), (55, 70)],
+    ),
+    (
+        "library",
+        "vararg",
+        75,
+        75,
+        1,
+        "forward all twenty unpacked arguments to math.max",
+        [(25, 25), (55, 56), (72, 75)],
+    ),
+    (
+        "language",
+        "vararg",
+        166,
+        176,
+        0,
+        "call a function with 49 missing formal arguments and two local lists",
+    ),
+    ("language", "vararg", 187, 197, 2, "capture a named rest table from a nested function"),
+    (
+        "language",
+        "vararg",
+        220,
+        230,
+        2,
+        "bind _ENV as the named parameter in two global declarations",
+    ),
+    (
+        "language",
+        "vararg",
+        234,
+        245,
+        12,
+        "read named argument slots with mixed keys",
+        [(234, 245), (257, 257)],
+    ),
+    ("language", "vararg", 252, 256, 1, "write through a named vararg table"),
     # These are the first two checks of the longer identity block.
     # Keep its two callback loops in OPEN_RANGES until they both complete.
     (
@@ -1715,6 +1753,32 @@ def observe(workers=1):
                 origin["byte_range_in_ranges"] = [0, end]
                 raw = raw[:end]
         probe("goto", first, origin, raw, 0, "global declarations and scope policies")
+    # Load's negative examples are also useful as bare syntax inputs.
+    # Preserve the payload after the long bracket's initial newline.
+    for start, finish, topic in [
+        (200, 200, "write to a named vararg parameter"),
+        (204, 207, "write to the captured vararg parameter"),
+        (214, 217, "write to a constant global with a named vararg environment"),
+    ]:
+        raw = excerpt("vararg", start, finish)
+        if start == finish:
+            begin = raw.index(b'"') + 1
+            end = raw.index(b'"', begin)
+        else:
+            begin, end = 0, raw.index(b"]]")
+        probe(
+            "vararg",
+            start,
+            {
+                "category": "reject",
+                "ranges": [(start, finish)],
+                "byte_range_in_ranges": [begin, end],
+                "diagnostics": ["syntax.error.const"],
+            },
+            raw[begin:end],
+            0,
+            topic,
+        )
     for file, n, s, topic in INVALID:
         raw = excerpt(file, n, n)
         i = raw.index(s)

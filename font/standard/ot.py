@@ -138,7 +138,7 @@ class Assembler:
         body = offsets(6 + 2 * len(rows), rows)
         return words(1, 6 + len(body), len(keys)) + body + self.cover(keys)
 
-    def classified(self, rules, expansion=14):
+    def classified(self, rules):
         """Pack compatible consecutive chain tests into format 2.
 
         All slots share a single class partition. Refine overlapping classes
@@ -171,7 +171,7 @@ class Assembler:
             ids[self.gid(g)] = classes.setdefault(sig, len(classes) + 1)
         options = {bit: [i for sig, i in classes.items() if sig & bit] for bit in sets.values()}
         groups = {}
-        budget = expansion * len(rules)
+        budget = 14 * len(rules)
         # Include every rule and its offset before encoding any 16-bit
         # offsets. A small number of long, overlapping rows can exhaust
         # the subtable even when their expansion stays below the row cap.

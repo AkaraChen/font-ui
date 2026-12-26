@@ -117,6 +117,7 @@ THREAD_SLOTS = bank("threadSlot", 8)
 COUNT = bank("argc", 9)
 # A list of return values can be longer than a call's argument vector.
 RESULTS = bank("argc", 13)
+ARG_SLOTS = len(RESULTS) - 1
 DATA = [
     "rightPad",
     "leftPad",
@@ -125,6 +126,8 @@ DATA = [
     "rndSeed",
     "rndPair",
     "packWide",
+    "wideRest",
+    "wideCall",
     "spread",
     "wideExit",
     "arrayWide",
@@ -353,7 +356,7 @@ def runtime(m):
                 for i in range(
                     {
                         "packedByte": 8,
-                        "arg": len(RESULTS) - 1,
+                        "arg": ARG_SLOTS,
                         "caller": len(DEPTH),
                         "active": len(DEPTH),
                     }.get(prefix, 1),
@@ -414,30 +417,34 @@ def runtime(m):
     m.hide(selected)
     choose = ch(tag, selected)
     # The most recent write is the only live tag for an address.
-    # A filter exposes one page. Tag order is arbitrary after replacement,
-    # so test up to four other live tags before the requested column.
-    # Only the filter varies between pages. The column selector is
-    # temporary and must restore H even for a missing reference.
-    width = 5
-    heads = bank("addressColumn", width)
-    select_column = [a.change({"H": h}) for h in heads]
-    reset_column = const(heads, "H")
-    find = []
-    for j, h in enumerate(heads):
-        match = tag[j::width]
-        other = [t for i, t in enumerate(tag) if i % width != j]
-        for k in range(width):
-            find.append(([h, *[other] * k, match], [(k + 1, choose), (0, reset_column)]))
-        find.append(([h], [(0, reset_column)]))
-    shared = a.classified(find, expansion=64)
-    assert shared
+    # Activate every tag on a single page in one projection. A second
+    # projection sees just the active tags outside the desired column.
+    # After restoring these tags, only the requested address is selected.
+    # This stays valid across replacement, GC, and sparse or partial pages.
+    width = 8
+    back_to_cell = ch(selected, tag)
+
+    def visit(columns, action):
+        return a.classified(
+            [
+                (["H", *([columns] * k)], [(i, action) for i in range(k, 0, -1)])
+                for k in range(width, 0, -1)
+            ]
+        )
+
+    page = visit(tag, choose)
+    restore = visit(selected, back_to_cell)
     pages = [
-        a.lookup(6, [shared], visible=[*heads, *tag[i : i + width]])
-        for i in range(0, len(tag), width)
+        a.lookup(6, [page], visible=["H", *tag[i : i + width]]) for i in range(0, len(tag), width)
+    ]
+    reset = [
+        a.lookup(
+            6, [restore], visible=["H", *[g for i, g in enumerate(selected) if i % width != j]]
+        )
+        for j in range(width)
     ]
     selectors = [
-        (["H", p], [(0, select_column[i % width]), (0, pages[i // width])])
-        for i, p in enumerate(PTR)
+        (["H", p], [(0, pages[i // width]), (0, reset[i % width])]) for i, p in enumerate(PTR)
     ]
     address_group = 48
     indirect = proj(
@@ -662,27 +669,39 @@ def runtime(m):
     r(["gcOption", text], ["raise", "invalidOptionError"])
     r(["gcExplicit"], ["gcRoots", "got", NUM[0]], after=[pause])
     r(["gcRoots"], ["gcVisit", "?"], after=[proj(save_roots), copy, drop])
-    r(["gcVisit", PTR], ["gcRoots"], [indirect])
+    # The page selector borrows the entire selected bank for a single
+    # access. Queue an address as a tagged field before the next visit
+    # can restore provisional selections in a different column.
+    pending = "queuedAddress"
+    m.hide(pending)
+    enqueue = a.change({g: [pending, s] for g, s in zip(selected, slots)})
+    queue = proj([(["H", selected], [(1, enqueue)])])
+
+    r(["gcVisit", PTR], ["gcRoots"], [indirect], [queue])
     r(["gcVisit", "?"], ["gcUnmask", "gcWalk"])
     r(["gcUnmask"], [], after=[*each(masks, bring_back, "gcUnmask")])
-    # A selected address is queued and no longer matches indirect.
-    # Transfer one marked record at a time without recursion.
     scan_fields = a.context(
         [
             (
-                [selected, stored, stored, stored],
-                [(0, ch(selected, reusable)), (1, mark), (2, mark), (3, mark)],
+                [pending, slots, stored, stored, stored],
+                [
+                    (4, mark),
+                    (3, mark),
+                    (2, mark),
+                    (1, ch(slots, reusable)),
+                    (0, const([pending], [])),
+                ],
             )
         ],
-        visible=selected + stored,
+        visible=[pending, *stored],
     )
-    scan = proj([(["H", selected], [(1, scan_fields)])])
+    scan = proj([(["H", pending], [(1, scan_fields)])])
     r(
         ["gcWalk"],
         ["gcCell", "?3", "?2", "?", "gcEnd"],
         after=[scan, drain[0], promote("?2"), drain[1], promote("?3"), drain[2]],
     )
-    r(["gcCell", PTR], ["gcCell"], [indirect])
+    r(["gcCell", PTR], ["gcCell"], [indirect], [queue])
     ptr_set = set(PTR)
     r(["gcCell", [g for g in DATA if g not in ptr_set]], ["gcCell"])
     r(["gcCell", "gcEnd"], ["gcWalk"])
@@ -1338,13 +1357,13 @@ def runtime(m):
     r(["switch", ENV, ENV], [(2, callers), (3, env), "argsOpen"])
     look(["argsOpen"], ["argsLP"])
     look(["argsLP", "lp"], ["formal"], [take])
-    r(["formal", "rp"], ["stmt"], [take], [discard_arg] * (len(COUNT) - 1))
+    r(["formal", "rp"], ["stmt"], [take], [discard_arg] * ARG_SLOTS)
     r(["formal", NAMES], ["param", "?", 2], [take], getarg)
     r(["param", "?", NAMES], ["param", "nil", 3])
     r(["param", VAL, NAMES], ["binding", "?", 2, 3, "moreParams"], after=getenv)
     look(["moreParams"], ["formalSep"])
     look(["formalSep", "comma"], ["formal"], [take])
-    r(["formalSep", "rp"], ["stmt"], [take], [discard_arg] * (len(COUNT) - 1))
+    r(["formalSep", "rp"], ["stmt"], [take], [discard_arg] * ARG_SLOTS)
     look(["ret", VAL], ["returnTo", 2])
     r(["returnTo", "semi", VAL], ["ret", 3], [take])
     # A return exits all active arms of this invocation. The caller

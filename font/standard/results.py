@@ -7,10 +7,11 @@ from runtime import COUNT, ENV, NAMES, OP, PTR, RESULTS, VAL
 def results(m, look, take, env, getenv, getcaller, register, remove, pop):
     r = m.rule
     names, read_name = register("resultName", NAMES)
-    for n, stage in [(2, "pairEq"), (3, "tripleEq"), (4, "quadEq"), (5, "fiveEq")]:
-        if 3 <= n < 5:
+    widths = ["pairEq", "tripleEq", "quadEq", "fiveEq", "sixEq", "sevenEq", "eightEq"]
+    for n, stage in enumerate(widths, 2):
+        if 3 <= n <= len(widths):
             look([stage, "comma"], ["extraLocal" + str(n)], [take])
-            look(["extraLocal" + str(n), NAMES], ["quadEq" if n == 3 else "fiveEq", 2], [take])
+            look(["extraLocal" + str(n), NAMES], [widths[n - 1], 2], [take])
         r(
             [stage, [t for t in TOKENS if t not in ("eq", "comma", "lt")], *([NAMES] * n)],
             [
@@ -32,24 +33,50 @@ def results(m, look, take, env, getenv, getcaller, register, remove, pop):
     r(["post", "comma", VAL, "ret"], ["expr", "returnMore", COUNT[1], 3], [take])
     look(["pairEq", "comma", NAMES, NAMES], ["thirdName", 3, 4], [take])
     look(["thirdName", NAMES, NAMES, NAMES], ["tripleEq", 2, 3, 4], [take])
-    for stage in ("tripleEq", "quadEq", "fiveEq"):
+    for stage in widths[1:]:
         r([stage, "eq"], ["expr", "tripleInit"], [take])
     terminal = [t for t in TOKENS if t not in [*OP, "lp", "dot", "ls", "comma"]]
-    stages = ["tripleInit", "init2", "init3", "init4", "init5"]
+    stages = ["tripleInit", *(f"init{i}" for i in range(2, len(COUNT)))]
     for i, stage in enumerate(stages, 1):
         if i < len(stages):
             r(["post", "comma", VAL, stage], ["expr", stages[i], 3], [take])
         r(["post", terminal, VAL, stage], ["deliver", COUNT[i], 3])
     # Expand only the last expression of a list. A tail call can
     # transfer all results, including nils, across multiple callers.
+    from lex import INTEGERS as U
+
+    slots, _ = register("arg", VAL)
     closing = ["semi", *END, *ELSE, *FI, *NEXT, *UNTIL, "endDo", "eof"]
     for i, count in enumerate(RESULTS):
         tail = [VAL] * i
         values = list(range(3, i + 3))
+        look(["received", count, *tail, stages[1:]], ["initializerEnd", count, *values, i + 3])
+        for j, stage in enumerate(stages[1:], 1):
+            keep = min(len(COUNT) - 1 - j, i)
+            r(
+                ["initializerEnd", terminal, count, *tail, stage],
+                ["deliver", COUNT[j + keep], *range(4 + i - keep, 4 + i)],
+            )
+        r(
+            ["initializerEnd", TOKENS, count, *tail, stages[1:]],
+            ["post", 2, "nil" if i == 0 else i + 3, i + 4],
+        )
         if i + 1 < len(RESULTS):
             r(
                 ["received", count, *tail, "protected"],
                 ["received", RESULTS[i + 1], *values, "true"],
+            )
+        else:
+            r(
+                ["received", count, *tail, "protected"],
+                [
+                    "collectPack",
+                    "nil",
+                    U[0],
+                    *[(k, slots) for k in values],
+                    "packedProtected",
+                    U[i],
+                ],
             )
         look(["received", count, *tail, "arg", COUNT], ["lastArguments", count, *values, i + 4])
         for j, prior in enumerate(COUNT[: max(0, len(COUNT) - i)]):
@@ -57,6 +84,19 @@ def results(m, look, take, env, getenv, getcaller, register, remove, pop):
                 ["lastArguments", "rp", count, *tail, prior],
                 ["call", COUNT[i + j], *range(4, i + 4)],
                 [take],
+            )
+        if i:
+            r(
+                ["lastArguments", "rp", count, *tail, COUNT[max(0, len(COUNT) - i) :]],
+                [
+                    "collectPack",
+                    "nil",
+                    U[0],
+                    *[(k, slots) for k in range(4, i + 4)],
+                    "packedArgs",
+                    U[i],
+                    i + 4,
+                ],
             )
         r(
             ["lastArguments", [t for t in TOKENS if t != "rp"], count, *tail, COUNT],
@@ -98,6 +138,19 @@ def results(m, look, take, env, getenv, getcaller, register, remove, pop):
                 ["lastResults", closing, count, *tail, RESULTS[j]],
                 ["exitList", RESULTS[i + j], *range(4, 4 + i)],
             )
+        if i and len(RESULTS) - i < len(COUNT):
+            r(
+                ["lastResults", closing, count, *tail, COUNT[len(RESULTS) - i :]],
+                [
+                    "collectPack",
+                    "nil",
+                    U[0],
+                    *[(k, slots) for k in range(4, i + 4)],
+                    "packedReturn",
+                    U[i],
+                    i + 4,
+                ],
+            )
         r(
             ["lastResults", [t for t in TOKENS if t not in closing], count, *tail, RESULTS],
             ["post", 2, scalar, "returnMore", i + 4],
@@ -117,11 +170,11 @@ def results(m, look, take, env, getenv, getcaller, register, remove, pop):
             after=[remove, pop, *getenv],
         )
         if i >= len(COUNT):
-            # The first five values suffice for local declarations.
+            # The first eight values suffice for local declarations.
             for destination in ("firstValue", "tripleInit"):
                 r(
                     ["received", count, *tail, destination],
-                    ["received", COUNT[5], *range(i - 2, 3 + i), destination],
+                    ["received", COUNT[-1], *range(i - 5, 3 + i), destination],
                 )
             r(["received", count, *tail], ["got", 2 + i])
     for cont, state in [
@@ -172,7 +225,7 @@ def results(m, look, take, env, getenv, getcaller, register, remove, pop):
                     *range(3 + max(0, i - n), 3 + i),
                 ],
             )
-        for n in [5, 4, 3, 2]:
+        for n in range(len(COUNT) - 1, 1, -1):
             # The declaration names and results are both in reverse order.
             # Ignore excess values and pad missing slots with nil.
             r(
@@ -309,6 +362,44 @@ def unpack(m, register, promote):
     )
     r(["got", num, "unpackNext", num], ["unpackReady", 2, 4])
     move(["unpackReady", num, num], ["readRange", 3, 2])
+    # Spill an open result to a private table, retaining the already
+    # read prefix. Never re-read a key whose __index has run.
+    slots, _ = register("arg", VAL)
+    offset = len(RESULTS) - 1
+    r(
+        [
+            "different",
+            "moreResults",
+            VAL,
+            num,
+            SIGNED[:-1],
+            PTR,
+            RESULTS[-2],
+            *[VAL] * (offset - 1),
+        ],
+        [
+            "collectPack",
+            "nil",
+            Z,
+            (3, slots),
+            "spill",
+            4,
+            (5, step),
+            6,
+            *[(i, slots) for i in range(8, 8 + offset - 1)],
+        ],
+    )
+    move(["got", PTR, "spill", *frame], ["readMore", 4, 5, 6, 2, U[offset + 1]])
+    packet = [*frame, PTR, U]
+    move(["readMore", *packet], ["metaRead", 3, 4, "extraEntry", 2, 3, 4, 5, 6])
+    r(["raise", VAL, "extraEntry", *packet], ["raise", 2])
+    move(["got", VAL, "extraEntry", *packet], ["writeIndex", 2, 8, 7, "checkSpill", 4, 5, 6, 7, 8])
+    move(["checkSpill", *packet], ["compare", 2, 3, "spillEnd", 2, 3, 4, 5, 6])
+    move(["sameValue", "spillEnd", *packet], ["writeIndex", 7, "n", 6, "spread", 7, 6])
+    r(
+        ["different", "spillEnd", num, SIGNED[:-1], VAL, PTR, U[:-1]],
+        ["readMore", 3, (4, step), 5, 6, (7, step)],
+    )
     for n, count in enumerate(RESULTS):
         r(["raise", VAL, "unpacking", *frame, count, *([VAL] * n)], ["raise", 2])
 
@@ -327,6 +418,11 @@ def variadic(m, look, take, args, getarg, getenv, copy):
     look(["formal", "varargs"], ["restName"], [take])
     look(["restName", NAMES], ["restClose", 2], [take])
     r(["restName", "rp"], ["restClose", "rp", hidden])
+    r(
+        ["restClose", "rp", [hidden, *NAMES], "wideParams", nums, [*nums, *PTR], PTR],
+        ["sliceArgs", 3, 5, 6, 7],
+        [take],
+    )
     r(["restClose", "rp"], ["collectRest", "nil", nums[0]], [take])
     # table.pack and the vararg table both retain the explicit count.
     for i, c in enumerate(COUNT):
@@ -454,24 +550,53 @@ def sparse_results(m, look, take, env, getenv, getcaller, register, remove, pop,
     """
     from lex import INTEGERS as U
     from lex import SIGNED, SINGLE
-    from machine import reorder
+    from machine import rename, reorder
     from runtime import DATA
 
     r = m.rule
     move = reorder(m, *register("target", DATA), promote)
     n = [*SIGNED, *PTR]
     block = [n, PTR]
-    done = ["packWide", "spread", "wideExit", "arrayWide"]
+    done = ["packWide", "spread", "wideExit", "arrayWide", "wideRest", "wideCall"]
     r(["snapshot", *block], ["prepend", 2, 3, "spread", COUNT[0]])
     for i, c in enumerate(COUNT):
         move(
             ["prepend", *block, done, c, *[VAL] * i],
             ["call", c, *range(6, i + 6), "table.pack", "wideStart", 2, 3, U[i], 4],
         )
+    # When a sparse list is passed to a Lua closure, leave its snapshot
+    # on the frame and read formal arguments lazily. Move the remaining
+    # integer keys onto the named vararg table, shifted past the formals.
+    param = ["wideParams", U, *block]
+    r(["restArgs", "rp", *block, COUNT[0], PTR], ["wideInvoke", 3, 4, 6], [take])
+    for i, c in enumerate(COUNT[1:], 1):
+        r(
+            ["restArgs", "rp", *block, c, *[VAL] * i, PTR],
+            ["prepend", 3, 4, "wideCall", c, *range(6, i + 7)],
+            [take],
+        )
+    r(["wideResult", "wideCall", *block], ["wideInvoke", 3, 4])
+    move(["wideInvoke", *block, PTR], ["read", 4, "invoke", 4, "wideParams", U[1], 2, 3, "got"])
+    for q in ["formal", "formalSep"]:
+        r([q, "rp", *param], ["stmt"], [take])
+    r(["formal", NAMES, *param], ["getParam", 2, 4, 5, 6], [take])
+    move(
+        ["getParam", NAMES, U[:-1], *block],
+        ["indexed", 3, 5, "boundWide", 2, (3, rename(U[:-1], U[1:])), 4, 5],
+    )
+    r(["got", VAL, "boundWide", NAMES, U, *block], ["param", 2, 4, "wideParams", 5, 6, 7])
+    vararg = ["varargsRef", *NAMES]
+    move(["sliceArgs", vararg, U[1], *block], ["restTable", 5, 2])
+    offset = {v: SIGNED[len(U) - i] for i, v in enumerate(U) if i >= 2}
+    move(
+        ["sliceArgs", vararg, U[2:], *block],
+        ["call", COUNT[0], "table.pack", "wideStart", 4, 5, (3, offset), "wideRest", 2],
+    )
+    r(["wideResult", "wideRest", n, PTR], ["restTable", 4])
     # Each step calls raw next. Stale values, nil deletions and
     # non-sequence fields (including the old n) must not leak out.
-    state = [*block, PTR, U, done]
-    move(["got", PTR, "wideStart", *block, U, done], ["wideNext", "nil", 4, 5, 2, 6, 7])
+    state = [*block, PTR, SIGNED, done]
+    move(["got", PTR, "wideStart", *block, SIGNED, done], ["wideNext", "nil", 4, 5, 2, 6, 7])
     move(["wideNext", VAL, *state], ["call", COUNT[2], 2, 4, "next", "wideItem", 3, 4, 5, 6, 7])
     move(
         ["received", COUNT[2], VAL, VAL, "wideItem", *state],
@@ -492,17 +617,25 @@ def sparse_results(m, look, take, env, getenv, getcaller, register, remove, pop,
         ["got", "true", "wideInside", VAL, n, *state],
         ["add", 9, 5, "wideSlot", 4, 5, *range(6, 11)],
     )
+    r(["got", SIGNED[: len(U)], "wideSlot", VAL, n], ["wideNext", 5])
     move(
         ["got", n, "wideSlot", VAL, n, *state],
         ["writeIndex", 4, 2, 8, "wideNext", 5, *range(6, 11)],
     )
     r(["received", COUNT[1], "nil", "wideItem", *block, PTR, U, "arrayWide"], ["got", 7])
     move(["received", COUNT[1], "nil", "wideItem", *state], ["add", 8, 5, "wideDone", 7, 9])
+    r(
+        ["got", SIGNED[: -len(U)], "wideDone", PTR, "wideRest"],
+        ["got", U[0], "wideDone", 4, "wideRest"],
+    )
     move(["got", n, "wideDone", PTR, done], ["writeIndex", 2, "n", 4, "wideResult", 5, 2, 4])
     r(["wideResult", "packWide", n, PTR], ["got", 4])
     for tag in ["spread", "wideExit"]:
         r(["wideResult", tag, *block], [tag, 3, 4])
     closing = ["semi", *END, *ELSE, *FI, *NEXT, *UNTIL, "endDo", "eof"]
+    move(["got", PTR, "packedProtected", U], ["spread", 4, 2, "protected"])
+    move(["got", PTR, "packedReturn", U], ["prepend", 4, 2, "wideExit"])
+    r(["spread", *block, "protected"], ["prepend", 2, 3, "spread", COUNT[1], "true"])
     look(["spread", *block, "ret"], ["restTail", 2, 3])
     look(["spread", *block, "returnMore"], ["restPrepend", 2, 3])
     r(["restTail", closing, *block], ["wideExit", 3, 4])
@@ -526,6 +659,55 @@ def sparse_results(m, look, take, env, getenv, getcaller, register, remove, pop,
     r(["wideSep", TOKENS, *block, ENV, U], ["indexed", U[1], 4, "wideSingle", 5, 6])
     look(["got", VAL, "wideSingle", ENV, U], ["afterSeparator", COUNT[1], 2, 4, 5])
     look(["spread", *block, "arg", COUNT], ["restArgs", 2, 3, 5])
+    move(["got", PTR, "packedArgs", U, COUNT], ["restArgs", "rp", 4, 2, 5])
+    r(["restArgs", "rp", U, PTR, COUNT[1], U[1:], "select"], ["wideSelect", 3, 4, 6], [take])
+    negative = SIGNED[: -len(U)]
+    r(["restArgs", "rp", U, PTR, COUNT[1], U[0], "select"], ["raise", "nil"], [take])
+    r(["restArgs", "rp", U, PTR, COUNT[1], negative, "select"], ["fromEnd", 3, 4, 6], [take])
+    move(["fromEnd", U, PTR, negative], ["add", 4, 2, "selectedIndex", 2, 3])
+    r(["got", negative, "selectedIndex", U, PTR], ["raise", "nil"])
+    move(["got", U[:-1], "selectedIndex", U, PTR], ["wideSelect", 4, 5, (2, rename(U[:-1], U[1:]))])
+    move(["wideSelect", U, PTR, U], ["call", COUNT[3], 2, 4, 3, "table.unpack"])
+    addr, get_addr = register("target", PTR)
+    for func in ["math.max", "math.min"]:
+        r(
+            ["restArgs", "rp", U[1:], PTR, COUNT[0], func],
+            ["indexed", U[1], "?", "foldRange", U[1], 3, 4, (4, addr), func],
+            [take],
+            get_addr,
+        )
+        for i, c in enumerate(COUNT[1:], 1):
+            r(
+                ["restArgs", "rp", U[1:], PTR, c, *[VAL] * i, func],
+                ["wideExtremum", 3, 4, c, *range(6, i + 6), func],
+                [take],
+            )
+            move(
+                ["wideExtremum", U, PTR, c, *[VAL] * i, func],
+                ["call", c, *range(5, 5 + i), func, "foldEndItem", 2, 3, func],
+            )
+    move(
+        ["got", VAL, "foldEndItem", U, PTR, ["math.min", "math.max"]],
+        ["indexed", U[1], 5, "foldItem", 2, U[1], 4, 5, 6],
+    )
+    fold = [U, U, PTR, ["math.min", "math.max"]]
+    move(["got", VAL, "foldRange", *fold], ["compare", 4, 5, "foldEnd", 2, 4, 5, 6, 7])
+    r(["sameValue", "foldEnd", VAL, *fold], ["got", 3])
+    move(
+        ["different", "foldEnd", VAL, U[:-1], *fold[1:]],
+        [
+            "indexed",
+            (4, rename(U[:-1], U[1:])),
+            6,
+            "foldItem",
+            3,
+            (4, rename(U[:-1], U[1:])),
+            5,
+            6,
+            7,
+        ],
+    )
+    move(["got", VAL, "foldItem", VAL, *fold], ["call", COUNT[2], 2, 4, 8, "foldRange", 5, 6, 7, 8])
     r(["restArgs", "rp", *block, COUNT[0], "table.pack"], ["got", 4], [take])
     for i, c in enumerate(COUNT[1:], 1):
         r(
@@ -535,5 +717,12 @@ def sparse_results(m, look, take, env, getenv, getcaller, register, remove, pop,
         )
     r(["restArgs", "rp", *block, COUNT[1], SINGLE[35], "select"], ["got", 3], [take])
     r(["restArgs", [t for t in TOKENS if t != "rp"], *block], ["indexed", U[1], 4, "arg"])
-    r(["spread", *block, ["firstValue", "tripleInit"]], ["restRead", COUNT[5], COUNT[0], 3, 4])
+    r(
+        [
+            "spread",
+            *block,
+            ["firstValue", "tripleInit", *(f"init{i}" for i in range(2, len(COUNT)))],
+        ],
+        ["restRead", COUNT[-1], COUNT[0], 3, 4],
+    )
     r(["spread", *block], ["indexed", U[1], 3])

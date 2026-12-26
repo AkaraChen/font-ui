@@ -272,7 +272,7 @@ def syntax(m, look, take, remove, ops):
     r(["params", "comma"], ["syntax.error.params"])
     for stage in ("params", "nextParam"):
         look([stage, "varargs"], ["varargParam"], [take])
-    look(["varargParam", names], ["varargEnd", (2, mutable)], [take])
+    look(["varargParam", names], ["varargEnd", (2, fixed)], [take])
     for stage in ("varargParam", "varargEnd"):
         look([stage, "rp"], ["checkStmt"], [take])
         r([stage, "comma"], ["syntax.error.vararg"])

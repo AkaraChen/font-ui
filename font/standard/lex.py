@@ -354,7 +354,11 @@ QUERY = bank("query", 128)
 
 
 def lex(a):
-    raw = {c: f"u{ord(c):04X}" for c in CHARS}
+    # Standard PostScript names don't consume custom format-2 indices.
+    # Reserve H (the engine head) and n (the table length key).
+    raw = {
+        c: c if c.isascii() and c.isalpha() and c not in "Hn" else f"u{ord(c):04X}" for c in CHARS
+    }
     a.cmap.update({ord(c): g for c, g in raw.items()})
     a.cmap[SEP] = "events"
     a.cmap.update({SEP + 1 + i: g for i, g in enumerate(QUERY)})
