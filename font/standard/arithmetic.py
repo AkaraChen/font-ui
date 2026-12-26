@@ -35,6 +35,26 @@ def numbers(m, take, register, look):
     )
     r(["atom", "sub"], ["expr", "neg"], [take])
     r(["post", [t for t in TOKENS if t != "power"], SIGNED, "neg"], ["got", (3, inverse)])
+    # Signed high digits preserve sign extension for bitwise operations.
+    from operator import and_, or_, xor
+
+    r(["atom", "bitXor"], ["expr", "complement"], [take])
+    r(
+        ["post", [t for t in TOKENS if t != "power"], SIGNED, "complement"],
+        ["got", (3, {g: VALUES.get(~i, "overflow") for i, g in VALUES.items()})],
+    )
+    for op, fn in [("bitOr", or_), ("bitAnd", and_), ("bitXor", xor)]:
+        r([op, SIGNED, SIGNED], [op + "Low", (2, units), (2, blocks), (3, units), (3, blocks)])
+        for i, d in enumerate(low):
+            r(
+                [op + "Low", d, highs, low],
+                [op + "High", 3, (4, {g: low[fn(i, j)] for j, g in enumerate(low)})],
+            )
+        for i, h in high.items():
+            r(
+                [op + "High", h, low, highs],
+                ["packInt", 3, (4, {g: high.get(fn(i, j), "overflow") for j, g in high.items()})],
+            )
     for op, sign in [("add", 1), ("sub", -1)]:
         a = op + "Low"
         r([op, SIGNED, SIGNED], [a, (2, units), (2, blocks), (3, units), (3, blocks)])
@@ -107,7 +127,40 @@ def numbers(m, take, register, look):
     negative = SIGNED[: LIMIT - 1]
     inc = rename(UINT[:-1], UINT[1:])
     dec = rename(UINT[1:], UINT[:-1])
+    for op, reverse in [("shl", "shr"), ("shr", "shl")]:
+        r([op, negative, SIGNED], [reverse, (2, inverse), 3])
+        r([op, ZERO, SIGNED], ["got", 3])
+        r([op, UINT[64:], SIGNED], ["got", ZERO])
+    r(
+        ["shr", UINT[1:64], UINT],
+        ["shr", (2, dec), (3, {g: UINT[i >> 1] for i, g in enumerate(UINT)})],
+    )
+    r(["shl", UINT[1:64], list(twice)], ["shl", (2, dec), (3, twice)])
     absolute = {g: UINT[abs(n)] for n, g in VALUES.items()}
+    r(
+        ["call", COUNT[1], PTR, ["math.abs", "math.floor", "math.ceil", "math.tointeger"]],
+        ["read", 3, "mathDecimal", 4],
+    )
+    r(
+        ["mathDecimal", "decimalValue", SIGNED, SIGNED, "math.abs"],
+        ["new", "decimalValue", (3, absolute), (4, absolute), "got"],
+    )
+    r(["mathDecimal", "decimalValue", ZERO, SIGNED, "math.tointeger"], ["got", 4])
+    r(["mathDecimal", "decimalValue", SIGNED, SIGNED, "math.tointeger"], ["got", "nil"])
+    r(
+        ["mathDecimal", "decimalValue", negative, SIGNED[1:], "math.floor"],
+        ["got", (4, rename(SIGNED[1:], SIGNED[:-1]))],
+    )
+    r(
+        ["mathDecimal", "decimalValue", UINT[1:], SIGNED[:-1], "math.ceil"],
+        ["got", (4, rename(SIGNED[:-1], SIGNED[1:]))],
+    )
+    r(["mathDecimal", "decimalValue", SIGNED, SIGNED, ["math.floor", "math.ceil"]], ["got", 4])
+    # Preserve the numeric subtype through mixed sums with an integral float.
+    for op in ("add", "sub"):
+        r([op, PTR, SIGNED], ["read", 2, "decimalOp", 3, op])
+        r(["decimalOp", "decimalValue", ZERO, SIGNED, SIGNED, op], [op, 4, 5, "asFloat"])
+    r(["got", SIGNED, "asFloat"], ["new", "decimalValue", ZERO, 2, "got"])
     r(["call", COUNT[1], SIGNED, "math.abs"], ["got", (3, absolute)])
     r(["call", COUNT[1], SIGNED, ["math.ceil", "math.floor", "math.tointeger"]], ["got", 3])
     r(["call", COUNT[1], SIGNED, "math.type"], ["got", "kind.integer"])
@@ -128,6 +181,11 @@ def numbers(m, take, register, look):
 
     # Work with magnitudes. For opposite signs a non-zero remainder
     # requires the next lower quotient. Lua's remainder follows the divisor.
+    for numbers, sign in [(UINT, "positive"), (negative, "minus")]:
+        r(
+            ["call", COUNT[2], SIGNED, numbers, "math.fmod"],
+            ["quotient", (3, absolute), (4, absolute), ZERO, "mod", "up", sign],
+        )
     for op in ("floorDiv", "mod", "divide"):
         for i, d in enumerate([UINT[1:], negative]):
             for j, n in enumerate([UINT, negative]):

@@ -42,6 +42,8 @@ def syntax(m, look, take, remove, ops):
         "__tostring",
         "__index",
         "__newindex",
+        "self",
+        "n",
         *BUILTINS,
         *FIELDS,
     ]
@@ -99,7 +101,7 @@ def syntax(m, look, take, remove, ops):
     r(["checkStmt", WHILE], ["checkExpr", "loopCondition"], [take])
     look(["checkStmt", FOR], ["forName"], [take])
     look(["forName", names], ["forSep"], [take])
-    r(["forName", ["gt", "lt", "eq", "eof"]], ["syntax.error.for"])
+    r(["forName", ["gt", "lt", "shr", "shl", "eq", "eof"]], ["syntax.error.for"])
     look(["forSep", "comma"], ["iterName"], [take])
     look(["iterName", names], ["iterSep"], [take])
     look(["iterSep", "comma"], ["iterName"], [take])
@@ -127,6 +129,8 @@ def syntax(m, look, take, remove, ops):
     r(["returnEnd", names], ["syntax.error.return"])
     look(["checkStmt", names], ["checkName"], [take])
     r(["checkName", "eq"], ["checkExpr", "initializer"], [take])
+    look(["checkName", "comma"], ["nextTarget"], [take])
+    look(["nextTarget", names], ["checkName"], [take])
     look(["checkName", "dot"], ["memberName"], [take])
     look(["memberName", names], ["checkName"], [take])
     r(["checkName", "ls"], ["checkExpr", "stmtIndex"], [take])
@@ -138,11 +142,19 @@ def syntax(m, look, take, remove, ops):
     look(["methodArgs", "lp"], ["checkArgs"], [take])
     r(["methodArgs", closing], ["syntax.error.arguments"])
     look(["checkExpr"], ["operand"])
-    r(["operand", ["not", "length", "sub"]], ["checkExpr"], [take])
+    r(["operand", ["not", "length", "sub", "bitXor"]], ["checkExpr"], [take])
+    look(["operand", "varargs"], ["tailLiteral"], [take])
     look(["operand", literal], ["tailLiteral"], [take])
     look(["operand", names], ["tailExpr"], [take])
     look(["operand", FUN], ["paramsOpen"], [take])
     look(["paramsOpen", "lp"], ["params"], [take])
+    r(["params", "comma"], ["syntax.error.params"])
+    for stage in ("params", "nextParam"):
+        look([stage, "varargs"], ["varargParam"], [take])
+    look(["varargParam", names], ["varargEnd"], [take])
+    for stage in ("varargParam", "varargEnd"):
+        r([stage, "rp"], ["validate", "inFunc"], [take])
+        r([stage, "comma"], ["syntax.error.vararg"])
     look(["params", names], ["paramSep"], [take])
     look(["nextParam", names], ["paramSep"], [take])
     r(["nextParam", "rp"], ["syntax.error.params"])
@@ -162,6 +174,7 @@ def syntax(m, look, take, remove, ops):
     look(["tailLiteral", ["comma", "semi"], "tableField"], ["fieldList"], [take])
     r(["tailLiteral", "eof", "tableField"], ["syntax.error.table"])
     look(["tailLiteral", "rb", "tableField"], ["tailLiteral"], [take])
+    r(["operand", "ls"], ["syntax.error.delimiter"])
     r(["operand", "lp"], ["checkExpr", "paren"], [take])
     r(
         [
@@ -179,6 +192,10 @@ def syntax(m, look, take, remove, ops):
                 "unequal",
                 "lt",
                 "gt",
+                "shr",
+                "shl",
+                "bitAnd",
+                "bitOr",
                 "add",
                 "mul",
             ],

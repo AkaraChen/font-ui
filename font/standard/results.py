@@ -7,6 +7,28 @@ from runtime import COUNT, ENV, NAMES, OP, PTR, VAL
 def results(m, look, take, env, getenv, getcaller, register, remove, pop):
     r = m.rule
     names, read_name = register("resultName", NAMES)
+    for n, stage in [(2, "pairEq"), (3, "tripleEq"), (4, "quadEq"), (5, "fiveEq")]:
+        if 3 <= n < 5:
+            look([stage, "comma"], ["extraLocal" + str(n)], [take])
+            look(["extraLocal" + str(n), NAMES], ["quadEq" if n == 3 else "fiveEq", 2], [take])
+        r(
+            [stage, [t for t in TOKENS if t not in ("eq", "comma")], *([NAMES] * n)],
+            [
+                "installResults",
+                *(["nil"] * n),
+                "endResults",
+                *((j, names) for j in range(3, n + 3)),
+            ],
+        )
+    look(["assign", "comma", NAMES], ["target2", 3], [take])
+    look(["target2", NAMES, NAMES], ["targets", 2, 3], [take])
+    look(["targets", "comma", NAMES, NAMES], ["target3", 3, 4], [take])
+    look(["target3", NAMES, NAMES, NAMES], ["targets", 2, 3, 4], [take])
+    r(["targets", "eq"], ["expr", "assignValues"], [take])
+    r(["post", "comma", VAL, "assignValues"], ["expr", "assignPair", 3], [take])
+    r(["post", "comma", VAL, "assignPair", VAL], ["expr", "assignTriple", 3, 5], [take])
+    for i, stage in enumerate(["assignValues", "assignPair", "assignTriple"], 1):
+        r(["post", TOKENS, VAL, stage], ["writeValues", COUNT[i], 3])
     r(["post", "comma", VAL, "ret"], ["expr", "returnMore", COUNT[1], 3], [take])
     look(["pairEq", "comma", NAMES, NAMES], ["thirdName", 3, 4], [take])
     look(["thirdName", NAMES, NAMES, NAMES], ["tripleEq", 2, 3, 4], [take])
@@ -46,6 +68,10 @@ def results(m, look, take, env, getenv, getcaller, register, remove, pop):
             ["discardList", "?", COUNT[i], *range(3, 3 + i)],
             after=[remove, pop, *getenv],
         )
+        r(
+            ["received", COUNT[i], *tail, "assignValues"],
+            ["writeValues", COUNT[i], *range(3, 3 + i)],
+        )
         r(["received", COUNT[i], *tail, "firstValue"], ["deliver", COUNT[i], *range(3, 3 + i)])
         r(["received", COUNT[i], *tail, "tripleInit"], ["deliver", COUNT[i], *range(3, 3 + i)])
         look(["received", COUNT[i], *tail, "arg", COUNT[0]], ["lastArguments", 2, *range(3, 3 + i)])
@@ -53,6 +79,16 @@ def results(m, look, take, env, getenv, getcaller, register, remove, pop):
         r(["lastArguments", TOKENS, COUNT[i], *tail], ["post", 2, 3 + i, "arg", COUNT[0]])
         r(["received", COUNT[i], *tail], ["got", 2 + i])
         for n in [3, 2]:
+            r(
+                ["writeValues", COUNT[i], *tail, *([NAMES] * n)],
+                [
+                    "assignNext",
+                    *(["nil"] * max(0, n - i)),
+                    *range(3 + max(0, i - n), 3 + i),
+                    "assigned",
+                    *((j, names) for j in range(3 + i, 3 + i + n)),
+                ],
+            )
             # The declaration names and results are both in reverse order.
             # Ignore excess values and pad missing slots with nil.
             r(
@@ -77,7 +113,7 @@ def unpack(m, target, read_target):
 
     r = m.rule
     r(["call", COUNT[1], PTR, "table.unpack"], ["read", 3, "unpack", 3])
-    r(["unpack", "table", ENV, INTEGERS[0], PTR], ["got", "nil"])
+    r(["unpack", "table", ENV, INTEGERS[0], PTR], ["received", COUNT[0]])
     for n in range(1, len(COUNT)):
         r(
             ["unpack", "table", ENV, INTEGERS[n], PTR],
@@ -106,3 +142,94 @@ def unpack(m, target, read_target):
                 )
             else:
                 r(step, ["received", COUNT[n], 2, *prev])
+
+
+def variadic(m, look, take, args, getarg, getenv, copy):
+    """Keep the original count, including trailing nils. A named vararg
+    and the implicit expansion refer to the same table in this activation.
+    """
+    from lex import INTEGERS as nums
+    from lex import SINGLE
+    from machine import rename
+
+    r = m.rule
+    hidden = "varargsRef"
+    look(["formal", "varargs"], ["restName"], [take])
+    look(["restName", NAMES], ["restClose", 2], [take])
+    r(["restName", "rp"], ["restClose", "rp", hidden])
+    r(["restClose", "rp"], ["collectRest", "nil", nums[0]], [take])
+    r(["collectRest", ENV], ["restValue", "?", 2], after=getarg)
+    r(
+        ["restValue", VAL, ENV, nums[:-1]],
+        [
+            "new",
+            2,
+            "?",
+            3,
+            "collectRest",
+            (4, rename(nums[:-1], nums[1:])),
+            (4, rename(nums[:-1], ["bus." + n for n in nums[1:]])),
+        ],
+        after=copy,
+    )
+    r(
+        ["restValue", "?", ENV, nums],
+        ["new", "?", "n", 3, "restHead", 4, (4, {n: "bus." + n for n in nums})],
+        after=copy,
+    )
+    r(["restHead", PTR, nums], ["new", "table", 2, 3, "restTable"])
+    r(["restTable", PTR, hidden], ["let", 2, hidden])
+    r(["restTable", PTR, NAMES], ["binding", "?", 2, hidden, "let", 2, 3], after=getenv)
+    r(["atom", "varargs"], ["load", hidden, "expandArgs"], [take])
+    r(["got", PTR, "expandArgs"], ["call", COUNT[1], 2, "table.unpack"])
+    # The last argument of a call and last list entry of a constructor
+    # expand all results. Elsewhere only one value is consumed.
+    for i, c in enumerate(COUNT):
+        tail = [VAL] * i
+        positions = list(range(3, i + 3))
+        look(
+            ["received", c, *tail, "field", "child", ENV, "table"],
+            ["listTail", c, *positions, i + 5],
+        )
+        r(
+            ["listTail", "rb", c, *tail, ENV],
+            ["collectList", *((j, args) for j in range(4, i + 4)), i + 4],
+            [take],
+        )
+        r(
+            ["listTail", TOKENS, c, *tail, ENV],
+            ["post", 2, i + 3 if i else "nil", "field", "child", i + 4, "table"],
+        )
+        if i:
+            r(["call", c, *([VAL] * (i - 1)), SINGLE[35], "select"], ["got", nums[i - 1]])
+            for start in range(1, i):
+                r(
+                    ["call", c, *([VAL] * (i - 1)), nums[start], "select"],
+                    ["received", COUNT[i - start], *range(3, i - start + 3)],
+                )
+        for already in range(1, len(COUNT) - i):
+            look(
+                ["received", c, *tail, "arg", COUNT[already]],
+                ["manyArgs", COUNT[already + i], c, *positions],
+            )
+        r(["manyArgs", "rp", COUNT, c, *tail], ["call", 3, *range(5, 5 + i)], [take])
+        for already in range(1, len(COUNT) - i):
+            r(
+                ["manyArgs", TOKENS, COUNT[already + i], c, *tail],
+                ["post", 2, 4 + i if i else "nil", "arg", COUNT[already]],
+            )
+    r(["collectList", ENV], ["listValue", "?", 2], after=getarg)
+    r(
+        ["listValue", VAL, ENV, nums[:-1]],
+        [
+            "new",
+            2,
+            "?",
+            3,
+            "collectList",
+            (4, rename(nums[:-1], nums[1:])),
+            (4, rename(nums[:-1], ["bus." + n for n in nums[1:]])),
+        ],
+        after=copy,
+    )
+    r(["listValue", "?", ENV, nums], ["new", "table", 3, 4, "got"])

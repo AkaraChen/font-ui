@@ -133,11 +133,83 @@ class Assembler:
         body = offsets(6 + 2 * len(rows), rows)
         return words(1, 6 + len(body), len(keys)) + body + self.cover(keys)
 
+    def classified(self, rules):
+        """Pack compatible consecutive chain tests into format 2.
+
+        All slots share a single class partition. Refuse overlaps, including
+        a singleton also appearing in a larger class. Preserve the priority
+        of rules for the same leading class and fall back to format 3.
+        """
+        ids = {}
+        classes = {}
+        groups = {}
+        coverage = set()
+        for inputs, actions, *context in rules:
+            if context:
+                return
+            row = []
+            for item in inputs:
+                members = frozenset(seq(item))
+                if members not in classes:
+                    idx = classes[members] = len(classes) + 1
+                    for g in members:
+                        gid = self.gid(g)
+                        if gid in ids:
+                            return
+                        ids[gid] = idx
+                row.append(classes[members])
+            coverage.update(seq(inputs[0]))
+            groups.setdefault(row[0], []).append(
+                words(
+                    0, len(row), *row[1:], 0, len(actions), *(n for pair in actions for n in pair)
+                )
+            )
+        runs = []
+        for gid, idx in sorted(ids.items()):
+            if runs and runs[-1][1] + 1 == gid and runs[-1][2] == idx:
+                runs[-1][1] = gid
+            else:
+                runs.append([gid, gid, idx])
+        definition = words(2, len(runs), *(n for run in runs for n in run))
+        cov = self.cover(coverage)
+        offsets_list = [0] * (max(groups) + 1)
+        here = 12 + 2 * len(offsets_list)
+        def_at = here + len(cov)
+        body = bytearray(cov + definition)
+        for i, parts in groups.items():
+            offsets_list[i] = here + len(body)
+            body += words(len(parts)) + offsets(2 + 2 * len(parts), parts)
+        if here + len(body) < 65536:
+            return words(2, here, def_at, def_at, def_at, len(offsets_list), *offsets_list) + body
+
     def context(self, rules, **opts):
         # Format 3. Sequence indices refer to the current (edited) sequence.
         tables = []
         exact = []
-        for rule in rules:
+
+        # Groups of similar rewrites (e.g. digits, calls and bindings)
+        # cost one 16-bit offset and one extension wrapper per group.
+        def batches(begin, end):
+            if end - begin >= 4:
+                rows = rules[begin:end]
+                if any(isinstance(v, list) for r in rows for v in r[0]):
+                    packed = self.classified(rows)
+                    if packed:
+                        yield packed
+                        return
+                    mid = (begin + end) // 2
+                    yield from batches(begin, mid)
+                    yield from batches(mid, end)
+                    return
+            yield from rules[begin:end]
+
+        for rule in batches(0, len(rules)):
+            if isinstance(rule, bytes):
+                if exact:
+                    tables.append(self.exact(exact))
+                    exact = []
+                tables.append(rule)
+                continue
             inputs, actions, *context = rule
             back, ahead = context or ([], [])
             # A nested dispatch only reads the suffix. Matching it as

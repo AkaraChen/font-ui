@@ -16,6 +16,13 @@ from standard import FONT, ROOT, dump, sha, shape, wire
 # exactly that many successful calls. Additional ranges deliberately cover
 # families that the current machine cannot finish. No driver rewriting.
 RANGES = [
+    ("language", "literals", 52, 55, 1, "skip whitespace after escape"),
+    ("language", "literals", 148, 150, 1, "long bracket line break"),
+    ("language", "literals", 151, 153, 1, "initial newline in long brackets"),
+    ("language", "literals", 154, 154, 1, "long bracket comparison"),
+    ("library", "literals", 156, 157, 1, "960-byte string length"),
+    ("library", "math", 679, 679, 1, "floating-point remainder"),
+    ("language", "bitwise", 23, 24, 1, "hex operators on assigned values", [(16, 16), (23, 24)]),
     ("language", "constructs", 28, 28, 1, "negative powers and fractional operands"),
     ("language", "constructs", 36, 38, 3, "bitwise precedence"),
     ("language", "constructs", 42, 42, 1, "mixed precedence"),
@@ -90,7 +97,9 @@ def observe():
         if syntax == VALID:
             grammar = "failed" if negative else "passed"
         elif status == REJECTED:
-            grammar = "passed" if negative else "failed"
+            grammar = (
+                "passed" if negative and syntax in origin.get("diagnostics", [syntax]) else "failed"
+            )
         else:
             grammar = "unsupported"
         verdicts = {"syntax-reject" if negative else "syntax-accept": grammar}
@@ -168,6 +177,27 @@ def observe():
         spans = context[0] if context else [(first, last)]
         src = b"".join(excerpt(file, a, b) for a, b in spans)
         probe(file, first, {"category": category, "ranges": spans}, src, count, topic)
+    # Lexical errors from the test helper's long bracket payloads.
+    # Require an actual lexical diagnostic. A bare string statement
+    # being rejected by the parser would give a false positive here.
+    for n in [*range(88, 101), 102, 103, 104, *range(107, 114)]:
+        raw = excerpt("literals", n, n)
+        i = len(b"lexerror([[")
+        j = raw.index(b"]]", i)
+        assert raw.startswith(b"lexerror([[")
+        probe(
+            "literals",
+            n,
+            {
+                "category": "reject",
+                "lines": [n, n],
+                "byte_range_in_line": [i, j],
+                "diagnostics": ["syntax.error.string", "syntax.error.escape"],
+            },
+            raw[i:j],
+            0,
+            "invalid escape sequence",
+        )
     for file, n, s, topic in INVALID:
         raw = excerpt(file, n, n)
         i = raw.index(s)

@@ -10,7 +10,7 @@ def logic(m, look, take, skip, remove):
     for op, jump, evaluate in [("and", FALSY, TRUTHY), ("or", TRUTHY, FALSY)]:
         r(["post", op, evaluate], ["expr"], [take])
         look(["post", op, jump], ["skipAtom", op, 3], [take])
-    look(["skipAtom", ["not", "sub", "length"]], ["skipAtom"], [take])
+    look(["skipAtom", ["not", "sub", "length", "bitXor"]], ["skipAtom"], [take])
     look(["skipAtom", [*STRING, *CONSTANTS, *SIGNED, *NAMES, *BUILTINS]], ["skipMore"], [take])
     for f, jump in zip(FUN, skip):
         look(["skipAtom", f], ["skipMore"], [remove, jump])

@@ -36,6 +36,11 @@ from machine import bank, rename
 PTR = bank("p", 896)
 ENV = ["nil", *PTR]
 PREC = {
+    "bitOr": 1,
+    "bitXor": 2,
+    "bitAnd": 3,
+    "shl": 4,
+    "shr": 4,
     "and": -1,
     "or": -2,
     "lt": 0,
@@ -44,17 +49,29 @@ PREC = {
     "le": 0,
     "equal": 0,
     "unequal": 0,
-    "concat": 1,
-    "add": 2,
-    "sub": 2,
-    "mul": 3,
-    "floorDiv": 3,
-    "mod": 3,
-    "divide": 3,
-    "power": 4,
+    "concat": 5,
+    "add": 6,
+    "sub": 6,
+    "mul": 7,
+    "floorDiv": 7,
+    "mod": 7,
+    "divide": 7,
+    "power": 8,
 }
 OP = list(PREC)
-NAMES = [*NAMES, "_VERSION", "_G", "_ENV", "__metatable", "__tostring", "__index", "__newindex"]
+NAMES = [
+    *NAMES,
+    "_VERSION",
+    "_G",
+    "_ENV",
+    "__metatable",
+    "__tostring",
+    "__index",
+    "__newindex",
+    "self",
+    "n",
+    "varargsRef",
+]
 STRING = [*SINGLE, "emptyString", *TYPES, *LIT, *STYLES, *COLORS, "luaVersion"]
 VAL = [*PTR, *CONSTANTS, *STRING, *SIGNED, *BUILTINS, "mainThread"]
 FALSY = ["false", "nil"]
@@ -77,11 +94,12 @@ DATA = [
     "table",
     "string",
     "repetition",
+    "identityString",
     "decimalValue",
 ]
 DEPTH = bank("depth", 12)
 RET = bank("resume", len(DEPTH))
-COUNT = bank("argc", 6)
+COUNT = bank("argc", 7)
 
 
 def runtime(m):
@@ -310,6 +328,8 @@ def runtime(m):
         "fractionPart",
         "negNumber",
         "numberType",
+        "mathDecimal",
+        "decimalOp",
         "classOf",
         "concatSize",
         "partType",
@@ -346,6 +366,10 @@ def runtime(m):
         "secondValue",
         "ignore",
         "record",
+        "restTable",
+        "restHead",
+        "collectRest",
+        "collectList",
         "converted",
         "foldText",
         "moreChars",
@@ -366,6 +390,15 @@ def runtime(m):
 
     # Statements and binding. A definition captures the current environment
     # pointer. The call site supplies independent parameter/local cells.
+    # Evaluate all RHS expressions before mutating any binding. Lua
+    # stores targets from right to left, including duplicate targets.
+    r(["stmt", "remainingAssignments"], ["assignNext"])
+    r(
+        ["assignNext", VAL],
+        ["set", 2, "?", "remainingAssignments"],
+        after=register("resultName", NAMES)[1],
+    )
+    r(["assignNext", "assigned"], ["stmt"])
     look(["stmt"], ["statement"])
     r(["statement", "semi"], ["stmt"], [take])
     # Non-UI chunks can reach EOF without producing a display list.
@@ -408,6 +441,7 @@ def runtime(m):
     r(["builtinCall", "lp", BUILTINS], ["got", 3, "ignore"])
     r(["ignore", VAL], ["stmt"])
     look(["statement", NAMES], ["assign", 2], [take])
+    r(["assign", "colon", NAMES], ["load", 3, "ignore"])
     r(["assign", "lp", NAMES], ["load", 3, "ignore"])
     r(["assign", "eq", NAMES], ["expr", "set", 3], [take])
     r(["statement", "return"], ["expr", "ret"], [take])
@@ -468,7 +502,9 @@ def runtime(m):
 
     numbers(m, take, register, look)
     loops(m, look, take, jump, remove, env, getenv, register, promote)
-    from results import unpack
+    from results import unpack, variadic
+
+    variadic(m, look, take, args, getarg, getenv, [copy, drop])
 
     unpack(m, target, get_target)
     from tables import concatenate
@@ -489,6 +525,13 @@ def runtime(m):
 
     meta(m, register)
     r(["got", VAL, "globalLoaded"], ["got", 2])
+    look(["got", PTR, "methodReceiver", PTR], ["openMethod", 2, 4])
+    r(
+        ["openMethod", "lp", PTR, PTR],
+        ["arguments", COUNT[1], "?", 3, (4, target)],
+        [take],
+        get_target,
+    )
     look(["got", VAL], ["post", 2])
     r(["post", STRING, [*BUILTINS, *PTR]], ["call", COUNT[1], 2, 3], [take])
     receiver, read_receiver = register("subject", [*STRING, *PTR])
@@ -499,6 +542,8 @@ def runtime(m):
         [take],
         read_receiver,
     )
+    look(["post", "colon", PTR], ["namedMethod", 3], [take])
+    r(["namedMethod", NAMES, PTR], ["indexed", 2, 3, "methodReceiver", 3], [take])
     r(["post", "lp", VAL], ["arguments", COUNT[0], 3], [take])
     r(
         ["post", "lb", [*PTR, *[b for b in BUILTINS if b not in ("Column", "Row")]]],
@@ -553,7 +598,7 @@ def runtime(m):
     # Arguments are evaluated left-to-right, then popped in reverse to a
     # temporary stack. This supports calls nested in argument expressions.
     look(["arguments"], ["nextArg"])
-    r(["nextArg", "rp", COUNT[1], VAL, BUILTINS], ["call", 3, 4, 5], [take])
+    r(["nextArg", "rp", COUNT[1], VAL, [*BUILTINS, *PTR]], ["call", 3, 4, 5], [take])
     r(["nextArg", "rp", COUNT[0]], ["call", COUNT[0]], [take])
     r(["nextArg", TOKENS], ["atom", 2, "arg"])
     for c, n in itertools.pairwise(COUNT):

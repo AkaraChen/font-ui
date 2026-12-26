@@ -59,6 +59,7 @@ BUILTINS = [
     "table.unpack",
     "table.concat",
     "rawget",
+    "select",
     "getmetatable",
     "setmetatable",
     "pcall",
@@ -86,6 +87,7 @@ BUILTINS = [
     "math.min",
     "math.max",
     "math.abs",
+    "math.fmod",
     "math.floor",
     "math.ceil",
     "utf8.char",
@@ -115,7 +117,7 @@ WORDS = (
         "break",
         "goto",
     ]
-    + ["_G", "_ENV", "__metatable", "__tostring", "__index", "__newindex"]
+    + ["_G", "_ENV", "__metatable", "__tostring", "__index", "__newindex", "self", "n"]
     + CONSTANTS
     + BUILTINS
     + FIELDS
@@ -165,6 +167,12 @@ TOKENS = [
     "widePart",
     "mod",
     "power",
+    "bitAnd",
+    "bitXor",
+    "bitOr",
+    "shl",
+    "shr",
+    "varargs",
     "divide",
     "eof",
     "bad",
@@ -226,7 +234,21 @@ def lex(a):
         q = raw[c]
         letters = bank(f"quoted{i}.", len(printable))
         escaped = f"escape{i}"
-        inside = [f"open{i}", *letters]
+        space = f"skipSpace{i}"
+        quoted[space] = "longTrim"
+        inside = [f"open{i}", *letters, space]
+        blanks = [raw[c] for c in " \t\n\v\f\r"]
+        rules.extend(
+            [
+                (
+                    [raw["\\"], raw["z"]],
+                    [(0, sub(raw["\\"], space)), (1, sub(raw["z"], space))],
+                    [inside],
+                    [],
+                ),
+                ([blanks], [(0, sub(blanks, space))], [space], []),
+            ]
+        )
         quoted[escaped] = "escape"
         rules.extend(
             [
@@ -299,7 +321,14 @@ def lex(a):
         for hi in {format(n // 16, "x"), format(n // 16, "X")}:
             for lo in {format(n % 16, "x"), format(n % 16, "X")}:
                 escapes["x" + hi + lo] = n
+    from escapes import unicode_escapes
+
+    unicode_escapes(a, BYTES, once, change, sub)
     a.join({("escape", *[BYTES[ord(c)] for c in s]): BYTES[n] for s, n in sorted(escapes.items())})
+    invalid = ["badEscape", "escape", "unicodeStart", "encode"]
+    once(
+        [(["boot", invalid], [(0, sub("boot", "syntax.error.escape"))])], visible=["boot", *invalid]
+    )
     a.join(
         {literal(s): s for s in STYLES + COLORS}
         | {("open", g, "close"): c for g, c in zip(BYTES, SINGLE)}
@@ -325,10 +354,37 @@ def lex(a):
         return (*symbol(lib), raw["."], *symbol(name))
 
     a.join({(raw[":"], *symbol(name.split(".")[1])): method for method, name in METHODS.items()})
+    # A hex literal carries a word terminator just like an identifier.
+    # Normalize case only inside the literal, preserving mixed case names.
+    tailhex = [spelling[c] for c in digits + "abcdefABCDEF"]
+    starthex = [raw["x"], raw["X"]]
+    once([([starthex], [(0, sub(starthex, "hexStart"))], [raw["0"]], [tailhex])])
+    nibble = bank("hexDigit", 16)
+    once(
+        [
+            (
+                [tailhex],
+                [(0, a.change(rename(tailhex, nibble + nibble[10:])))],
+                [["hexStart", *nibble]],
+                [],
+            )
+        ]
+    )
+    once([([nibble[0]], [(0, sub(nibble[0], "trimHex"))], [["hexStart", "trimHex"]], [nibble])])
+    change({"trimHex": []})
+    a.join(
+        {
+            (raw["0"], "hexStart", *(nibble[int(c, 16)] for c in format(i, "x")), "period"): n
+            for i, n in enumerate(INTEGERS)
+        }
+    )
     a.join({word(s): s for s in WORDS})
     change({g: ["name", t] for g, t in zip(first, tail)})
     a.join(
         {
+            (raw["."], raw["."], raw["."]): "varargs",
+            (raw["<"], raw["<"]): "shl",
+            (raw[">"], raw[">"]): "shr",
             (raw["."], raw["."]): "concat",
             (raw["="], raw["="]): "equal",
             (raw["~"], raw["="]): "unequal",
@@ -385,6 +441,9 @@ def lex(a):
         | {raw[c]: [] for c in " \n\t\r\v\f"}
         | {"comment": []}
         | {
+            raw["&"]: "bitAnd",
+            raw["~"]: "bitXor",
+            raw["|"]: "bitOr",
             raw["."]: "dot",
             raw["%"]: "mod",
             raw["^"]: "power",
@@ -403,6 +462,29 @@ def lex(a):
     a.join({("local", "function", n): "define" + n for n in names})
     # Declare the cell first. The closure must capture its own name.
     change({"define" + n: ["local", n, "semi", n, "eq", "function"] for n in names})
+    # Method declarations desugar to field assignments. Only the colon
+    # form introduces self. Leave the body and its environment untouched.
+    once(
+        [
+            (
+                ["function", names, sep, names, "lp"],
+                [
+                    (4, sub("lp", ["eq", "function", "lp", *extra])),
+                    (2, sub(sep, "dot")),
+                    (0, sub("function", [])),
+                ],
+                [],
+                ahead,
+            )
+            for sep, ahead, extra in [
+                ("dot", [], []),
+                ("colon", ["rp"], ["self"]),
+                ("colon", [], ["self", "comma"]),
+            ]
+        ]
+    )
+    a.join({("function", n, "lp"): "namedFunction" + n for n in names})
+    change({"namedFunction" + n: [n, "eq", "function", "lp"] for n in names})
     number(a, "function", FUN)
     # An elseif is a nested if in the previous else scope. Delay its
     # extra closing end until the original inner arm has been paired.

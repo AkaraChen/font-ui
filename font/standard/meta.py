@@ -1,6 +1,6 @@
 """Metatable storage belongs to the table identity, not to an alias."""
 
-from lex import CONSTANTS, SIGNED
+from lex import BUILTINS, CONSTANTS, INTEGERS, SIGNED
 from runtime import COUNT, DATA, ENV, FALSY, PTR, VAL
 
 
@@ -28,6 +28,16 @@ def meta(m, register):
 
     r(["call", COUNT[1], PTR, "tostring"], ["read", 3, "asText", 3])
     r(["asText", "table", ENV, DATA, PTR], ["indexed", "metaSlot", 5, "stringMeta", 5])
+    # Identities are stable across aliases. Keep built-in function
+    # numbers in a disjoint range, separate from Lua closures.
+    r(["asText", "closure", DATA, DATA, PTR], ["objectText", "kind.function", 5])
+    r(["call", COUNT[1], BUILTINS, "tostring"], ["objectText", "kind.function", 3])
+    identity = dict(zip(PTR + BUILTINS, INTEGERS))
+    r(
+        ["objectText", ["kind.table", "kind.function"], PTR + BUILTINS],
+        ["new", "identityString", 2, (3, identity), "got"],
+    )
+    r(["got", "nil", ["stringMeta", "convertByMeta"], PTR], ["objectText", "kind.table", 4])
     r(["asText", DATA, DATA, DATA, PTR], ["new", "string", 5, "nil", "got"])
     r(["got", PTR, "stringMeta"], ["indexed", "__tostring", 2, "convertByMeta"])
     r(["got", PTR, "convertByMeta", PTR], ["call", COUNT[1], "?", 2, (4, pointer)], after=fetch)

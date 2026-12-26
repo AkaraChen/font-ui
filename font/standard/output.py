@@ -111,6 +111,10 @@ def output(m, proj, copy, drop, register, promote):
     # Delayed concatenation preserves left/right order without copying
     # strings at every operator. Numeric conversion is a font substitution.
     r(["print", PTR], ["read", 2, "printed", 2])
+    r(
+        ["printed", "identityString", TYPES, INTEGERS, PTR],
+        ["print", 3, char(":"), char(" "), "print", 4],
+    )
     r(["printed", "pair", VAL, VAL, PTR], ["print", 4, "read", 5, "joined"])
     r(["joined", "pair", VAL, VAL], ["print", 3])
     r(["printed", "string", VAL, "nil", PTR], ["print", 3])

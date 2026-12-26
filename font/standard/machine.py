@@ -86,7 +86,7 @@ class Machine:
         self.rules.append((["H", *lhs], actions))
         self.heads.extend(seq(lhs[0]))
 
-    def run(self, passes=96):
+    def run(self, passes=192):
         a = self.a
         self.stack.update(self.start)
         visible = sorted(self.stack - self.hidden | {"stopped"})

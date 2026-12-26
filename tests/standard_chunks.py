@@ -258,6 +258,27 @@ def matrix():
         "syntax.error.operand",
         REJECTED,
     )
+    check(
+        "bitwise-variables", "local x,y=0xa9,0x52 assert(x & y==0 and x | y==251 and ~x == -170)", 1
+    )
+    check("shift-inverted", "assert(3 >> -4 == 12)", 0, status=FAILED)
+    check("parallel-rebind", "local a,b=1,2 a,b=b,a assert(a==2 and b==1)", 1)
+    check("dot-colon", "local t={x=3} function t:get() return self.x end assert(t:get()==3)", 1)
+    check("named-varargs", "local function v(...t) return t end assert(v(nil,nil).n==2)", 1)
+    check(
+        "missing-vararg",
+        "local function v(...) return select('#',...) end assert(v(1,nil)==1)",
+        0,
+        status=FAILED,
+    )
+    check("wrong-escape", r'assert("\u{00ff}"=="\xC3\xBE")', 0, status=FAILED)
+    check(
+        "bad-dead-escape",
+        r'if false then local s="\u{80000000}" end',
+        0,
+        "syntax.error.escape",
+        REJECTED,
+    )
     check("missing-end", "if false then assert(true)", 0, "syntax.error.block", REJECTED)
     check("missing-then", "if true end", 0, "syntax.error.then", REJECTED)
     check("extra-else", "if true then else else end", 0, "syntax.error.block", REJECTED)

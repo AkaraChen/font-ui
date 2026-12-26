@@ -31,7 +31,15 @@ def equality(m, register, text, read_text, promote):
             inverse = {"lt": "gt", "gt": "lt", "le": "ge", "ge": "le"}[op]
             r([op, PTR, [*PTR, *SIGNED]], ["read", 2, "decimalHead", 2, 3, op])
             r(
-                ["decimalHead", ["pair", "string", "repetition"], DATA, DATA, PTR, PTR, op],
+                [
+                    "decimalHead",
+                    ["pair", "string", "identityString", "repetition"],
+                    DATA,
+                    DATA,
+                    PTR,
+                    PTR,
+                    op,
+                ],
                 ["strings", 5, 6, op],
             )
             r(
@@ -70,7 +78,7 @@ def equality(m, register, text, read_text, promote):
     # Distinct table/closure addresses differ. A string may be a literal,
     # a shared concatenation tree or the result of tostring. Only these
     # heap tags may enter comparison with another string.
-    ropes = ["pair", "string", "repetition"]
+    ropes = ["pair", "string", "identityString", "repetition"]
     r(["compare", PTR, [*PTR, *STRING, *SIGNED]], ["read", 2, "classify", 2, 3])
     r(
         ["classify", "decimalValue", SIGNED, SIGNED, PTR, PTR],

@@ -32,6 +32,7 @@ def library(m, register, text, read_text, promote):
         ("table", "table"),
         ("pair", "string"),
         ("repetition", "string"),
+        ("identityString", "string"),
         ("decimalValue", "number"),
         ("string", "string"),
     ]:
