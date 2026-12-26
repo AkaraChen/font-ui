@@ -30,11 +30,15 @@ def meta(m, register):
     r(["asText", "table", ENV, DATA, PTR], ["indexed", "metaSlot", 5, "stringMeta", 5])
     # Identities are stable across aliases. Keep built-in function
     # numbers in a disjoint range, separate from Lua closures.
+    r(
+        ["asText", ["thread", "dead", "busy", "asleep"], DATA, DATA, PTR],
+        ["objectText", "kind.thread", 5],
+    )
     r(["asText", "closure", DATA, DATA, PTR], ["objectText", "kind.function", 5])
     r(["call", COUNT[1], BUILTINS, "tostring"], ["objectText", "kind.function", 3])
     identity = dict(zip(PTR + BUILTINS, INTEGERS))
     r(
-        ["objectText", ["kind.table", "kind.function"], PTR + BUILTINS],
+        ["objectText", ["kind.table", "kind.function", "kind.thread"], PTR + BUILTINS],
         ["new", "identityString", 2, (3, identity), "got"],
     )
     r(["got", "nil", ["stringMeta", "convertByMeta"], PTR], ["objectText", "kind.table", 4])

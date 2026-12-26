@@ -13,7 +13,7 @@ ZERO = UINT[0]
 ORDERS = ["lt", "gt", "le", "ge"]
 
 
-def numbers(m, take, register, look):
+def numbers(m, take, register, look, promote):
     r = m.rule
     low = bank("digit", BASE)
     high = {i: f"high{i + LIMIT // BASE}" for i in range(-LIMIT // BASE, LIMIT // BASE)}
@@ -23,6 +23,96 @@ def numbers(m, take, register, look):
     inverse = {g: VALUES[-i] for i, g in VALUES.items()}
     from runtime import PTR
 
+    # Decimal input can have more digits than a single stack value.
+    # Preserve successive source groups in a numeric record. Unlike a
+    # concatenation tree it never compares equal to a string.
+    look(["post", "widePart", UINT, "neg"], ["moreDigits", (3, inverse)], [take])
+    look(["post", "widePart", [*SIGNED, *PTR]], ["moreDigits", 3], [take])
+    r(["moreDigits", UINT, SIGNED], ["new", "longInteger", 2, 3, "got"], [take])
+    r(
+        ["moreDigits", UINT, PTR],
+        ["read", "?", "extendNumber", 2, 3, (3, register("target", PTR)[0])],
+        [take],
+        register("target", PTR)[1],
+    )
+    r(
+        ["extendNumber", "longInteger", UINT, [*SIGNED, *PTR], UINT, PTR],
+        ["new", "longInteger", 5, 6, "got"],
+    )
+    r(
+        ["extendNumber", "decimalValue", UINT, UINT, UINT[100:1000], PTR],
+        ["new", "longFraction", 5, 6, "got"],
+    )
+    for kind in ("longInteger", "longFraction"):
+        r(["classOf", kind, UINT, [*SIGNED, *PTR]], ["got", "kind.number"])
+        r(
+            ["numberType", kind, UINT, [*SIGNED, *PTR]],
+            ["got", "kind.integer" if kind == "longInteger" else "kind.float"],
+        )
+    r(
+        ["mathDecimal", "longInteger", UINT, [*SIGNED, *PTR], "math.tointeger"],
+        ["new", "longInteger", 3, 4, "got"],
+    )
+    for mode in ("scaleUp", "scaleDown"):
+        look(["post", mode, UINT], ["exponent", ZERO, 3, mode], [take])
+        r(["post", mode, PTR], ["read", 3, "floatingBase", mode], [take])
+    look(["floatingBase", "decimalValue", UINT, UINT], ["exponent", 3, 4])
+    r(["exponent", UINT], ["scale", 2], [take])
+    r(["scale", ZERO, UINT, UINT, ["scaleUp", "scaleDown"]], ["new", "decimalValue", 3, 4, "got"])
+    step = rename(UINT[1:], UINT[:-1])
+    for n in range(10):
+        frac = UINT[n * 100 : (n + 1) * 100]
+        r(
+            ["scale", UINT[1:], frac, UINT[:127], "scaleUp"],
+            [
+                "scale",
+                (2, step),
+                (3, dict(zip(frac, UINT[0:1000:10]))),
+                (4, dict(zip(UINT[:127], UINT[n::10]))),
+                "scaleUp",
+            ],
+        )
+        r(
+            ["scale", UINT[1:], UINT[:1000:10], UINT[n::10], "scaleDown"],
+            [
+                "scale",
+                (2, step),
+                (3, dict(zip(UINT[:1000:10], frac))),
+                (4, dict(zip(UINT[n::10], UINT))),
+                "scaleDown",
+            ],
+        )
+    # Once the scale leaves the fixed point range, keep the decimal
+    # order separately. Normalize the significant digits to [100, 999].
+    # Refuse to truncate extra precision.
+    for direction, delta in [("scaleUp", 1), ("scaleDown", -1)]:
+        r(
+            ["scale", UINT[:512], ZERO, UINT[1000::10], direction],
+            [
+                "new",
+                "scientific",
+                (2, {v: VALUES[delta * i + 3] for i, v in enumerate(UINT[:512])}),
+                (4, dict(zip(UINT[1000::10], UINT[100:]))),
+                "got",
+            ],
+        )
+        for i in range(3):
+            values = UINT[10**i : 10 ** (i + 1)]
+            for j in [0, -3]:
+                exp = {n: VALUES[delta * k + i + j] for k, n in enumerate(UINT[:512])}
+                mant = {v: UINT[UINT.index(v) * 10 ** (2 - i)] for v in values}
+                if j == 0:
+                    r(
+                        ["scale", list(exp), ZERO, values, direction],
+                        ["new", "scientific", (2, exp), (4, mant), "got"],
+                    )
+                else:
+                    r(
+                        ["scale", list(exp), values, ZERO, direction],
+                        ["new", "scientific", (2, exp), (3, mant), "got"],
+                    )
+    r(["classOf", "scientific", SIGNED, UINT], ["got", "kind.number"])
+    r(["numberType", "scientific", SIGNED, UINT], ["got", "kind.float"])
     look(["post", "decimalPart", UINT], ["decimalLiteral", 3], [take])
     r(["decimalLiteral", UINT[:1000], UINT], ["new", "decimalValue", 2, 3, "got"], [take])
     r(
@@ -156,10 +246,54 @@ def numbers(m, take, register, look):
         ["got", (4, rename(SIGNED[:-1], SIGNED[1:]))],
     )
     r(["mathDecimal", "decimalValue", SIGNED, SIGNED, ["math.floor", "math.ceil"]], ["got", 4])
+    # Reduce nonnegative fractional sums in two limbs, carrying from
+    # thousandths into whole units when necessary.
+    ptr, get_ptr = register("target", PTR)
+    value, get_value = register("limit", SIGNED)
+    r(["add", PTR, PTR], ["read", 2, "addRight", 3])
+    r(
+        ["addRight", "decimalValue", UINT, UINT, PTR],
+        ["read", "?", "addLeft", 3, 4, (5, ptr)],
+        after=get_ptr,
+    )
+    r(
+        ["addLeft", "decimalValue", UINT, UINT, UINT, UINT],
+        ["add", 3, "?", "sumIntegral", 4, (5, value), 6],
+        after=get_value,
+    )
+    r(
+        ["got", UINT[:1000], "sumIntegral", UINT, UINT],
+        [(2, value), "add", 4, 5, "sumFraction", "?"],
+        after=get_value,
+    )
+    r(
+        ["got", UINT[1000:], "sumIntegral", UINT[:-1], UINT],
+        [
+            (2, {u: value[UINT[n]] for n, u in enumerate(UINT[1000:])}),
+            "add",
+            (4, inc),
+            5,
+            "sumFraction",
+            "?",
+        ],
+        after=get_value,
+    )
+    r(
+        ["got", UINT, "sumFraction", UINT],
+        ["new", "decimalValue", "?", 2, (4, value), "got"],
+        after=get_value,
+    )
     # Preserve the numeric subtype through mixed sums with an integral float.
-    for op in ("add", "sub"):
+    for op in ("add", "sub", "mul", "divide", "mod", "floorDiv", "power"):
+        r([op, SIGNED, PTR], ["read", "?", "decimalLeftOp", 2, (3, ptr), op], after=get_ptr)
+        r(
+            ["decimalLeftOp", "decimalValue", ZERO, SIGNED, SIGNED, op],
+            [op, "?", 4, (5, value), "asFloat"],
+            after=get_value,
+        )
         r([op, PTR, SIGNED], ["read", 2, "decimalOp", 3, op])
         r(["decimalOp", "decimalValue", ZERO, SIGNED, SIGNED, op], [op, 4, 5, "asFloat"])
+    r(["got", PTR, "asFloat"], ["got", 2])
     r(["got", SIGNED, "asFloat"], ["new", "decimalValue", ZERO, 2, "got"])
     r(["call", COUNT[1], SIGNED, "math.abs"], ["got", (3, absolute)])
     r(["call", COUNT[1], SIGNED, ["math.ceil", "math.floor", "math.tointeger"]], ["got", 3])
@@ -179,6 +313,12 @@ def numbers(m, take, register, look):
     for truth, j in [("true", 6), ("false", 5)]:
         r(["got", truth, "choose", COUNT, SIGNED, SIGNED], ["call", 4, j])
 
+    r(
+        ["got", SIGNED, "otherProduct", SIGNED, SIGNED],
+        [(2, save), "mul", 4, 5, "compareProduct", "?"],
+        after=fetch,
+    )
+    r(["got", SIGNED, "compareProduct", SIGNED], ["compare", 2, 4])
     # Work with magnitudes. For opposite signs a non-zero remainder
     # requires the next lower quotient. Lua's remainder follows the divisor.
     for numbers, sign in [(UINT, "positive"), (negative, "minus")]:
@@ -224,6 +364,42 @@ def numbers(m, take, register, look):
     )
     r(["divided", ZERO, UINT, UINT, "divide", "up", signs], ["got", 4])
     r(["divided", ZERO, UINT, UINT, "divide", "down", signs], ["got", (4, inverse)])
+    # Keep an unreduced signed fraction when the result does not fit
+    # the fixed decimal scale. Only finish arithmetic we can represent.
+    for i in range(2, 1001):
+        if 1000 % i == 0:
+            fraction = {UINT[j]: UINT[j * (1000 // i)] for j in range(1, i)}
+            r(
+                ["divided", list(fraction), UINT[i], UINT, "divide", "up", signs],
+                ["new", "decimalValue", (2, fraction), 4, "got"],
+            )
+            r(
+                ["divided", list(fraction), UINT[i], UINT, "divide", "down", signs],
+                [
+                    "new",
+                    "decimalValue",
+                    (2, {x: inverse[y] for x, y in fraction.items()}),
+                    (4, inverse),
+                    "got",
+                ],
+            )
+    r(
+        ["divided", UINT[1:], UINT, UINT, "divide", ["up", "down"], signs],
+        ["mul", "?", "?2", "numerator", 2, 3, (3, save), (4, save), 6],
+        after=[*fetch, promote("?2"), *fetch],
+    )
+    r(["got", UINT, "numerator", UINT], ["add", 2, 4, "saveFraction"])
+    r(["got", UINT, "saveFraction", UINT, "up"], ["new", "ratio", 2, 4, "got"])
+    r(["got", UINT, "saveFraction", UINT, "down"], ["new", "ratio", (2, inverse), 4, "got"])
+    r(["classOf", "ratio", SIGNED, UINT], ["got", "kind.number"])
+    r(["numberType", "ratio", SIGNED, UINT], ["got", "kind.float"])
+    r(
+        ["decimalOp", "ratio", SIGNED, UINT, SIGNED, "add"],
+        ["mul", "?", "?2", "addNumerator", 3, 4, (4, save), (5, save)],
+        after=[*fetch, promote("?2"), *fetch],
+    )
+    r(["got", SIGNED, "addNumerator", SIGNED], ["add", 2, 4, "fractionSum"])
+    r(["got", SIGNED, "fractionSum", UINT], ["new", "ratio", 2, 4, "got"])
     r(["divided", ZERO, UINT, UINT, "mod", ["up", "down"], signs], ["got", ZERO])
     r(["divided", UINT, UINT, UINT, "mod", "up"], ["remainderSign", 2])
     r(["divided", UINT, UINT, UINT, "mod", "down"], ["sub", 2, 3, "adjustMod"])
@@ -231,6 +407,8 @@ def numbers(m, take, register, look):
     r(["remainderSign", UINT, "minus"], ["got", (2, inverse)])
     r(["remainderSign", UINT, "positive"], ["got", 2])
 
+    r(["power", negative, SIGNED], ["power", (2, inverse), 3, "reciprocal"])
+    r(["got", SIGNED, "reciprocal"], ["divide", 2, UINT[1]])
     r(["power", ZERO, SIGNED], ["got", UINT[1]])
     r(["power", UINT[1:], SIGNED], ["powerStep", UINT[1], 2, 3])
     r(["powerStep", SIGNED, ZERO, SIGNED], ["got", 2])

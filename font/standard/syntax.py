@@ -176,6 +176,20 @@ def syntax(m, look, take, remove, ops):
     look(["checkExpr"], ["operand"])
     r(["operand", ["not", "length", "sub", "bitXor"]], ["checkExpr"], [take])
     look(["operand", "varargs"], ["tailLiteral"], [take])
+    look(["operand", "hexLong"], ["checkHexLong1"], [take])
+    for i in range(1, 6):
+        look(
+            ["checkHexLong" + str(i), INTEGERS[:64]],
+            ["checkHexLong" + str(i + 1) if i < 5 else "checkHex1"],
+            [take],
+        )
+    look(["operand", "hexNumber"], ["checkHex1"], [take])
+    for i in range(1, 7):
+        look(
+            ["checkHex" + str(i), INTEGERS[:64]],
+            ["checkHex" + str(i + 1) if i < 6 else "tailLiteral"],
+            [take],
+        )
     look(["operand", literal], ["tailLiteral"], [take])
     look(["operand", names], ["tailExpr"], [take])
     look(["operand", FUN], ["paramsOpen"], [take])
@@ -248,7 +262,11 @@ def syntax(m, look, take, remove, ops):
     r(["checkedCall", "callStatement"], ["validate"])
     look(["checkedCall"], ["tailExpr"])
     r(["tailExpr", TOKENS], ["tailLiteral", 2])
-    look(["tailLiteral", ["decimalPart", "widePart"]], ["fractionDigits"], [take])
+    look(
+        ["tailLiteral", ["decimalPart", "widePart", "scaleUp", "scaleDown"]],
+        ["fractionDigits"],
+        [take],
+    )
     look(["fractionDigits", INTEGERS], ["tailLiteral"], [take])
     r(["tailLiteral", list(dict.fromkeys([*ops, "floorDiv", "mod"]))], ["checkExpr"], [take])
     r(["tailLiteral", "comma", "argument"], ["checkExpr", "argument"], [take])

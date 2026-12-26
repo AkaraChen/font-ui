@@ -87,6 +87,16 @@ def probe(key, data):
 
 
 def audit(file):
+    cases = json.loads((ROOT / "coverage.json").read_text())
+    assert cases["font_sha256"] == sha(FONT)
+    ranges = {}
+    for case in cases["records"]:
+        origin = case["origin"]
+        if origin["file"] != file.name:
+            continue
+        for start, end in origin.get("ranges") or [origin["lines"]]:
+            for line in range(start, end + 1):
+                ranges.setdefault(line, []).append(case["name"])
     data = file.read_bytes()
     # Use Lua source line numbers (LF), including non-UTF-8 payloads.
     lines = [s + b"\n" for s in data.split(b"\n")[:-1]] + (
@@ -99,6 +109,16 @@ def audit(file):
             # A physical line may be a fragment, a comment, generated
             # code or a negative control. Never infer its expected value.
             row["isolated_probe"] = probe(None, raw)
+        # A reviewed slice can cover a payload or setup only. Linking a
+        # reviewed case never credits the whole line or adjacent cases.
+        row["overlaps_cases"] = ranges.get(line, [])
+        row["review"] = (
+            "overlap"
+            if line in ranges
+            else "needs-context"
+            if "isolated_probe" in row
+            else "not-classified"
+        )
         observations.append(row)
     result = {
         "file": file.name,
@@ -107,6 +127,7 @@ def audit(file):
         "bytes": len(data),
         "lines": len(lines),
         "whole": probe(file.name, data),
+        "review_by_line": Counter(row["review"] for row in observations),
         "line_probes": Counter(
             row["isolated_probe"]["status"] for row in observations if "isolated_probe" in row
         ),
@@ -141,7 +162,9 @@ def inventory(workers):
         "whole_file_outcomes": Counter(row["whole"]["status"] for row in results),
         "physical_lines": sum(row["lines"] for row in results),
         "diagnostic_lines": sum(sum(row["line_probes"].values()) for row in results),
+        "review_by_line": sum((r["review_by_line"] for r in results), Counter()),
         "unreviewed_lines_count_as_pass": False,
+        "total_official_cases": None,
     }
     dump("inventory.json", {**summary, "records": results})
     print(json.dumps(summary))

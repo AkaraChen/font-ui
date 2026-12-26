@@ -55,6 +55,7 @@ BUILTINS = [
     "Text",
     "Action",
     "tostring",
+    "tonumber",
     "assert",
     "table.insert",
     "table.remove",
@@ -93,6 +94,7 @@ BUILTINS = [
     "math.floor",
     "math.ceil",
     "utf8.char",
+    "utf8.codepoint",
     "ipairs",
     "math.type",
     "math.tointeger",
@@ -171,7 +173,11 @@ TOKENS = [
     "floorDiv",
     "attrClose",
     "decimalPart",
+    "scaleUp",
+    "scaleDown",
     "widePart",
+    "hexNumber",
+    "hexLong",
     "mod",
     "power",
     "bitAnd",
@@ -385,6 +391,18 @@ def lex(a):
             for i, n in enumerate(INTEGERS)
         }
     )
+    # Exponent markers are allowed only after digits or a numeric dot.
+    # A sign belongs to the exponent only with following digits.
+    es = [raw["e"], raw["E"]]
+    once([([es], [(0, sub(es, "numericE"))], back, []) for back in [[nums], [raw["."], nums]]])
+    a.join(
+        {
+            ("numericE", *(spelling[c] for c in str(n)), "period"): "exp." + str(n)
+            for n in range(100)
+        }
+        | {("numericE", "period", raw[c]): ("scaleUp" if c == "+" else "scaleDown") for c in "+-"}
+    )
+    change({"exp." + str(n): ["scaleUp", INTEGERS[n]] for n in range(100)})
     a.join({(raw["<"], *symbol("close"), raw[">"]): "attrClose"})
     a.join({word(s): s for s in WORDS})
     change({g: ["name", t] for g, t in zip(first, tail)})
@@ -436,12 +454,19 @@ def lex(a):
             for n in range(10**w)
         }
     )
+    once([([raw["."]], [(0, sub(raw["."], ["decimalPart", INTEGERS[0]]))], [nums], [])])
+    once(
+        [
+            ([fractions], [], [nums], []),
+            ([fractions], [(0, a.change({v: [INTEGERS[0], v] for v in fractions}))]),
+        ]
+    )
     change({g: ["decimalPart", INTEGERS[i]] for i, g in enumerate(fractions)})
     once([([nums[0]], [], [nums], []), ([nums[0]], [(0, sub(nums[0], "trimZero"))], [], [nums])])
     change({"trimZero": []})
     a.join({tuple(raw[c] for c in str(i)): INTEGERS[i] for i in range(10, len(INTEGERS))})
     change(rename(nums, NUM[:10]))
-    # Preserve the boundary between a numeric overflow and a second
+    # Preserve the boundary between a continuation group and a second
     # statement. This happens before whitespace disappears.
     once([([INTEGERS], [(0, a.change({g: ["widePart", g] for g in INTEGERS}))], [INTEGERS], [])])
     change(
@@ -464,6 +489,30 @@ def lex(a):
         | {raw[c]: v for c, v in SYMS.items()}
         | rename(nums, NUM[:10])
     )
+    # Remaining hex numerals did not fit the small direct representation.
+    # Regroup bits into six base-64 digits without rounding.
+    bits = bank("bit", 2)
+    once(
+        [
+            (
+                [INTEGERS[0], "hexStart", *[nibble] * n, "bad"],
+                [
+                    (n + 2, sub("bad", "trimHex")),
+                    (
+                        1,
+                        sub("hexStart", ["trimHex", *[bits[0]] * ((36 if n <= 8 else 66) - 4 * n)]),
+                    ),
+                    (0, sub(INTEGERS[0], "hexNumber" if n <= 8 else "hexLong")),
+                ],
+            )
+            for n in range(3, 17)
+        ]
+    )
+    change(
+        {g: [bits[int(c)] for c in format(i, "04b")] for i, g in enumerate(nibble)}
+        | {"trimHex": []}
+    )
+    a.join({tuple(bits[int(c)] for c in format(i, "06b")): v for i, v in enumerate(INTEGERS[:64])})
     # Normalize the declaration sugar, then number definitions by source
     # order. A filtered innermost-pair pass identifies matching ends.
     names = [*NAMES, "_VERSION", "_G"]

@@ -190,7 +190,7 @@ class Assembler:
         # Groups of similar rewrites (e.g. digits, calls and bindings)
         # cost one 16-bit offset and one extension wrapper per group.
         def batches(begin, end):
-            if end - begin >= 4:
+            if end - begin >= 2:
                 rows = rules[begin:end]
                 if any(isinstance(v, list) for r in rows for v in r[0]):
                     packed = self.classified(rows)

@@ -263,6 +263,22 @@ def matrix():
     )
     check("shift-inverted", "assert(3 >> -4 == 12)", 0, status=FAILED)
     check("parallel-rebind", "local a,b=1,2 a,b=b,a assert(a==2 and b==1)", 1)
+    check("numeral-prefix", 'assert(tonumber("00xF")==nil and tonumber("0xF")==15)', 1)
+    check("numeric-bases", 'assert(tonumber("25",6)==17 and tonumber("z",36)==35)', 1)
+    check("wrong-radix", 'assert(tonumber("25",6)==25)', 0, status=FAILED)
+    check("bad-radix", 'assert(not pcall(tonumber,"11",37))', 1)
+    check("numeric-string-tree", 'assert(tonumber(" -".. "4 ")==-4)', 1)
+    check("wrong-coercion", 'assert("4" + "2" == 42)', 0, status=FAILED)
+    check("ratio-compare", "assert(1/3==2/6 and 2/3~=1/3)", 1)
+    check("wrong-ratio", "assert(1/3==1/2)", 0, status=FAILED)
+    check("scientific-order", "assert(4e-30 > 3e-31 and 9e12 < 3e14)", 1)
+    check("sign-extension", "assert(0xfffffffffffffffe==-2 and 0xFFFFFFFFFFFFFFFF & 238==238)", 1)
+    check("utf8-bytes", r'assert(utf8.char(0x10ffff)=="\xF4\x8F\xBF\xBF")', 1)
+    check("utf8-strict", r'assert(not pcall(utf8.codepoint,"\u{D800}"))', 1)
+    check("utf8-lax", r'assert(utf8.codepoint("\u{D800}",1,1,true)==0xD800)', 1)
+    check(
+        "wrong-codepoint", r'assert(utf8.codepoint("\xF4\x8F\xBF\xBF")==0x10fffe)', 0, status=FAILED
+    )
     check("dot-colon", "local t={x=3} function t:get() return self.x end assert(t:get()==3)", 1)
     check("named-varargs", "local function v(...t) return t end assert(v(nil,nil).n==2)", 1)
     check(

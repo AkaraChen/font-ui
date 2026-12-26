@@ -26,7 +26,68 @@ def equality(m, register, text, read_text, promote):
     # zero fractional part. String pointers keep the byte comparison path.
     for v in [*SIGNED, *CONSTANTS, *BUILTINS, *PTR]:
         r(["compare", v, v], ["sameValue"])
+    # Compare ratios by cross-multiplication, under the integer bound.
+    r(
+        ["classify", "ratio", SIGNED, SIGNED, PTR, PTR],
+        ["read", "?", "ratioRight", 3, 4, (6, other)],
+        after=get_other,
+    )
+    r(
+        ["ratioRight", "ratio", SIGNED, SIGNED, SIGNED, SIGNED],
+        ["mul", 3, "?", "otherProduct", 4, 5, (6, value)],
+        after=read_value,
+    )
+    r(
+        ["classify", "longInteger", DATA, DATA, PTR, PTR],
+        ["read", "?", "matchInteger", 5, 6, (6, other)],
+        after=get_other,
+    )
+    r(["matchInteger", "longInteger", DATA, DATA, PTR, PTR], ["strings", 5, 6])
+    r(["matchInteger", DATA, DATA, DATA, PTR, PTR], ["different"])
     for op in ["lt", "le", "ge", "gt", "compare"]:
+        state = "classify" if op == "compare" else "decimalHead"
+        tail = [] if op == "compare" else [op]
+        # Comparison checks decimal order before the normalized significand.
+        r(
+            [state, "scientific", SIGNED, SIGNED, PTR, PTR, *tail],
+            ["read", "?", "scientificOther", 3, 4, (6, other), op],
+            after=get_other,
+        )
+        r(
+            ["scientificOther", "scientific", SIGNED, SIGNED, SIGNED, SIGNED, op],
+            ["compare", 3, "?", "sciOrder", 3, 4, 5, (5, value), 6, op],
+            after=read_value,
+        )
+        r(
+            ["sameValue", "sciOrder", SIGNED, SIGNED, SIGNED, SIGNED, op],
+            [op, "?", 4, (6, value)],
+            after=read_value,
+        )
+        r(
+            ["different", "sciOrder", SIGNED, SIGNED, SIGNED, SIGNED, op],
+            [op, "?", 3, (5, value)],
+            after=read_value,
+        )
+        r(
+            [state, "longFraction", SIGNED, PTR, PTR, PTR, *tail],
+            ["read", "?", "fractionOther", 3, 4, (6, other), op],
+            after=get_other,
+        )
+        r(
+            ["fractionOther", "longFraction", SIGNED, PTR, SIGNED, PTR, op],
+            ["compare", "?", "?2", "fractionOrder", 3, 4, (4, other), 5, 6, (6, other), op],
+            after=[*get_other, promote("?2"), *get_other],
+        )
+        r(
+            ["sameValue", "fractionOrder", SIGNED, PTR, SIGNED, PTR, op],
+            [op, "?", 3, (5, value)],
+            after=read_value,
+        )
+        r(
+            ["different", "fractionOrder", SIGNED, PTR, SIGNED, PTR, op],
+            [op, "?", 4, (6, other)],
+            after=get_other,
+        )
         if op != "compare":
             inverse = {"lt": "gt", "gt": "lt", "le": "ge", "ge": "le"}[op]
             r([op, PTR, [*PTR, *SIGNED]], ["read", 2, "decimalHead", 2, 3, op])

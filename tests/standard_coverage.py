@@ -16,6 +16,38 @@ from standard import FONT, ROOT, dump, sha, shape, wire
 # exactly that many successful calls. Additional ranges deliberately cover
 # families that the current machine cannot finish. No driver rewriting.
 RANGES = [
+    *(
+        ("library", "math", n, n, 1, "tonumber conversion")
+        for n in (396, *range(402, 408), 414, 415, *range(422, 429))
+    ),
+    ("library", "math", 408, 410, 1, "conversion of signed decimals"),
+    ("library", "math", 411, 413, 1, "rejection of malformed decimals"),
+    *(
+        (
+            "library",
+            "math",
+            n,
+            n,
+            1,
+            "failed conversion with exactly one return",
+            [(459, 465), (n, n)],
+        )
+        for n in [*range(467, 474), *range(475, 479), *range(480, 490)]
+    ),
+    *(("library", "math", n, n, 1, "invalid hexadecimal syntax") for n in range(494, 506)),
+    ("language", "math", 535, 535, 1, "positive and negative exponents"),
+    ("language", "math", 534, 534, 1, "sum of decimal numbers"),
+    ("language", "math", 537, 537, 1, "coercion from fractional strings"),
+    ("language", "math", 541, 541, 1, "positive and negative exponents outside fixed scale"),
+    ("language", "math", 92, 100, 5, "arithmetic with numeric strings"),
+    ("language", "math", 102, 107, 1, "negative zero as table key"),
+    ("language", "goto", 107, 121, 2, "cross-function labels and loop back-edge"),
+    ("language", "goto", 98, 104, 0, "end labels with empty statements"),
+    ("language", "bitwise", 17, 21, 3, "64-bit masks", [(16, 21)]),
+    *(("library", "utf8", n, n, 1, "surrogate boundaries and lax decode") for n in range(188, 193)),
+    ("library", "strings", 143, 145, 1, "32-bit decimal conversion"),
+    ("library", "strings", 146, 149, 2, "large signed decimal conversion"),
+    ("language", "goto", 82, 87, 0, "jump over a local to the end of a block"),
     ("language", "locals", 187, 189, 1, "mixed constant and mutable locals"),
     ("language", "literals", 52, 55, 1, "skip whitespace after escape"),
     ("language", "literals", 148, 150, 1, "long bracket line break"),
@@ -276,6 +308,17 @@ def observe():
     }
     dump("coverage.json", ledger)
     print(json.dumps(totals))
+    # Every additional failure is a regression. The remaining explicit
+    # gaps are still run and never credited for the expected interruption.
+    incomplete = {"strings-404-probe", "bitwise-17-probe", "coroutine-32-probe"}
+    for row in rows:
+        for axis, verdict in row["verdicts"].items():
+            if verdict != "passed":
+                assert row["name"] in incomplete and verdict == "unsupported", (
+                    row["name"],
+                    axis,
+                    verdict,
+                )
     print(
         "GAP: remaining file-level coverage and context are tracked in inventory.json, not counted here."
     )

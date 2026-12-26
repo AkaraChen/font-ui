@@ -96,6 +96,11 @@ DATA = [
     "repetition",
     "identityString",
     "decimalValue",
+    "scientific",
+    "wideNumber",
+    "longInteger",
+    "longFraction",
+    "ratio",
 ]
 DEPTH = bank("depth", 12)
 RET = bank("resume", len(DEPTH))
@@ -319,6 +324,9 @@ def runtime(m):
         "entry",
         "writeHead",
         "sizeOf",
+        "numericType",
+        "addRight",
+        "addLeft",
         "decimalHead",
         "decimalTail",
         "coStatus",
@@ -330,7 +338,20 @@ def runtime(m):
         "numberType",
         "mathDecimal",
         "decimalOp",
+        "decimalLeftOp",
+        "scientificOther",
         "classOf",
+        "highTriple",
+        "digits",
+        "wideRight",
+        "extendNumber",
+        "matchInteger",
+        "fractionOther",
+        "wideArithmetic",
+        "powerBase",
+        "ratioRight",
+        "floatingBase",
+        "encodeNumber",
         "concatSize",
         "insertSize",
         "removeEnd",
@@ -378,6 +399,8 @@ def runtime(m):
         "foldText",
         "moreChars",
         "partAdded",
+        "lowerTriple",
+        "upperTriple",
         "endPart",
         "globals",
         "repeatText",
@@ -518,9 +541,13 @@ def runtime(m):
         r(["atom", f], ["capture", "?", f], after=[remove, j, *getenv])
     r(["capture", ENV, FUN], [(2, env), "new", "closure", 2, 3, "got"])
     from arithmetic import numbers
+    from coercion import conversions
     from loops import loops
+    from words32 import wide
 
-    numbers(m, take, register, look)
+    conversions(m, register)
+    wide(m, look, take, register, promote)
+    numbers(m, take, register, look, promote)
     loops(m, look, take, jump, remove, env, getenv, register, promote)
     from results import unpack, variadic
 

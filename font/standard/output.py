@@ -86,7 +86,9 @@ def output(m, proj, copy, drop, register, promote):
     # register per character on the hot path.
     text_output = rename([text[c] for c in CHAR], OUT[32:127])
     from equality import equality
+    from words32 import utf8
 
+    utf8(m, text, read_text)
     equality(m, register, text, read_text, promote)
     from strings import library
 
@@ -115,6 +117,11 @@ def output(m, proj, copy, drop, register, promote):
         ["printed", "identityString", TYPES, INTEGERS, PTR],
         ["print", 3, char(":"), char(" "), "print", 4],
     )
+    r(
+        ["printed", ["longInteger", "longFraction"], INTEGERS, VAL, PTR],
+        ["print", 4, "read", 5, "joined"],
+    )
+    r(["joined", ["longInteger", "longFraction"], INTEGERS, VAL], ["print", 3])
     r(["printed", "pair", VAL, VAL, PTR], ["print", 4, "read", 5, "joined"])
     r(["joined", "pair", VAL, VAL], ["print", 3])
     r(["printed", "string", VAL, "nil", PTR], ["print", 3])

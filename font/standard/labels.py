@@ -12,7 +12,7 @@ JUMPS = bank("jumpTo", len(LABELS))
 
 
 def resolve(a, names, tokens, once, change, sub):
-    from lex import BODY, END, FI, FUN
+    from lex import BODY, ELSE, END, FI, FUN
 
     branch = bank("pendingGoto", len(names))
     last = bank("lastLabel", len(names))
@@ -25,7 +25,7 @@ def resolve(a, names, tokens, once, change, sub):
     tail = a.change(rename(LABELS, last))
     once(
         [
-            ([LABELS], [(0, tail)], [], [*([LABELS] * i), ["eof", "endDo", *FI, *END]])
+            ([LABELS], [(0, tail)], [], [*([LABELS] * i), ["eof", "endDo", *ELSE, *FI, *END]])
             for i in range(8)
         ],
         visible=[t for t in tokens if t != "semi"] + branch,
@@ -49,6 +49,8 @@ def resolve(a, names, tokens, once, change, sub):
                     ([go], [(0, local)], [], [dest]),
                     ([go], [(0, local)], [dest], []),
                     ([go], [(0, leave)], [], ["endDo", dest]),
+                    ([go], [(0, leave)], ["then", dest], []),
+                    ([go], [(0, leave)], ["thenElse", dest], []),
                     ([go], [(0, invalid)], [], ["blockDo", dest]),
                     ([go], [(0, invalid)], ["endDo", dest], []),
                 ]
