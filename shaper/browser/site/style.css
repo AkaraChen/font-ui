@@ -1,0 +1,85 @@
+:root {
+  font: 15px/1.55 system-ui, sans-serif;
+  color: #17243b;
+  background: #f6f8fc;
+  --mono: 'SFMono-Regular', Consolas, 'Liberation Mono', monospace;
+  --blue: #1857d6;
+  --line: #e2e7f0;
+}
+* { box-sizing: border-box }
+body, h1, h2, h3, p, pre { margin: 0 }
+header, main { width: min(1112px, 92%); margin: auto }
+header, .brand, .bar, .tape, .controls label, #apply {
+  display: flex; align-items: center; gap: 10px;
+}
+header, .bar, .tape { justify-content: space-between }
+header { height: 74px; border-bottom: 1px solid var(--line) }
+.brand { font: 700 23px/1 system-ui; letter-spacing: -1px }
+a, button { font: 500 14px/1.5 system-ui; text-decoration: none; color: var(--blue) }
+a span { font-size: 19px; margin-left: 4px }
+button { padding: 6px 0; border: 0; background: none; cursor: pointer }
+button:disabled { opacity: .58; cursor: default }
+a:hover, button:enabled:hover { text-decoration: underline }
+:focus-visible { outline: 3px solid #e08424; outline-offset: 3px }
+h1 { margin: 38px 0 6px; font-size: clamp(26px, 3vw, 36px); letter-spacing: -.8px }
+p, footer, .tape, .controls { color: #56657a }
+code { padding: 2px 6px; background: #e7edf9; color: #244b94; border-radius: 4px; font: 14px var(--mono) }
+.workspace, .records { display: grid; grid-template-columns: minmax(0, .9fr) minmax(0, 1.1fr); gap: 22px; margin-top: 26px }
+section, details { border-radius: 16px; background: white; border: 1px solid var(--line); box-shadow: 0 4px 12px #20366106 }
+section { display: flex; flex-direction: column; min-width: 0; overflow: hidden }
+.bar { padding: 11px 22px; min-height: 57px }
+h2 { font-size: 16px; font-weight: 600 }
+.stage {
+  flex: 1; min-height: 287px; display: grid; place-content: center; justify-items: center;
+  grid-template-columns: 100%; gap: 8px; padding: 12px; border-block: 1px solid var(--line);
+  background: radial-gradient(#d5dfee 1px, transparent 1px) center / 16px 16px #f9fbff;
+}
+#output { width: min(288px, 90%) }
+#output svg { width: 100%; display: block; overflow: visible }
+g[role=button] { cursor: pointer }
+g[role=button]:hover { filter: brightness(.94) }
+g[role=button]:active { filter: brightness(.82) }
+g:focus-visible { outline-offset: 5px }
+#notice { text-align: center; padding: 6px 10px; font-size: 14px; color: #405678; overflow-wrap: anywhere; max-width: 100%; background: #f9fbff }
+#notice:empty { display: none }
+#notice.error { color: #a1371e }
+.tape { font-size: 14px; padding: 16px 22px; border-bottom: 1px solid var(--line) }
+.tape label, .controls label { flex: none }
+#events { font: bold 16px var(--mono); color: var(--blue); letter-spacing: .08em; overflow-wrap: anywhere; max-height: 65px; overflow: auto }
+.controls, .run, .hint, details p, footer { font-size: 13px }
+.controls label, summary, input { cursor: pointer }
+input { accent-color: var(--blue); width: 16px; height: 16px; margin: 0 }
+.editor { background: #151f32; color: #e8eef8; border-color: #151f32 }
+.editor h2 { font: 15px var(--mono) }
+.editor button { color: #bac8de }
+.dot { display: inline-block; border-radius: 50%; width: 9px; height: 9px; background: #77a6ff; margin-right: 10px }
+.code { display: flex; height: 336px; padding-block: 14px; border-block: 1px solid #2d384c }
+#lines, textarea { font: 14px/22px var(--mono); padding: 0; margin: 0; border: 0 }
+#lines { flex: 0 0 50px; text-align: right; padding-right: 15px; color: #8092af; overflow: hidden; user-select: none }
+textarea { min-width: 0; flex: 1; resize: none; background: transparent; color: #e4ecfc; tab-size: 2 }
+textarea:focus { outline: none }
+.code:focus-within { border-color: #709aff }
+.run { padding-block: 14px; color: #acbbd4 }
+#apply { padding: 9px 16px; border-radius: 8px; color: white; background: var(--blue); text-decoration: none }
+#apply:hover { background: #2268f6 }
+.hint { margin: 16px 0 26px }
+details { padding: 15px 20px; border-radius: 12px }
+summary { font-weight: 600; font-size: 14px }
+details p { margin-top: 10px }
+h3 { font-size: 13px; margin-bottom: 6px }
+.records div { min-width: 0 }
+.records pre { max-height: 320px; overflow: auto; font: 13px/1.6 var(--mono); background: #f6f8fc; padding: 12px; border-radius: 6px }
+footer { text-align: center; margin: 24px auto; font-family: var(--mono) }
+footer span { padding: 0 5px }
+@media (max-width: 940px) {
+  header, main { max-width: 660px }
+  header { height: 60px }
+  h1 { margin-top: 22px }
+  .workspace, .records { grid-template-columns: 100%; gap: 16px; margin-top: 18px }
+  .stage { min-height: 230px }
+  .bar, .tape { padding-inline: 16px }
+  .code { height: 310px }
+  #lines { flex-basis: 32px; padding-right: 8px }
+  #lines, textarea { font-size: 13px; line-height: 20px }
+  footer { font-size: 11px }
+}

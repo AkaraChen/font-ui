@@ -2,6 +2,14 @@
 
 把 [profile.ui](web/profile.ui) 编译成一段带控制符的文本，交给 **Portable UI** 排版。浏览器中只有一个可见文本节点，macOS 中只有一个 `NSTextView`。输入框、按钮、勾选、焦点、选区和错误反馈由同一字体生成。
 
+## Lua 函数组件
+
+运行 `npm start`，打开 [直接排印 Lua](http://127.0.0.1:8123/lua.html)。依次点上、下、上，观察 Count 2 和 Count 5。切换「共享实例」再点下、上、中，三行得到 14、2、14。页面只把[单行源码](web/direct.lua) 和原始事件交给 LuaUI。解析、捕获、条件、加法、标签选择、按钮与纵向排版在同一份字体内完成。
+
+- [无脚本示例](web/plain-lua.html) 可直接打开。参见[字体下载、支持的语法和独立 HarfBuzz 验证](docs/direct.md)。这一实现仅覆盖有界的 Lua 子集。
+- [字体内 Lua 5.5.1 实验](docs/wasm-shaper.md) 在启用 Wasm shaper 的独立 HarfBuzz 中，用同一份字体运行翻倍回调及原版套件。普通版和原始 ltests 版均返回 30 个子文件，分别跳过 13 条和 1 条。补充的 C99 版无显式跳过。[浏览器本地实验](docs/wasm-shaper.md#浏览器内的翻倍组件)用同一普通版 TTF，在 Worker 里执行翻倍、三倍和自定义回调。原有 GSUB 页面仍可独立运行。
+- [编译器对照](http://127.0.0.1:8123/compiled.html) 沿用原 Web Component 和固定加法指令。官方 Lua 5.5.1 全套测试针对这条路径的原生核心。详见[构建与测试边界](docs/lua.md)。
+
 ## 先试表单
 
 仓库已包含字体成品。根目录运行 `npm start`，打开 [本地演示](http://127.0.0.1:8123/)。静态目录仅为 `web/`，需要 Python 3，页面没有运行时包依赖。

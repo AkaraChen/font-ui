@@ -6,7 +6,13 @@
     "start": "python3 -m http.server 8123 --bind 127.0.0.1 --directory web",
     "test": "node tests/plain.mjs && node tests/browser.mjs",
     "build": "python3 font/build.py",
-    "test:swift": "mkdir -p test-results && swiftc swift/*.swift -o test-results/profile && test-results/profile --dump < web/profile.ui > test-results/native.json && python3 tests/shape.py test-results/native.json && SWIFT=1 npm test"
+    "build:lua": "bash lua/generate.sh",
+    "build:editor": "bash lua/build.sh && bash lua/wasm.sh",
+    "test:lua": "bash lua/test.sh",
+    "test:components": "bash lua/generate.sh && node tests/lua.mjs && python3 tests/lua_shape.py",
+    "test:swift": "mkdir -p test-results && swiftc swift/*.swift -o test-results/profile && test-results/profile --dump < web/profile.ui > test-results/native.json && python3 tests/shape.py test-results/native.json && SWIFT=1 npm test",
+    "build:direct": "python3 font/direct.py",
+    "test:direct": "bash lua/generate.sh && python3 tests/direct.py && node tests/direct.mjs && python3 tests/direct.py test-results/browser-direct.json"
   },
   "devDependencies": {
     "playwright": "1.66.1",

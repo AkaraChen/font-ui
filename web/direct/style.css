@@ -1,0 +1,88 @@
+@font-face {
+  font-family: LuaUI;
+  src: url(../fonts/LuaUI.woff2);
+}
+.run {
+  white-space: pre;
+  font: 1em/var(--pitch, normal) LuaUI;
+  font-kerning: normal;
+  font-feature-settings:
+    'calt',
+    'ss08',
+    'liga' var(--replay, 1),
+    var(--state, 'ss02' 0);
+  text-rendering: geometricPrecision;
+  user-select: none;
+  display: block;
+  width: max-content;
+}
+#stack {
+  position: relative;
+  font-size: min(var(--size, 22px), 7vw);
+  overflow: clip;
+  overflow-clip-margin: 4px;
+}
+#hits {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  grid-auto-rows: var(--pitch);
+  align-items: center;
+}
+#hits button {
+  font-size: inherit;
+  height: var(--height);
+  padding: 0;
+  outline: 0;
+  scale: none;
+  -webkit-tap-highlight-color: transparent;
+}
+#probe {
+  position: fixed;
+  visibility: hidden;
+  font-size: 20px;
+}
+#code {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+#message[data-error] {
+  color: #b32235;
+}
+.heading,
+header,
+footer {
+  flex-wrap: wrap;
+}
+.heading h2 {
+  font: 600 16px system-ui;
+}
+.source p {
+  font-size: 13px;
+  margin: 14px 0 0;
+}
+#events {
+  overflow-wrap: anywhere;
+}
+#source {
+  user-select: all;
+}
+#usage {
+  white-space: nowrap;
+}
+@media (max-width: 580px) {
+  header {
+    height: auto;
+    padding-top: 20px;
+  }
+  header nav {
+    width: 100%;
+    gap: 18px;
+  }
+  .source {
+    padding: 20px;
+  }
+  .heading {
+    gap: 8px;
+  }
+}

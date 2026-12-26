@@ -1,0 +1,79 @@
+font-ui {
+  font-size: 22px;
+}
+font-ui.paused {
+  --replay: 0;
+}
+#view {
+  margin-block: 25px 14px;
+}
+.preview p, #message, #usage {
+  font-size: 13px;
+  color: #60718b;
+}
+.limits {
+  max-width: 325px;
+}
+.history {
+  border-top: 1px solid #e6eaf0;
+  padding-top: 17px;
+  max-width: 325px;
+}
+h3 {
+  font-size: 15px;
+  margin: 0 0 6px;
+}
+#usage {
+  margin-left: 8px;
+  font-weight: normal;
+}
+#events {
+  color: #1b58d4;
+  font: 15px/1.6 monospace;
+}
+.options input {
+  vertical-align: middle;
+  accent-color: #2064ef;
+}
+.heading {
+  justify-content: space-between;
+  margin-bottom: 14px;
+}
+#run {
+  background: #2064ef;
+  color: white;
+}
+#code {
+  display: block;
+  width: 100%;
+  resize: vertical;
+  border: 1px solid #dfe5ed;
+  border-radius: 9px;
+  font: 14px/1.55 ui-monospace, monospace;
+  color: #23395e;
+  padding: 14px;
+  white-space: pre;
+}
+#code:focus {
+  outline: 2px solid #2064ef;
+}
+.trace pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+#message {
+  overflow-wrap: anywhere;
+}
+#run:disabled {
+  opacity: 0.6;
+}
+@media (max-width: 480px) {
+  #code {
+    font-size: 13px;
+    padding: 10px;
+  }
+  footer {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+}

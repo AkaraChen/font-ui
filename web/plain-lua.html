@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>只用字体运行 Lua</title>
+<style>
+@font-face { font-family: LuaUI; src: url(fonts/LuaUI.woff2) }
+body { margin: 6vw auto; padding: 0 24px; max-width: 780px; color: #192335; font: 16px/1.6 system-ui }
+code { display: block; color: #425570; overflow-wrap: anywhere }
+pre { font: 22px/3.5 LuaUI; margin: 10px 0 30px; text-rendering: geometricPrecision; font-kerning: normal; overflow: clip; padding: 0 2px }
+</style>
+<h1>直接排印 Lua</h1>
+<p>这一页没有脚本。同一行源码分别使用系统等宽字体与 LuaUI 排版。</p>
+<code>return Button{label="Score "..(2+3)}</code>
+<pre>return Button{label="Score "..(2+3)}</pre>
+<code>return Button { label = "Try++ " .. (7 * 8) }</code>
+<pre>return Button { label = "Try++ " .. (7 * 8) }</pre>
+<code>return Button{label="Bad "..(1-2)}</code>
+<pre>return Button{label="Bad "..(1-2)}</pre>
+<h2>两个闭包与原始事件</h2>
+<code>local function Counter(step) local count = 0 return function() return Button { label = "Count " .. count, onClick = function() count = count + step end } end end local a, b = Counter(1), Counter(5) return function() return Column { a(), b() } end--ABA</code>
+<pre style="height:7em">local function Counter(step) local count = 0 return function() return Button { label = "Count " .. count, onClick = function() count = count + step end } end end local a, b = Counter(1), Counter(5) return function() return Column { a(), b() } end--ABA</pre>
+<code>local function Counter(step) local count = 0 return function() return Button { label = (count == 1 and "One " or "Count ") .. count, onClick = function() count = count + step end } end end local a, b = Counter(1), Counter(5) return function() return Column { a(), b() } end--A</code>
+<pre style="height:7em">local function Counter(step) local count = 0 return function() return Button { label = (count == 1 and "One " or "Count ") .. count, onClick = function() count = count + step end } end end local a, b = Counter(1), Counter(5) return function() return Column { a(), b() } end--A</pre>
+<code>local function Counter(step) local count = 0 return function() local by = count == 1 and 5 or step return Button { label = "Count " .. count, onClick = function() count = count + by end } end end local a, b = Counter(1), Counter(5) return function() return Column { a(), b() } end--AA</code>
+<pre style="height:7em">local function Counter(step) local count = 0 return function() local by = count == 1 and 5 or step return Button { label = "Count " .. count, onClick = function() count = count + by end } end end local a, b = Counter(1), Counter(5) return function() return Column { a(), b() } end--AA</pre>
+<h2>上下两行共享一个实例</h2>
+<code>local function Counter(step) local count = 0 return function() return Button { label = "Count " .. count, onClick = function() count = count + step end } end end local a, b = Counter(2), Counter(7) return function() return Column { b(), a(), b() } end--CAB</code>
+<pre style="height:10.5em">local function Counter(step) local count = 0 return function() return Button { label = "Count " .. count, onClick = function() count = count + step end } end end local a, b = Counter(2), Counter(7) return function() return Column { b(), a(), b() } end--CAB</pre>
+</html>
