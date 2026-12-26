@@ -55,7 +55,8 @@ jobs:
           bash standard/dashboard/build.sh
           npm ci
           npx playwright install chromium webkit firefox
-          ENGINE=chromium,chrome,software node tests/standard-dashboard-paint.mjs
+          node tests/standard-dashboard-probe.mjs
+          ENGINE=chromium,chrome,software,firefox node tests/standard-dashboard-paint.mjs
       - uses: actions/upload-artifact@v4
         if: always()
         with:
