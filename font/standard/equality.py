@@ -1,6 +1,6 @@
 """Equality for primitive values, immutable string trees and identities."""
 
-from lex import BUILTINS, CHAR, CONSTANTS, NUM
+from lex import BUILTINS, CHAR, CONSTANTS, INTEGERS
 from runtime import DATA, PTR, STRING, VAL
 
 
@@ -16,7 +16,7 @@ def equality(m, register, text, read_text):
             m.hide(trace)
             r([outcome, op], [trace, "got", value])
 
-    for v in [*NUM, *CONSTANTS, *BUILTINS, *PTR]:
+    for v in [*INTEGERS, *CONSTANTS, *BUILTINS, *PTR]:
         r(["compare", v, v], ["sameValue"])
     # Distinct table/closure addresses differ. A string may be a literal,
     # a shared concatenation tree or the result of tostring. Only these

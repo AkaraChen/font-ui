@@ -2,7 +2,7 @@
 No arithmetic, bindings or instructions leave the font."""
 
 from display import OUT, text_metrics
-from lex import CHAR, COLORS, CONSTANTS, KEY, KEYS, LIT, NUM, STYLES
+from lex import CHAR, COLORS, CONSTANTS, INTEGERS, KEY, KEYS, LIT, NUM, STYLES
 from machine import rename
 from runtime import ENV, FIELDS, PTR, VAL
 
@@ -81,16 +81,18 @@ def output(m, proj, copy, drop, register):
     r(["joined", "pair", VAL, VAL], ["print", 3])
     r(["printed", "string", VAL, "nil", PTR], ["print", 3])
     r(["print", KEY], [(2, rename(KEY, list(map(char, KEYS))))])
-    r(["print", [*NUM, *STYLES, *COLORS, *CONSTANTS, "luaVersion"]], ["format", 2])
+    r(["print", [*INTEGERS, *STYLES, *COLORS, *CONSTANTS, "luaVersion"]], ["format", 2])
     for items, spellings in [
-        (NUM, map(str, range(len(NUM)))),
+        (INTEGERS, map(str, range(len(INTEGERS)))),
         (STYLES, STYLES),
         (COLORS, COLORS),
         (CONSTANTS, CONSTANTS),
         (["luaVersion"], ["Lua 5.5"]),
     ]:
-        for glyph, spelling in zip(items, spellings):
-            r(["format", glyph], [char(c) for c in spelling])
+        r(
+            ["format", items],
+            [(2, {g: [char(c) for c in spelling] for g, spelling in zip(items, spellings)})],
+        )
     # A separate cursor walks the literal's glyphs in the original code.
     for lit in LIT:
         src = "src." + lit

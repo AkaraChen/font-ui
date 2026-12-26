@@ -17,6 +17,7 @@ from lex import (
     FIELDS,
     FUN,
     IF,
+    INTEGERS,
     KEY,
     LIT,
     NAMES,
@@ -28,13 +29,13 @@ from lex import (
 )
 from machine import bank, rename
 
-PTR = bank("p", 256)
+PTR = bank("p", 576)
 ENV = ["nil", *PTR]
 PREC = {"equal": 0, "unequal": 0, "concat": 1, "add": 2, "sub": 2, "mul": 3}
 OP = list(PREC)
 NAMES = [*NAMES, "_VERSION"]
 STRING = [*KEY, *LIT, *STYLES, *COLORS, "luaVersion"]
-VAL = [*PTR, *CONSTANTS, *STRING, *NUM, *BUILTINS]
+VAL = [*PTR, *CONSTANTS, *STRING, *INTEGERS, *BUILTINS]
 FALSY = ["false", "nil"]
 TRUTHY = [v for v in VAL if v not in FALSY]
 FIELDS = [*FIELDS, "child"]
@@ -314,7 +315,7 @@ def runtime(m):
 
     # Expression parsing. Only completed operands enter the operator stack.
     look(["expr"], ["atom"])
-    r(["atom", [*STRING, *NUM, *BUILTINS, *CONSTANTS]], ["got", 2], [take])
+    r(["atom", [*STRING, *INTEGERS, *BUILTINS, *CONSTANTS]], ["got", 2], [take])
     r(["atom", [*END, *ELSE, *FI, "semi", "eof"], "ret"], ["returnTo", 2, "nil"])
     r(["atom", NAMES], ["load", 2], [take])
     r(["atom", "lb"], ["fields", "nil", "table"], [take])
@@ -352,7 +353,7 @@ def runtime(m):
             mapping = {y: NUM[fn(j, i)] for j, y in enumerate(NUM) if 0 <= fn(j, i) < len(NUM)}
             if mapping:
                 r([op, x, list(mapping)], ["got", (3, mapping)])
-    coercible = [*STRING, *NUM, *PTR]
+    coercible = [*STRING, *INTEGERS, *PTR]
     r(["concat", coercible, coercible], ["new", "pair", 2, 3, "got"])
 
     # Arguments are evaluated left-to-right, then popped in reverse to a

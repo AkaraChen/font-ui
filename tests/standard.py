@@ -165,7 +165,7 @@ def matrix():
     def case(name, source, events, expected=None):
         value = shape(wire(source.encode(), events, 8192))
         if name == "third-duplicate":
-            assert "duplicate" in [g for _,g,_ in value["glyphs"]]
+            assert "duplicate" in [g for _, g, _ in value["glyphs"]]
         if expected is not None:
             assert value["complete"] and value["output"] == expected, (
                 name,
@@ -299,6 +299,15 @@ def matrix():
             expected.extend(row(*item))
         case(name, src, events, [*expected, 5, 0])
     case("third-duplicate", third.replace('"C"', '"B"'), "")
+    # Verbatim data declarations from the large app, with the same
+    # neutral budget padding as the Worker but no event.
+    dashboard = Path("shaper/browser/site/dashboard.lua").read_bytes()
+    declarations = b"".join(dashboard.splitlines(True)[:50])
+    data_probe = shape(wire(declarations, "", 8192))
+    dump("dashboard-data.json", data_probe)
+    assert data_probe["status"] == "chunk-returned"
+    names = [name for _, name, _ in data_probe["glyphs"]]
+    assert "heap.num497" in names and "heap.num261" in names
     ports = {}
     for brush, modifier in [(1, 10), (1, 2), (2, 10)]:
         records = []

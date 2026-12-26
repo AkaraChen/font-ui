@@ -15,10 +15,11 @@ END = bank("end", len(FUN))
 IF = bank("if", 16)
 ELSE = bank("else", len(IF))
 FI = bank("fi", len(IF))
-LIT = bank("str", 96)
+LIT = bank("str", 192)
 CHAR = bank("char", 95)
 KEY = ["chr" + str(ord(c)) for c in KEYS]
 NUM = bank("num", 128)
+INTEGERS = bank("num", 1024)
 BUILTINS = ["Row", "Column", "Space", "Text", "Action", "tostring", "assert"]
 CONSTANTS = ["true", "false", "nil"]
 FIELDS = ["padding", "gap", "radius", "fill", "onClick", "label"]
@@ -46,7 +47,7 @@ TOKENS = [
     *FI,
     *LIT,
     *KEY,
-    *NUM,
+    *INTEGERS,
     *WORDS,
     *SYMS.values(),
     *STYLES,
@@ -179,7 +180,7 @@ def lex(a):
     )
     intern(a, tail + ["period"])
     # Longer numbers leave an adjacent operand, which cannot reduce.
-    a.join({tuple(raw[c] for c in str(i)): NUM[i] for i in range(10, len(NUM))})
+    a.join({tuple(raw[c] for c in str(i)): INTEGERS[i] for i in range(10, len(INTEGERS))})
     change(
         {g: "bad" for g in [*chars, *tail, "name", "period", "open"]}
         | {raw[c]: [] for c in " \n\t\r\v\f"}

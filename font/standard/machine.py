@@ -53,10 +53,12 @@ class Machine:
             self.stack.update(values)
             mapping = {}
             for v in values:
-                out = [
-                    v if isinstance(item, int) else item[1][v] if isinstance(item, tuple) else item
-                    for item in cells[i]
-                ]
+                out = []
+                for item in cells[i]:
+                    if isinstance(item, tuple):
+                        out.extend(seq(item[1][v]))
+                    else:
+                        out.append(v if isinstance(item, int) else item)
                 self.stack.update(out)
                 mapping[v] = out
             if any(out != [v] for v, out in mapping.items()):

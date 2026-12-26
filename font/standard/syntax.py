@@ -12,10 +12,10 @@ from lex import (
     ELSE,
     FI,
     IF,
+    INTEGERS,
     KEY,
     LIT,
     NAMES,
-    NUM,
     PC,
     STYLES,
     TOKENS,
@@ -25,7 +25,7 @@ from lex import (
 def syntax(m, look, take, remove, ops):
     r = m.rule
     names = [*NAMES, "_VERSION", *BUILTINS]
-    literal = [*CONSTANTS, *LIT, *KEY, *NUM, *COLORS, *STYLES]
+    literal = [*CONSTANTS, *LIT, *KEY, *INTEGERS, *COLORS, *STYLES]
     then = ["then", "thenElse"]
     alt = ["else", *ELSE]
     end = ["end", *FI]
