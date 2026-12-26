@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { launch, suite, compare } from './shaper-driver.mjs'
+import { launch, suite, compare, settle, command, focus, idleCommand } from './shaper-driver.mjs'
 import { PNG } from 'pngjs'
 
 const out = 'test-results/shaper/browser/'
@@ -46,16 +46,13 @@ async function click(index) {
 
 async function check(name, code, events, expected, action, disable = false) {
   const input = code + '--' + events
-  await page.waitForFunction(input =>
-    window.calls.at(-1)?.input === input && window.calls.at(-1)?.glyphs &&
-    !document.getElementById('enabled').disabled, input, { timeout: 8000 })
+  const state = await settle(page, input)
   const call = await page.evaluate(() => window.calls.at(-1))
   assert.equal(call.disable, disable)
-  assert.equal(await page.locator('#raw').textContent(), input)
-  assert.equal(await page.locator('#events').textContent(), '--' + events)
+  assert.equal(state.tape, events)
   const { native, labels } = compare(call)
-  assert.equal(await page.locator('#output [role=button]').count(), labels.length)
-  if (disable) assert.match(await page.locator('#notice').textContent(), /排版失败/)
+  assert.equal(state.boxes.length, labels.length)
+  if (disable) assert.match(state.error, /Wasm disabled/)
   writeFileSync(out + name + '.lua', call.input)
   writeFileSync(out + name + '.glyphs', native.stdout)
   writeFileSync(out + name + '.log', native.stderr)
@@ -72,16 +69,21 @@ async function check(name, code, events, expected, action, disable = false) {
 // Record even a wrong final state so the same test can capture the regression.
 async function delayed(name, start, more) {
   const offset = await page.evaluate(() => {
-    window.hold = true
+    window.ui.postMessage({ type: 'hold' })
     window.hits = []
     return window.calls.length
   })
   await start()
   await page.waitForFunction(() => window.release, null, { timeout: 5000 })
   await more()
+  await page.evaluate(() => {
+    window.drained = false
+    window.ui.postMessage({ type: 'barrier' })
+  })
+  await page.waitForFunction(() => window.drained)
   const held = await page.evaluate(offset => ({
     hits: window.hits,
-    events: document.getElementById('events').textContent,
+    events: '--' + window.state.tape,
     calls: window.calls.slice(offset)
   }), offset)
   await page.screenshot({ path: out + name + '-held.png', fullPage: true })
@@ -89,7 +91,7 @@ async function delayed(name, start, more) {
     window.release()
     delete window.release
   })
-  await page.waitForFunction(() => !document.getElementById('enabled').disabled)
+  await page.waitForFunction(() => !window.state.busy)
   const calls = await page.evaluate(offset => window.calls.slice(offset), offset)
   writeFileSync(out + name + '-trace.json', JSON.stringify({ held, calls }, null, 2))
   assert.equal(held.calls.length, 1)
@@ -107,20 +109,18 @@ async function remainingClicks() {
 }
 
 async function burstCases() {
-  await page.click('#example')
-  await page.waitForFunction(() => !document.getElementById('enabled').disabled)
+  await idleCommand(page, 'example')
   const clicks = await delayed('burst', () => click(0), remainingClicks)
-  const events = await page.locator('#events').textContent()
+  const events = await page.evaluate(() => '--' + window.state.tape)
   const labels = await check('burst', source, events.slice(2), null, 'click A B A')
-  await page.click('#example')
-  await page.waitForFunction(() => !document.getElementById('enabled').disabled)
-  await page.focus('[data-row=A]')
+  await idleCommand(page, 'example')
+  await focus(page, 'A')
   const keys = await delayed('resize-keys', () => page.setViewportSize({ width: 360, height: 780 }), async () => {
     await page.keyboard.press('Space')
     await page.keyboard.press('Tab')
     await page.keyboard.press('Enter')
   })
-  const after = await page.locator('#events').textContent()
+  const after = await page.evaluate(() => '--' + window.state.tape)
   const values = await check('resize-keys', source, after.slice(2), null, 'resize, Space Tab Enter')
   assert.deepEqual([clicks.hits, keys.hits], ['ABA', 'AB'])
   assert.deepEqual([events, labels, after, values], ['--ABA', ['Value 4', 'Value 6'], '--AB', ['Value 2', 'Value 6']])
@@ -131,23 +131,21 @@ async function burstCases() {
 async function isolationCases() {
   // A commits, B raises inside Lua, the queued A must not survive recovery.
   const failing = source.replace('count = count * 2', 'assert(seed ~= 3) count = count * 2')
-  await page.fill('#source', failing)
-  await page.click('#apply')
+  await command(page, 'apply', failing)
   await check('before-error', failing, '', ['Value 1', 'Value 3'], 'load throwing callback')
   const error = await delayed('queued-error', () => click(0), remainingClicks)
   assert.equal(error.hits, 'ABA')
   assert.deepEqual(error.inputs, [failing + '--A', failing + '--AB'])
-  assert.equal(await page.locator('#events').textContent(), '--A')
-  assert.equal(await page.locator('#output [role=button]').count(), 0)
-  assert.ok(await page.locator('#restore').isVisible())
+  assert.equal(await page.evaluate(() => '--' + window.state.tape), '--A')
+  assert.equal(await page.evaluate(() => window.state.boxes.length), 0)
+  assert.ok(await page.evaluate(() => Boolean(window.state.error)))
   await page.screenshot({ path: out + 'queued-error.png', fullPage: true })
-  await page.click('#restore')
+  await idleCommand(page, 'restore')
   await check('after-error', failing, 'A', ['Value 2', 'Value 3'], 'restore last commit')
 
   // Click the old position while the new program's first response is held.
   const [upper] = await ink()
-  await page.fill('#source', triple)
-  const change = await delayed('switch', () => page.click('#apply'), async () => {
+  const change = await delayed('switch', () => command(page, 'apply', triple), async () => {
     await page.mouse.click(upper.left + 20, (upper.top + upper.bottom) / 2)
   })
   assert.deepEqual(change, { hits: '', inputs: [triple + '--'] })
@@ -168,16 +166,16 @@ try {
   await check('AB', source, 'AB', ['Value 2', 'Value 6'], await click(1))
   await check('ABA', source, 'ABA', ['Value 4', 'Value 6'], await click(0))
   await page.setViewportSize({ width: 360, height: 780 })
-  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 360)
   await page.waitForFunction(() => window.calls.length === 5)
   await check('reflow', source, 'ABA', ['Value 4', 'Value 6'], 'resize 360')
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 360)
   const [upper, lower] = await ink()
   const gap = { x: (upper.left + upper.right) / 2, y: (upper.bottom + lower.top) / 2 }
   await page.mouse.click(gap.x, gap.y)
   assert.equal(await page.evaluate(() => window.calls.length), 5)
   await page.screenshot({ path: out + 'gap.png' })
-  // Tab from the preceding enabled reset control and continue on the next row.
-  await page.focus('#reset')
+  // Clicking the empty strip clears focus. Tab starts at the first row.
+  await page.waitForFunction(() => !window.state.focus)
   await page.keyboard.press('Tab')
   await page.keyboard.press('Space')
   await check('space', source, 'ABAA', ['Value 8', 'Value 6'], 'Tab Space')
@@ -187,19 +185,17 @@ try {
   await page.setViewportSize({ width: 1360, height: 900 })
   await page.waitForFunction(() => window.calls.length === 8)
   await check('wide', source, 'ABAAB', ['Value 8', 'Value 12'], 'resize 1360')
-  await page.fill('#source', triple)
-  await page.click('#apply')
+  await command(page, 'apply', triple)
   await check('edit', triple, '', ['Triple 1', 'Triple 3'], 'run')
   await check('edit-A', triple, 'A', ['Triple 3', 'Triple 3'], await click(0))
   await check('edit-AB', triple, 'AB', ['Triple 3', 'Triple 9'], await click(1))
   await check('edit-ABA', triple, 'ABA', ['Triple 9', 'Triple 9'], await click(0))
-  await page.uncheck('#enabled')
+  await idleCommand(page, 'wasm')
   await check('no-table', triple, 'ABA', [], 'disable', true)
-  await page.check('#enabled')
+  await idleCommand(page, 'wasm')
   await check('restored', triple, 'ABA', ['Triple 9', 'Triple 9'], 'enable')
-  await page.fill('#source', 'return function(')
-  await page.click('#apply')
-  await page.click('#restore')
+  await idleCommand(page, 'apply', 'return function(')
+  await idleCommand(page, 'restore')
   await check('rollback', triple, 'ABA', ['Triple 9', 'Triple 9'], 'rollback')
   await burstCases()
   const beforeWide = await page.evaluate(() => window.calls.length)

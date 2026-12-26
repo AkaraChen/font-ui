@@ -1,30 +1,209 @@
-import createEngine from './engine.mjs'
+// One coordinator per surface. Positioning, focus and event replay work
+// unchanged on a private surface and on one transferred by a browser.
+import { hit, position, write } from './text.mjs'
 
-const ready = Promise.all([createEngine(), fetch('./experiment.ttf').then(async response => {
-  if (!response.ok) throw new Error('字体下载失败')
-  return new Uint8Array(await response.arrayBuffer())
-})]).then(([engine, bytes]) => {
-  const font = engine._malloc(bytes.length)
-  engine.HEAPU8.set(bytes, font)
-  return { engine, font, length: bytes.length }
-})
+let surface, ctx, shaper, face, cursor, frame
+let view, example, layout, program, focus, error
+let tape = '', busy = false, keyboard = false, display = true, disable = false
+// Actions belong to the visible program. Commands survive a failed action
+// and close that program's hit targets until the command queue drains.
+const actions = [], commands = []
 
-self.onmessage = async ({ data: { input, disable } }) => {
-  try {
-    const { engine, font, length } = await ready
-    const bytes = new TextEncoder().encode(input)
-    const source = engine._malloc(bytes.length)
-    engine.HEAPU8.set(bytes, source)
-    try {
-      const start = performance.now()
-      const ptr = engine._shape(font, length, source, bytes.length, disable)
-      const ms = Math.round(performance.now() - start)
-      const result = ptr ? JSON.parse(engine.UTF8ToString(ptr)) : null
-      self.postMessage({ result, ms })
-    } finally {
-      engine._free(source)
+function shape(input) {
+  shaper ??= new Worker('./shaper.mjs', { type: 'module' })
+  return new Promise((resolve, reject) => {
+    const fail = () => {
+      clearTimeout(timer)
+      shaper.terminate()
+      shaper = null
+      reject(new Error('Shaper stopped'))
     }
-  } catch (error) {
-    self.postMessage({ error: error.message })
+    const timer = setTimeout(fail, 15000)
+    shaper.onerror = fail
+    shaper.onmessage = ({ data }) => {
+      clearTimeout(timer)
+      if (data.error) fail()
+      else resolve(data)
+    }
+    shaper.postMessage({ input, disable })
+  })
+}
+
+async function load(input, width) {
+  const { result, display: bytes } = await shape(input)
+  if (bytes) {
+    if (face) self.fonts.delete(face)
+    try {
+      face = await new FontFace('ShapedUI', bytes).load()
+      self.fonts.add(face)
+    } catch (reason) {
+      // The buffer was transferred only once. A retry needs a fresh shaper.
+      shaper.terminate()
+      shaper = null
+      throw reason
+    }
   }
+  if (!result) throw new Error(disable ? 'Wasm disabled' : 'Shaping failed')
+  return position(result, width)
+}
+
+function targets() {
+  return display && !commands.length && frame ? frame.boxes : []
+}
+
+function selected() {
+  return targets().find(b => b.key === focus)
+}
+
+function paint() {
+  if (!frame) {
+    ctx.clearRect(0, 0, surface.width, surface.height)
+    return
+  }
+  const scale = view.scale
+  const w = Math.ceil(frame.width * scale), h = Math.ceil(frame.height * scale)
+  if (surface.width !== w) surface.width = w
+  if (surface.height !== h) surface.height = h
+  ctx.setTransform(scale, 0, 0, scale, 0, 0)
+  ctx.clearRect(0, 0, frame.width, frame.height)
+  write(ctx, frame, display)
+  const box = selected()
+  if (keyboard && box && cursor) {
+    write(ctx, cursor, display, box.x + (box.width - cursor.width) / 2, box.y + box.height - cursor.height)
+  }
+}
+
+function report(extra) {
+  self.postMessage({ tape, busy, focus, error, display, disable, boxes: targets(), ...extra })
+}
+
+// Only commit a successful frame. Queue resolved addresses, never coordinates
+// from an old viewport or a speculative history based on uncommitted input.
+async function run(text, events, replace = false) {
+  busy = true
+  error = ''
+  if (replace) {
+    frame = focus = undefined
+    keyboard = false
+    paint()
+  }
+  report()
+  try {
+    if (!cursor) cursor = await load(view.cursor + '\n--@24x1:', 24)
+    for (;;) {
+      const current = view
+      const suffix = layout ? '--@' + current.width + 'x' + current.height + ':' : '--'
+      const input = text + (text.endsWith('\n') ? '' : '\n') + suffix + events
+      const next = await load(input, current.width)
+      // A stale resize may commit an action, but it must never move hit
+      // targets while the previous frame is still visible.
+      if (current === view) {
+        frame = next
+        frame.view = current
+        if (!selected()) focus = undefined
+        if (!commands.length) paint()
+      }
+      program = text
+      tape = events
+      if (!actions.length && current === view) break
+      events = tape + (actions.shift() ?? '')
+    }
+  } catch (reason) {
+    error = reason.message
+    frame = focus = undefined
+    actions.length = 0
+    paint()
+  } finally {
+    busy = false
+    drain()
+  }
+}
+
+function input(event) {
+  const boxes = targets()
+  if (!boxes.length) return
+  if (event.type === 'blur' || event.key === 'Escape') {
+    focus = undefined
+    if (keyboard) paint()
+    keyboard = false
+    return report()
+  }
+  if (event.type === 'click') {
+    focus = hit(boxes, event.x, event.y)?.key
+    if (keyboard) {
+      keyboard = false
+      paint()
+    }
+  } else if (event.key === 'Tab') {
+    const at = boxes.findIndex(b => b.key === focus)
+    const index = event.shift ? (at <= 0 ? boxes.length - 1 : at - 1) : (at + 1) % boxes.length
+    focus = boxes[index].key
+    keyboard = true
+    paint()
+    return report({ reveal: selected() })
+  } else if (!event.repeat && (event.key === 'Enter' || event.key === ' ')) {
+    keyboard = true
+  } else return
+  if (!focus) return report()
+  report({ action: focus, event })
+  if (busy) actions.push(focus)
+  else run(program, tape + focus)
+}
+
+// Serialize commands on the same shaper. Resolve program and tape only when
+// the previous operation has committed or rolled back. Don't publish an idle
+// state between commands, even when toggling the display needs no shaping.
+function drain() {
+  while (commands.length) {
+    const data = commands.shift()
+    if (data.type === 'display' && face && !disable) {
+      display = !display
+      if (display) self.fonts.add(face)
+      else self.fonts.delete(face)
+      paint()
+      if (display && frame && frame.view !== view) return run(program, tape)
+      continue
+    }
+    if (!display) continue
+    if (data.type === 'wasm') {
+      disable = !disable
+      return run(program, tape, true)
+    }
+    if (disable) continue
+    if (data.type === 'apply') return run(data.program, '', true)
+    if (data.type === 'example') return run(example, '', true)
+    if (data.type === 'restore') return run(program, tape, true)
+    if (data.type === 'reset') return run(program, '', true)
+  }
+  report({ reveal: keyboard && selected() })
+}
+
+self.onmessage = ({ data }) => {
+  if (data.type === 'start' && !view) {
+    surface = data.surface
+    ctx = surface.getContext('2d')
+    example = program = data.program
+    layout = data.layout
+    view = { width: data.width, height: data.height, scale: data.scale || 1, cursor: data.cursor }
+    return run(example, '')
+  }
+  if (!view) return
+  if (data.type === 'resize') {
+    if (!data.width || !data.height) return
+    if (view.width === data.width && view.height === data.height) return
+    view = { ...view, width: data.width, height: data.height }
+    if (!busy && !error && display) run(program, tape)
+    return
+  }
+  if (data.type === 'key' && !data.repeat) {
+    const command = { f: 'display', w: 'wasm', r: 'reset', z: 'restore', e: 'example' }[data.key]
+    if (command) data.type = command
+  }
+  if (['click', 'key', 'blur'].includes(data.type)) return input(data)
+  if (!['display', 'wasm', 'apply', 'example', 'restore', 'reset'].includes(data.type)) return
+  commands.push(data)
+  focus = undefined
+  keyboard = false
+  if (busy) report()
+  else drain()
 }

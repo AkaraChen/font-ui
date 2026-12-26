@@ -1,36 +1,7 @@
 <!doctype html>
-<html lang="zh-CN">
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; connect-src 'self'; style-src 'self'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'">
 <title>Dashboard · font-ui</title>
-<link rel="stylesheet" href="viewer.css">
-<main data-file="dashboard.lua" data-layout>
-  <div id="output" lang="en"></div>
-  <div id="notice" role="status">正在加载字体和排版器…</div>
-  <button id="restore" hidden>恢复上次排版</button>
-  <details>
-    <summary>查看 Lua 原文、下载字体与验证排版</summary>
-    <p>
-      <a download href="./experiment.ttf">下载字体</a> ·
-      <a download href="./dashboard.lua">下载 Lua</a> ·
-      <a href="./counter.html">翻倍示例</a>
-    </p>
-    <label><input id="enabled" type="checkbox" checked disabled> 启用字体 Wasm 表</label>
-    <output id="stats"></output>
-    <p>点击或用 Tab 选中控件，按回车或空格切换。下方修改仅在本机运行，会清空事件。</p>
-    <textarea id="source" aria-label="Lua 源码" rows="18" autocapitalize="off" autocomplete="off" spellcheck="false" wrap="off" disabled></textarea>
-    <button id="apply" disabled>运行源码</button>
-    <button id="reset" disabled>清空事件</button>
-    <button id="example" disabled>恢复示例</button>
-    <p>原始事件 <output id="events">--</output></p>
-    <details>
-      <summary>排版输入与字形</summary>
-      <pre id="raw"></pre>
-      <p>GID · 簇 · 前进量 · X 偏移 · Y 偏移</p>
-      <pre id="glyphs"></pre>
-    </details>
-  </details>
-</main>
 <script type="module" src="./app.mjs"></script>
-</html>
+<body marginwidth="0" marginheight="0"><canvas data-file="./dashboard.lua" data-layout></canvas>

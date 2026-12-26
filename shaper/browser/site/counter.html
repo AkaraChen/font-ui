@@ -1,56 +1,7 @@
 <!doctype html>
-<html lang="zh-CN">
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; connect-src 'self'; style-src 'self'; base-uri 'none'; form-action 'none'">
-<title>Lua 函数组件 · font-ui</title>
-<link rel="stylesheet" href="style.css">
-<header>
-  <div class="brand"><svg width="26" height="28" viewBox="0 0 26 28" aria-hidden="true">
-    <path fill="#2064ef" d="M1 1h24l-3 6H1zm0 9h18l-3 6H1zm0 9h9l-3 7H1z"/>
-  </svg>font-ui</div>
-  <a download href="./experiment.ttf">下载实验字体 <span aria-hidden="true">↓</span></a>
-</header>
-<main data-file="double.lua">
-  <h1>Lua 函数组件</h1>
-  <p>点击按钮让数值翻倍。试试把源码里的 <code>* 2</code> 改成 <code>* 3</code>，再运行一次。</p>
-  <div class="workspace">
-    <section class="preview">
-      <div class="bar"><h2>交互预览</h2><button id="reset" disabled>清空事件</button></div>
-      <div class="stage">
-        <div id="output"></div>
-        <div id="notice" role="status">正在加载字体和排版器…</div>
-        <button id="restore" hidden>恢复上次排版</button>
-      </div>
-      <div class="tape"><label for="events">原始事件</label><output id="events">--</output></div>
-      <div class="bar controls">
-        <label><input id="enabled" type="checkbox" checked disabled> 启用 Wasm 表</label>
-        <output id="stats"></output>
-      </div>
-    </section>
-    <section class="editor">
-      <div class="bar"><h2><span class="dot"></span>double.lua</h2><button id="example" disabled>恢复示例</button></div>
-      <div class="code">
-        <pre id="lines" aria-hidden="true"></pre>
-        <textarea id="source" aria-label="Lua 源码" autocapitalize="off" autocomplete="off" spellcheck="false" wrap="off" disabled></textarea>
-      </div>
-      <div class="bar run">
-        <span>运行源码会清空事件</span>
-        <button id="apply" disabled><svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path fill="currentColor" d="M2 0L12 6 2 12Z"/></svg>运行源码</button>
-      </div>
-    </section>
-  </div>
-  <p class="hint">用 Tab 选择按钮，按回车或空格触发。每次操作都在本机浏览器内排版。</p>
-  <details>
-    <summary>查看排版输入与字形</summary>
-    <p>HarfBuzz 只启用 wasm 排版器。每次传入源码与按行记录的事件，字体返回轮廓对应的字形和位置。关闭 Wasm 表可验证排版失败。</p>
-    <p>支持 ASCII 源码与 1–3 行按钮。标签为 1–15 个可打印 ASCII 字符，双引号与反斜线除外。输入合计最多 131071 字节。</p>
-    <div class="records">
-      <div><h3>最近送入的原文</h3><pre id="raw"></pre></div>
-      <div><h3>GID · 簇 · 前进量 · X 偏移 · Y 偏移</h3><pre id="glyphs"></pre></div>
-    </div>
-  </details>
-  <footer>Lua 5.5.1 <span>·</span> HarfBuzz 15.2.0 <span>·</span> experiment.ttf</footer>
-</main>
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'">
+<title>Counter · font-ui</title>
 <script type="module" src="./app.mjs"></script>
-</html>
+<body marginwidth="0" marginheight="0"><canvas data-file="./double.lua"></canvas>

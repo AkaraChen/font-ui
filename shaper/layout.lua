@@ -19,6 +19,13 @@ function Grid(t) assert(t.min > 0); t.grid = true; return t end
 function Text(s, style) return { text = s, style = assert(styles[style or "body"]) } end
 function Icon(name) return { icon = assert(icons[name]), width = 16, height = 16 } end
 function Space(size) return { width = size, height = size, grow = not size } end
+-- Defer a column's contents until its parent has assigned the actual width.
+function Responsive(build) return { build = build } end
+function StackedArea(height, series)
+  assert(height >= 8 and height <= levels*4 and height%4 == 0, "invalid area height")
+  assert(#series > 0 and #series[1] >= 2, "need at least two samples")
+  return { height = height, series = series }
+end
 
 local render = program()
 for key in tape:gmatch(".") do
@@ -88,6 +95,10 @@ local function arrange(node, x, y, w)
   node.x, node.y, node.w = x, y, w
   local px, py, gap = node.px, node.py, node.gap
   local inner, h = w-2*px, 0
+  if node.build then
+    node[1] = node.build(inner)
+    prepare(node[1])
+  end
   if node.text then
     h = wrap(node, inner)
   elseif node.row then
@@ -106,7 +117,11 @@ local function arrange(node, x, y, w)
         cw = math.max(0, free//flex)
         free, flex = free-cw, flex-1
       end
-      arrange(child, left, py, cw)
+      local offset = left
+      if child.anchor then
+        offset = px + math.max(0, math.min(inner-cw, math.floor(inner*child.anchor - cw/2)))
+      end
+      arrange(child, offset, py, cw)
       left, h = left+cw+gap, math.max(h,child.h)
     end
   elseif node.grid then
@@ -181,6 +196,107 @@ local function surface(color, x, y, w, h, r, key)
   place(cp+3, (x+w-r)*unit, -(y+r)*unit, key)
 end
 
+-- Monotone cubic Hermite interpolation on equally spaced samples. At an
+-- extremum the tangent vanishes. Otherwise use the harmonic mean of slopes.
+local function spline(values, i)
+  local a, b = values[i], values[i+1]
+  local delta = b-a
+  local function tangent(other)
+    if other*delta <= 0 then return 0 end
+    return 2.0*other*delta/(other+delta)
+  end
+  local u = i == 1 and delta or tangent(a-values[i-1])
+  local v = i+1 == #values and delta or tangent(values[i+2]-b)
+  local p, q = 3*delta-2*u-v, u+v-2*delta
+  return function(t) return a+t*(u+t*(p+t*q)) end
+end
+
+-- The first 16 steps in each direction are quarters, then whole pixels.
+local function chord(change)
+  if math.abs(change) <= 4 then
+    local index = math.floor(change*4+0.5)
+    return index/4, index
+  end
+  local rise = math.floor(change+0.5)
+  return rise, rise + (rise < 0 and -12 or 12)
+end
+
+local function maximum(series, n)
+  local peak = 0
+  for i = 1, n do
+    local sum = 0.0
+    for _, values in ipairs(series) do
+      local v = values[i]
+      assert(#values == n and v >= 0 and v < math.huge, "invalid samples")
+      sum = sum + v
+    end
+    peak = math.max(peak, sum)
+  end
+  return peak
+end
+
+local function area(series, x, y, w, h, key)
+  local n = #series[1]
+  local peak = maximum(series, n)
+  local scale = peak > 0 and (h-6)/peak or 0
+  local base = y+h
+  w = w - w%2
+  for k = 0, 4 do
+    surface("tint", x, y+k*h//4, w, 1, 0, key)
+  end
+
+  -- Snap knots to the nearest two pixels. Each fragment is an opaque
+  -- rectangle, a sloping cap, and (after the wash) a separate hairline.
+  local strokes = {}
+  local gap = w/(n-1)
+  local step = gap < 22 and 2 or gap < 60 and 4 or 8
+  for layer = #series, 1, -1 do
+    local values = series[layer]
+    local left, start, curves = 0, 0.0, {}
+    for j = 1, layer do start = start+series[j][1] end
+    local last = math.floor(start*scale*4+0.5)/4
+    for i = 1, n-1 do
+      local right = 2*math.floor(w*i/(2*(n-1))+0.5)
+      for j = 1, layer do curves[j] = spline(series[j], i) end
+      local pos = left
+      while pos < right do
+        local dx = step
+        while dx > right-pos do dx = dx//2 end
+        local rise, index
+        while true do
+          local t, sum = (pos+dx-left)/(right-left), 0
+          for j = 1, layer do sum = sum+curves[j](t) end
+          rise, index = chord(math.min(h, sum*scale)-last)
+          if math.abs(rise) <= edges[dx].limit then break end
+          dx = dx//2
+        end
+        local edge = edges[dx]
+        local sx, sy = (x+pos)*unit, (last-base)*unit
+        local depth = math.floor(math.min(last, last+rise))
+        if depth > 0 then
+          rectangle(paints[values.fill], x+pos, base-depth, dx, depth, key)
+        end
+        place(edge[values.fill]+index, sx, sy, key)
+        strokes[#strokes+1] = { edge[values.stroke]+index, sx, sy }
+        pos, last = pos+dx, last+rise
+      end
+      left = right
+    end
+  end
+  -- Alpha tiles cannot overlap. Decompose the width exactly.
+  local left = 0
+  for power = 10, 1, -1 do
+    while w-left >= (1 << power) do
+      for dy = 0, h-4, 4 do
+        local level = (levels-1)*dy//(h-4)
+        place(wash+level*10+power-1, (x+left)*unit, -(y+dy)*unit, key)
+      end
+      left = left+(1 << power)
+    end
+  end
+  for _, line in ipairs(strokes) do place(line[1], line[2], line[3], key) end
+end
+
 local visible = {}
 local function paint(node, left, top, key)
   local x,y,w,h = left+node.x, top+node.y, node.w, node.h
@@ -201,7 +317,9 @@ local function paint(node, left, top, key)
   elseif node.fill then
     surface(node.fill,x,y,w,h,r,key)
   end
-  if node.icon then
+  if node.series then
+    area(node.series,x,y,w,h,key)
+  elseif node.icon then
     place(node.icon,x*unit,-y*unit,key)
   elseif node.text then
     local offset, lineHeight, baseline = table.unpack(node.style)
