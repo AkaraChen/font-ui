@@ -1,0 +1,27 @@
+"""Short circuit operators skip only their own RHS, respecting precedence."""
+
+from lex import BUILTINS, CONSTANTS, FUN, SIGNED, TOKENS
+from runtime import FALSY, NAMES, OP, STRING, TRUTHY, VAL
+
+
+def logic(m, look, take, skip, remove):
+    r = m.rule
+    # Lower precedence operators have already reduced the LHS.
+    for op, jump, evaluate in [("and", FALSY, TRUTHY), ("or", TRUTHY, FALSY)]:
+        r(["post", op, evaluate], ["expr"], [take])
+        look(["post", op, jump], ["skipAtom", op, 3], [take])
+    look(["skipAtom", ["not", "sub", "length"]], ["skipAtom"], [take])
+    look(["skipAtom", [*STRING, *CONSTANTS, *SIGNED, *NAMES, *BUILTINS]], ["skipMore"], [take])
+    for f, jump in zip(FUN, skip):
+        look(["skipAtom", f], ["skipMore"], [remove, jump])
+    look(["skipMore", "dot"], ["skipName"], [take])
+    look(["skipName", NAMES], ["skipMore"], [take])
+    for left, right in [("lp", "rp"), ("lb", "rb"), ("ls", "rs")]:
+        for state in ["skipAtom", "skipMore", "skipInside"]:
+            look([state, left], ["skipInside", "until." + right], [take])
+        look(["skipInside", right, "until." + right, ["and", "or"]], ["skipMore", 4], [take])
+        look(["skipInside", right, "until." + right], ["skipInside"], [take])
+    look(["skipInside", [t for t in TOKENS if t != "eof"]], ["skipInside"], [take])
+    look(["skipMore", "and", "or"], ["skipAtom", "or"], [take])
+    look(["skipMore", [t for t in OP if t not in ("and", "or")]], ["skipAtom"], [take])
+    r(["skipMore", TOKENS, ["and", "or"], VAL], ["post", 2, 4])

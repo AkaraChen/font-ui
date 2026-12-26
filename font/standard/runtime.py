@@ -23,6 +23,7 @@ from lex import (
     NAMES,
     NUM,
     PC,
+    SIGNED,
     SOURCE,
     STYLES,
     TOKENS,
@@ -31,11 +32,24 @@ from machine import bank, rename
 
 PTR = bank("p", 576)
 ENV = ["nil", *PTR]
-PREC = {"equal": 0, "unequal": 0, "concat": 1, "add": 2, "sub": 2, "mul": 3}
+PREC = {
+    "and": -1,
+    "or": -2,
+    "lt": 0,
+    "gt": 0,
+    "ge": 0,
+    "le": 0,
+    "equal": 0,
+    "unequal": 0,
+    "concat": 1,
+    "add": 2,
+    "sub": 2,
+    "mul": 3,
+}
 OP = list(PREC)
 NAMES = [*NAMES, "_VERSION"]
 STRING = [*KEY, *LIT, *STYLES, *COLORS, "luaVersion"]
-VAL = [*PTR, *CONSTANTS, *STRING, *INTEGERS, *BUILTINS]
+VAL = [*PTR, *CONSTANTS, *STRING, *SIGNED, *BUILTINS]
 FALSY = ["false", "nil"]
 TRUTHY = [v for v in VAL if v not in FALSY]
 FIELDS = [*FIELDS, "child"]
@@ -198,6 +212,10 @@ def runtime(m):
         "handler",
         "classify",
         "otherType",
+        "array",
+        "entry",
+        "writeHead",
+        "sizeOf",
     ]
     r(
         ["read", PTR, reads],
@@ -237,6 +255,7 @@ def runtime(m):
         "firstValue",
         "secondValue",
         "ignore",
+        "record",
     ]
     r(
         ["allocated", PTR, DATA, DATA, DATA, cont],
@@ -318,18 +337,28 @@ def runtime(m):
     r(["atom", [*STRING, *INTEGERS, *BUILTINS, *CONSTANTS]], ["got", 2], [take])
     r(["atom", [*END, *ELSE, *FI, "semi", "eof"], "ret"], ["returnTo", 2, "nil"])
     r(["atom", NAMES], ["load", 2], [take])
-    r(["atom", "lb"], ["fields", "nil", "table"], [take])
+    r(["atom", "lb"], ["fields", "nil", "table", NUM[0]], [take])
     r(["atom", "lp"], ["expr", "group"], [take])
     for f, j in zip(FUN, skip):
         r(["atom", f], ["capture", "?", f], after=[remove, j, *getenv])
     r(["capture", ENV, FUN], [(2, env), "new", "closure", 2, 3, "got"])
     look(["got", VAL], ["post", 2])
     r(["post", "lp", VAL], ["arguments", COUNT[0], 3], [take])
-    r(["post", "lb", ["Column", "Row"]], ["fields", "nil", 3], [take])
+    r(["post", "lb", ["Column", "Row"]], ["fields", "nil", 3, NUM[0]], [take])
+    from arithmetic import numbers
+    from logic import logic
+    from tables import tables
+
+    tables(m, look, take, register, get_target, target, promote, COUNT)
+    numbers(m, take, register)
+    r(["atom", "not"], ["expr", "negate"], [take])
+    r(["post", TOKENS, FALSY, "negate"], ["got", "true"])
+    r(["post", TOKENS, TRUTHY, "negate"], ["got", "false"])
     for op in OP:
         lower = [t for t in OP if PREC[t] < PREC[op] or (PREC[t] == PREC[op] and op != "concat")]
         if lower:
             r(["post", lower, VAL, op, VAL], [op, 3, 5])
+    logic(m, look, take, skip, remove)
     r(["post", OP, VAL], ["expr", 2, 3], [take])
     r(["post", TOKENS, VAL, OP, VAL], ["reduce", 3, 4, 5])
     for op in OP:
@@ -345,15 +374,10 @@ def runtime(m):
         r(["post", TOKENS, VAL, continuation], [mode, 2, 3])
     r(["post", TOKENS, VAL, "let", NAMES], ["binding", "?", 3, 5, "stmt"], after=getenv)
     r(["post", TOKENS, VAL, "ignore"], ["stmt"])
-    r(["post", TOKENS, VAL, "field", FIELDS, ENV], ["new", 3, 5, 6, "fieldsDone"])
+
     r(["post", TOKENS, VAL], ["done", 3])
     r(["closeGroup", "rp", VAL], ["got", 3], [take])
-    for op, fn in [("add", int.__add__), ("sub", int.__sub__), ("mul", int.__mul__)]:
-        for i, x in enumerate(NUM):
-            mapping = {y: NUM[fn(j, i)] for j, y in enumerate(NUM) if 0 <= fn(j, i) < len(NUM)}
-            if mapping:
-                r([op, x, list(mapping)], ["got", (3, mapping)])
-    coercible = [*STRING, *INTEGERS, *PTR]
+    coercible = [*STRING, *SIGNED, *PTR]
     r(["concat", coercible, coercible], ["new", "pair", 2, 3, "got"])
 
     # Arguments are evaluated left-to-right, then popped in reverse to a
@@ -374,7 +398,7 @@ def runtime(m):
     r(["call", COUNT[2], STYLES, VAL, "Text"], ["new", "Text", 3, 4, "got"])
     r(["call", COUNT[1], PTR, ["Row", "Column"]], ["read", 3, "body", 4])
     for kind in ["Row", "Column"]:
-        r(["body", "table", ENV, "nil", kind], ["new", kind, 3, "nil", "got"])
+        r(["body", "table", ENV, INTEGERS, kind], ["new", kind, 3, "nil", "got"])
     r(["call", COUNT[2], PTR, KEY, "Action"], ["read", 3, "handler", 3, 4])
     actions = bank("action", len(KEY))
     m.hide(actions)
@@ -430,19 +454,6 @@ def runtime(m):
             after=[copy, restore],
         )
     r(["replay", VAL, PTR], ["events", 3])
-
-    # Table constructors. A persistent reverse list allows arbitrary field
-    # order and permits nodes built in one function to be returned by another.
-    look(["fields", ENV], ["fieldStart", 2])
-    r(["fieldStart", "rb", ENV, ["Row", "Column", "table"]], ["node", 3, 4], [take])
-    for kind in ["Row", "Column", "table"]:
-        r(["node", ENV, kind], ["new", kind, 2, "nil", "got"])
-    look(["fieldStart", FIELDS[:-1]], ["fieldEq", 2], [take])
-    r(["fieldEq", "eq", FIELDS], ["expr", "field", 3], [take])
-    r(["fieldStart", TOKENS], ["atom", 2, "field", "child"])
-    look(["fieldsDone", PTR], ["fieldEnd", 2])
-    r(["fieldEnd", ["comma", "semi"], PTR], ["fields", 3], [take])
-    r(["fieldEnd", "rb", PTR], ["fields", 3])
 
     # Each decision is an inert mark in the execution trace. No jumps
     # occur while pairing delimiters or when a closure is constructed.

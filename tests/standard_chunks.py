@@ -63,11 +63,16 @@ def matrix():
     for category, file, first, last, passed, branches in [
         ("language", "constructs", 301, 302, 1, ["if0.false.else"]),
         ("language", "constructs", 20, 21, 0, ["if0.false.skip"]),
+        ("language", "attrib", 395, 403, 9, []),
         ("language", "attrib", 404, 405, 2, []),
+        ("language", "attrib", 406, 408, 3, []),
+        ("language", "attrib", 410, 414, 5, []),
+        ("language", "constructs", 44, 49, 4, []),
         ("language", "attrib", 418, 418, 1, []),
         ("library", "strings", 137, 138, 2, []),
         ("language", "constructs", 295, 295, None, []),
-        ("library", "strings", 139, 139, None, []),
+        ("library", "strings", 139, 139, 1, []),
+        ("library", "strings", 140, 140, None, []),
     ]:
         origin = {
             "category": category,
@@ -79,7 +84,7 @@ def matrix():
             f"{file}-{first}",
             excerpt(file, first, last),
             passed or 0,
-            VALID if passed is not None else UNCHECKED,
+            VALID if passed is not None or first == 295 else UNCHECKED,
             RETURNED if passed is not None else INCOMPLETE,
             origin=origin,
             branches=branches,
@@ -122,7 +127,30 @@ def matrix():
     check("missing-binding", "assert(unassigned == 2)", 0, status=INCOMPLETE)
     check("unsupported-dead", "if false then x = other.field end assert(true)", 1, UNCHECKED)
     check("unsupported-selected", "if true then x = 3 // 0 end", 0, status=INCOMPLETE)
-    check("unavailable-value", "assert(127 + 1 == 0)", 0, status=INCOMPLETE)
+    check("unavailable-value", "assert(1279 + 1 == 0)", 0, status=INCOMPLETE)
+    check(
+        "signed",
+        "assert(127+1==128) assert(-1203+1010==-193) assert(-7*81 == -567) assert(-18<=-17) assert(1279-128==1151)",
+        5,
+    )
+    check(
+        "table",
+        """local a={1,2,3}
+local b=a
+a[2]=a[1]+4
+assert(b[2]==5)
+table.insert(b,7)
+assert(#a==4)
+assert(a[4]==7)
+a["copy"]=b[2]
+assert(b["co".."py"]==5)
+assert(not a[6])""",
+        5,
+        UNCHECKED,
+    )
+    check("fields", "local a={x=5} assert(a.x==5) a.x=7 assert(a.x==7)", 2, UNCHECKED)
+    check("short-circuit", "assert(true or assert(false)) assert(not (false and assert(false)))", 2)
+    check("short-circuit-selected", "assert(false or assert(false))", 0, status=FAILED)
 
     # Alternative source shapes, value kinds and effects.
     check(

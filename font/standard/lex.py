@@ -19,8 +19,9 @@ LIT = bank("str", 192)
 CHAR = bank("char", 95)
 KEY = ["chr" + str(ord(c)) for c in KEYS]
 NUM = bank("num", 128)
-INTEGERS = bank("num", 1024)
-BUILTINS = ["Row", "Column", "Space", "Text", "Action", "tostring", "assert"]
+INTEGERS = bank("num", 1280)
+SIGNED = [*reversed(bank("negative", len(INTEGERS) - 1)), *INTEGERS]
+BUILTINS = ["Row", "Column", "Space", "Text", "Action", "tostring", "assert", "table.insert"]
 CONSTANTS = ["true", "false", "nil"]
 FIELDS = ["padding", "gap", "radius", "fill", "onClick", "label"]
 STYLES = ["body", "medium", "large", "small", "muted", "title"]
@@ -56,7 +57,13 @@ TOKENS = [
     "equal",
     "unequal",
     "thenElse",
+    "ge",
+    "le",
     "dot",
+    "ls",
+    "rs",
+    "length",
+    "colon",
     "floorDiv",
     "mod",
     "eof",
@@ -144,13 +151,25 @@ def lex(a):
     last = a.change({v: [v, "period"] for v in first + tail})
     once([([first + tail], [], [], [tail]), ([first + tail], [(0, last)])])
     spelling = dict(zip(ascii_letters + "_" + digits, tail))
-    a.join({(raw[s[0]], *map(spelling.get, s[1:]), "period"): s for s in WORDS})
+
+    def symbol(s):
+        return (raw[s[0]], *map(spelling.get, s[1:]), "period")
+
+    def word(s):
+        if "." not in s:
+            return symbol(s)
+        lib, name = s.split(".")
+        return (*symbol(lib), raw["."], *symbol(name))
+
+    a.join({word(s): s for s in WORDS})
     change({g: ["name", t] for g, t in zip(first, tail)})
     a.join(
         {
             (raw["."], raw["."]): "concat",
             (raw["="], raw["="]): "equal",
             (raw["~"], raw["="]): "unequal",
+            (raw["<"], raw["="]): "le",
+            (raw[">"], raw["="]): "ge",
             (raw["/"], raw["/"]): "floorDiv",
         }
     )
@@ -185,7 +204,14 @@ def lex(a):
         {g: "bad" for g in [*chars, *tail, "name", "period", "open"]}
         | {raw[c]: [] for c in " \n\t\r\v\f"}
         | {"comment": []}
-        | {raw["."]: "dot", raw["%"]: "mod"}
+        | {
+            raw["."]: "dot",
+            raw["%"]: "mod",
+            raw["["]: "ls",
+            raw["]"]: "rs",
+            raw["#"]: "length",
+            raw[":"]: "colon",
+        }
         | {raw[c]: v for c, v in SYMS.items()}
         | rename(nums, NUM[:10])
     )

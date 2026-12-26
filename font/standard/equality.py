@@ -1,7 +1,7 @@
 """Equality for primitive values, immutable string trees and identities."""
 
-from lex import BUILTINS, CHAR, CONSTANTS, INTEGERS
-from runtime import DATA, PTR, STRING, VAL
+from lex import BUILTINS, CHAR, CONSTANTS, SIGNED
+from runtime import DATA, FIELDS, NAMES, PTR, STRING, VAL
 
 
 def equality(m, register, text, read_text):
@@ -16,7 +16,7 @@ def equality(m, register, text, read_text):
             m.hide(trace)
             r([outcome, op], [trace, "got", value])
 
-    for v in [*INTEGERS, *CONSTANTS, *BUILTINS, *PTR]:
+    for v in [*SIGNED, *CONSTANTS, *BUILTINS, *PTR]:
         r(["compare", v, v], ["sameValue"])
     # Distinct table/closure addresses differ. A string may be a literal,
     # a shared concatenation tree or the result of tostring. Only these
@@ -26,10 +26,10 @@ def equality(m, register, text, read_text):
     r(["classify", ropes, DATA, DATA, PTR], ["stringLeft", 5])
     r(["classify", DATA, DATA, DATA, PTR, VAL], ["different"])
     r(["compare", STRING], ["stringLeft", 2])
-    r(["compare", VAL, VAL], ["different"])
+    r(["compare", [*VAL, *NAMES, *FIELDS], [*VAL, *NAMES, *FIELDS]], ["different"])
     r(["stringLeft", VAL, PTR], ["other", 2, 3])
     r(["stringLeft", VAL, STRING], ["strings", 2, 3])
-    r(["stringLeft", VAL, VAL], ["different"])
+    r(["stringLeft", VAL, [*VAL, *NAMES, *FIELDS]], ["different"])
     other, get_other = register("otherPtr", PTR)
     r(["other", VAL, PTR], ["read", "?", "otherType", 2, 3, (3, other)], after=get_other)
     r(["otherType", ropes, DATA, DATA, VAL, PTR], ["strings", 5, 6])

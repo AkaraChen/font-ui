@@ -2,7 +2,7 @@
 No arithmetic, bindings or instructions leave the font."""
 
 from display import OUT, text_metrics
-from lex import CHAR, COLORS, CONSTANTS, INTEGERS, KEY, KEYS, LIT, NUM, STYLES
+from lex import CHAR, COLORS, CONSTANTS, INTEGERS, KEY, KEYS, LIT, NUM, SIGNED, STYLES
 from machine import rename
 from runtime import ENV, FIELDS, PTR, VAL
 
@@ -51,8 +51,12 @@ def output(m, proj, copy, drop, register):
     r(["children", "nil"], [])
     r(["children", PTR], ["read", 2, "list"])
     parent, get_parent = register("parent", ENV)
-    r(["list", VAL, FIELDS, ENV], ["children", "?", "attr", 2, 3, (4, parent)], after=get_parent)
-    r(["attr", PTR, "child"], ["tree", 2])
+    r(
+        ["list", VAL, [*FIELDS, *INTEGERS], ENV],
+        ["children", "?", "attr", 2, 3, (4, parent)],
+        after=get_parent,
+    )
+    r(["attr", PTR, ["child", *INTEGERS]], ["tree", 2])
     for name in ["gap", "padding", "radius"]:
         r(["attr", NUM, name], [bit[name], (2, number)])
     r(["attr", COLORS, "fill"], [bit["fill"], (2, fill)])
@@ -81,9 +85,9 @@ def output(m, proj, copy, drop, register):
     r(["joined", "pair", VAL, VAL], ["print", 3])
     r(["printed", "string", VAL, "nil", PTR], ["print", 3])
     r(["print", KEY], [(2, rename(KEY, list(map(char, KEYS))))])
-    r(["print", [*INTEGERS, *STYLES, *COLORS, *CONSTANTS, "luaVersion"]], ["format", 2])
+    r(["print", [*SIGNED, *STYLES, *COLORS, *CONSTANTS, "luaVersion"]], ["format", 2])
     for items, spellings in [
-        (INTEGERS, map(str, range(len(INTEGERS)))),
+        (SIGNED, map(str, range(1 - len(INTEGERS), len(INTEGERS)))),
         (STYLES, STYLES),
         (COLORS, COLORS),
         (CONSTANTS, CONSTANTS),

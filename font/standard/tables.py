@@ -1,0 +1,106 @@
+"""Shared Lua tables. Keep an append-only chain of entries and rebind
+the table header at its original address. All aliases observe the new head.
+"""
+
+from lex import INTEGERS as INT
+from lex import TOKENS
+from machine import rename
+from runtime import ENV, FIELDS, NAMES, OP, PTR, VAL
+
+
+def tables(m, look, take, register, get_target, target, promote, argc):
+    r = m.rule
+    terminators = [t for t in TOKENS if t not in OP]
+    kinds = ["table", "Column", "Row"]
+    keys = [*VAL, *NAMES, *FIELDS]
+    successor = rename(INT[:-1], INT[1:])
+    position, get_position = register("position", INT)
+    next_position = {v: position[w] for v, w in successor.items()}
+
+    # Constructor stack carries head, kind and running array index.
+    look(["fields", ENV], ["fieldStart", 2])
+    r(["fieldStart", "rb", ENV, kinds], ["node", 3, 4], [take])
+    for kind in kinds:
+        r(["node", ENV, kind, INT], ["new", kind, 2, 4 if kind == "table" else "nil", "got"])
+    look(["fieldStart", FIELDS[:-1]], ["fieldEq", 2], [take])
+    look(["fieldStart", NAMES], ["maybeKey", 2], [take])
+    r(["maybeKey", "eq", NAMES], ["expr", "field", 3], [take])
+    r(["maybeKey", TOKENS, NAMES], ["load", 3, "field", "child"])
+    r(["fieldStart", "ls"], ["expr", "explicitKey"], [take])
+    look(["post", "rs", VAL, "explicitKey"], ["fieldEq", 3], [take])
+    r(["fieldEq", "eq", keys], ["expr", "field", 3], [take])
+    r(["fieldStart", TOKENS], ["atom", 2, "field", "child"])
+    r(
+        ["post", terminators, VAL, "field", "child", ENV, "table", INT[:-1]],
+        ["new", 3, "?", 6, "fieldsDone", "table", (8, successor), (8, next_position)],
+        after=get_position,
+    )
+    r(["post", terminators, VAL, "field", keys, ENV], ["new", 3, 5, 6, "fieldsDone"])
+    look(["fieldsDone", PTR], ["fieldEnd", 2])
+    r(["fieldEnd", ["comma", "semi"], PTR], ["fields", 3], [take])
+    r(["fieldEnd", "rb", PTR], ["fields", 3])
+
+    # Finish call and index suffixes before reducing unary operators.
+    r(["assign", ["ls", "dot"], NAMES], ["load", 3, "lvalue"])
+    r(["post", ["ls", "dot"], PTR, "nestedTarget"], ["post", 2, 3, "lvalue"])
+    look(["post", "dot", PTR], ["named", 3], [take])
+    r(["named", NAMES, PTR], ["indexed", 2, 3], [take])
+    r(["post", "ls", PTR], ["expr", "index", 3], [take])
+    r(["post", "rs", VAL, "index", PTR], ["indexed", 3, 5], [take])
+    look(["indexed", keys, PTR, "lvalue"], ["destination", 2, 3])
+    r(["destination", "eq", keys, PTR], ["expr", "writeValue", 3, 4], [take])
+    r(["destination", ["ls", "dot"], keys, PTR], ["indexed", 3, 4, "nestedTarget"])
+    r(["post", terminators, VAL, "writeValue", keys, PTR], ["writeIndex", 3, 5, 6, "stmt"])
+    r(["indexed", keys, PTR], ["read", "?", "array", 2, (3, target)], after=get_target)
+    r(["atom", "length"], ["expr", "lengthOf"], [take])
+    r(["post", TOKENS, PTR, "lengthOf"], ["read", 3, "sizeOf"])
+    r(["sizeOf", "table", ENV, INT], ["got", 4])
+    r(["array", "table", ENV, INT], ["seekEntry", 3])
+    r(["seekEntry", "nil", keys], ["got", "nil"])
+    r(["seekEntry", PTR], ["read", 2, "entry"])
+    # The next link remains on the stack while general value equality
+    # (including a string tree comparison) runs.
+    key, get_key = register("lookupKey", keys)
+    r(
+        ["entry", VAL, keys, ENV, keys],
+        ["compare", "?", "?2", "matched", 2, (3, key), 4, 5, (5, key)],
+        after=[*get_key, promote("?2"), *get_key],
+    )
+    for name in NAMES + FIELDS:
+        r(["compare", name, name], ["sameValue"])
+    r(["sameValue", "matched", VAL, ENV, keys], ["got", 3])
+    r(["different", "matched", VAL, ENV, keys], ["seekEntry", 4, 5])
+
+    # A non-nil append at the next consecutive integer extends a sequence.
+    # Updating an existing field leaves its length and older entries intact.
+    r(["call", argc[2], VAL, PTR, "table.insert"], ["writeIndex", 3, "append", 4, "got", "nil"])
+    r(
+        ["writeIndex", VAL, [*keys, "append"], PTR],
+        ["read", "?", "writeHead", 2, 3, 4, (4, target)],
+        after=get_target,
+    )
+    previous, get_previous = register("previous", ENV)
+    r(
+        ["writeHead", "table", ENV, INT[:-1], VAL, "append", PTR],
+        [(3, previous), "addEntry", (4, successor), (4, next_position), 5, "?", 7],
+        after=get_position,
+    )
+    r(
+        ["writeHead", "table", ENV, INT[:-1], VAL, keys, PTR],
+        [(3, previous), "grow", (4, successor), "?", 4, 5, 6, (6, key), 7],
+        after=get_key,
+    )
+    for n in INT[1:]:
+        r(["grow", n, n], ["extend", 2])
+    r(["extend", INT, INT], ["addEntry", 2])
+    r(["grow", INT, keys, INT], ["addEntry", 4])
+    r(
+        ["addEntry", INT, VAL, keys, PTR],
+        [(2, position), "new", 3, 4, "?", "record", 5],
+        after=get_previous,
+    )
+    r(
+        ["record", PTR, PTR],
+        ["replace", "?", "table", 2, "?2", (3, target)],
+        after=[*get_target, promote("?2"), *get_position],
+    )

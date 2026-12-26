@@ -52,6 +52,7 @@ def syntax(m, look, take, remove, ops):
     r(["checkName", "eq"], ["checkExpr", "initializer"], [take])
     look(["checkName", "lp"], ["checkArgs", "callStatement"], [take])
     look(["checkExpr"], ["operand"])
+    r(["operand", ["not", "length", "sub"]], ["checkExpr"], [take])
     look(["operand", literal], ["tailLiteral"], [take])
     look(["operand", names], ["tailExpr"], [take])
     look(["operand", "lb"], ["emptyTable"], [take])

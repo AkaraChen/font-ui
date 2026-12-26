@@ -1,0 +1,153 @@
+"""Audit the entire pinned test archive without a host Lua parser.
+
+Files and physical lines are inventory units, not counts of test cases.
+Run every file unchanged and probe every line containing a test anchor.
+Only separately reviewed ranges with context earn case-level credit.
+"""
+
+import argparse
+import gzip
+import json
+from collections import Counter
+from concurrent.futures import ProcessPoolExecutor
+from pathlib import Path
+
+import uharfbuzz as hb
+
+from standard import ALL, FONT, ROOT, dump, sha, shape
+
+ARCHIVE = Path("dist/tests.tar.gz")
+HASH = "da07b543872dc0bb2ff12aabd0c248578d78df3eb6b67efdc537a46d455c7f31"
+# Primary subjects, not exclusions. Even files testing host services are
+# shaped, and their independent assertions are still available to probe.
+SUBJECTS = {
+    "all": "driver",
+    "api": "C API",
+    "attrib": "assignment, equality, tables",
+    "big": "compiler limits",
+    "bitwise": "bitwise arithmetic",
+    "bwcoercion": "bitwise coercion",
+    "calls": "functions, calls and load",
+    "closure": "closures",
+    "code": "compiler and bytecode",
+    "constructs": "control flow",
+    "coroutine": "coroutines",
+    "cstack": "stack limits",
+    "db": "debug",
+    "errors": "syntax and runtime errors",
+    "events": "metamethods",
+    "files": "io and os",
+    "gc": "garbage collection",
+    "gengc": "generational GC",
+    "goto": "labels and jumps",
+    "heavy": "stress",
+    "literals": "lexical syntax",
+    "locals": "scope and close",
+    "main": "CLI",
+    "math": "numbers and math",
+    "memerr": "allocation errors",
+    "nextvar": "iteration and table",
+    "pm": "string patterns",
+    "sort": "table.sort",
+    "strings": "string and base",
+    "tpack": "binary pack",
+    "tracegc": "GC helper",
+    "utf8": "UTF-8",
+    "vararg": "varargs",
+    "verybig": "large programs",
+}
+DEPENDENCIES = {
+    "api": "T / testC",
+    "code": "T bytecode introspection",
+    "db": "debug hooks",
+    "cstack": "native stack limits",
+    "gc": "collector, T",
+    "gengc": "collector, T",
+    "files": "filesystem, OS, locale",
+    "main": "CLI and processes",
+    "memerr": "T allocator",
+    "tracegc": "collector",
+    "heavy": "large allocations",
+}
+ANCHORS = (b"assert", b"check", b"load", b"pcall", b"error(", b"test(")
+
+
+def probe(key, data):
+    try:
+        record = shape(data)
+    except MemoryError:
+        return {"input_sha256": sha(data), "font_sha256": sha(FONT), "status": "budget-or-memory"}
+    glyphs = record.pop("glyphs")
+    record.pop("output")
+    if key:
+        path = ROOT / "inventory" / (key + ".json.gz")
+        path.write_bytes(gzip.compress(json.dumps(glyphs).encode(), mtime=0))
+        record["glyphs"] = str(path.relative_to(ROOT))
+    return record
+
+
+def audit(file):
+    data = file.read_bytes()
+    # Use Lua source line numbers (LF), including non-UTF-8 payloads.
+    lines = [s + b"\n" for s in data.split(b"\n")[:-1]] + (
+        [data.split(b"\n")[-1]] if not data.endswith(b"\n") else []
+    )
+    observations = []
+    for line, raw in enumerate(lines, 1):
+        row = {"line": line, "sha256": sha(raw)}
+        if any(anchor in raw for anchor in ANCHORS):
+            # A physical line may be a fragment, a comment, generated
+            # code or a negative control. Never infer its expected value.
+            row["isolated_probe"] = probe(None, raw)
+        observations.append(row)
+    result = {
+        "file": file.name,
+        "subject": SUBJECTS[file.stem],
+        "external_sections": DEPENDENCIES.get(file.stem),
+        "bytes": len(data),
+        "lines": len(lines),
+        "whole": probe(file.name, data),
+        "line_probes": Counter(
+            row["isolated_probe"]["status"] for row in observations if "isolated_probe" in row
+        ),
+    }
+    dump("inventory/" + file.name + ".json", {**result, "observations": observations})
+    print(file.name, result["whole"]["status"], result["whole"].get("next"), flush=True)
+    return result
+
+
+def inventory(workers):
+    import tarfile
+
+    assert sha(ARCHIVE.read_bytes()) == HASH
+    files = sorted(ALL.parent.glob("*.lua"), key=lambda f: -f.stat().st_size)
+    assert {f.stem for f in files} == set(SUBJECTS)
+    with tarfile.open(ARCHIVE) as archive:
+        originals = {
+            Path(m.name).name: archive.extractfile(m).read()
+            for m in archive
+            if m.isfile() and m.name.endswith(".lua")
+        }
+    assert originals == {f.name: f.read_bytes() for f in files}
+    (ROOT / "inventory").mkdir(parents=True, exist_ok=True)
+    with ProcessPoolExecutor(workers) as pool:
+        results = sorted(pool.map(audit, files), key=lambda row: row["file"])
+    summary = {
+        "version": "Lua 5.5.1",
+        "archive_sha256": HASH,
+        "font_sha256": sha(FONT),
+        "harfbuzz": hb.version_string(),
+        "files": len(results),
+        "whole_file_outcomes": Counter(row["whole"]["status"] for row in results),
+        "physical_lines": sum(row["lines"] for row in results),
+        "diagnostic_lines": sum(sum(row["line_probes"].values()) for row in results),
+        "unreviewed_lines_count_as_pass": False,
+    }
+    dump("inventory.json", {**summary, "records": results})
+    print(json.dumps(summary))
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--workers", type=int, default=3)
+    inventory(parser.parse_args().workers)

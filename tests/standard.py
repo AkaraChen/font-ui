@@ -353,7 +353,14 @@ return function() return Text(tostring(n)) end""",
     case("unbound", text, "Z")
     case("bad-call", text.replace("a(), b()", "a(), Counter(2)"), "")
     case("truncated", text.rstrip()[:-3], "")
-    case("overflow", text.replace("n + step", "n + 127"), "AA")
+    pair(
+        "former-overflow",
+        text.replace("n + step", "n + 127"),
+        ("A", "Stars", 254),
+        ("B", "Votes", 0),
+        "AA",
+    )
+    case("overflow", text.replace("n + step", "n + 1279"), "AA")
     case("wrong-handler", text.replace("function() n = n + step end", "Text(name)"), "")
     # Same layout protocol and key sequence. Only the predicate changes.
     pair("toggle", demo.decode(), ("A", "Stars", 0), b)
@@ -395,8 +402,8 @@ return function() return Text(tostring(n)) end""",
         names = [g for _, g, _ in result["glyphs"]]
         base = names[names.index("cursor") - 1]
         assert base.startswith("src.id")
-        at = names.index("assign")
-        assert names[at : at + 3] == ["assign", "dot", base[4:]]
+        at = names.index("stopped")
+        assert names[at : at + 5] == ["stopped", "find", "nil", "load", base[4:]]
         assert names.count("constGlobals") == 1
         assert result["assertions_passed"] == result["assertions_failed"] == 0
         dump(name + ".json", result)
