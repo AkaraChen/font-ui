@@ -2,6 +2,10 @@
 
 把 [profile.ui](web/profile.ui) 编译成一段带控制符的文本，交给 **Portable UI** 排版。浏览器中只有一个可见文本节点，macOS 中只有一个 `NSTextView`。输入框、按钮、勾选、焦点、选区和错误反馈由同一字体生成。
 
+## 零 Wasm Dashboard
+
+[构建、操作与证据](docs/standard-dashboard.md) · [Lua 模块](standard/dashboard/lua/modules.txt)。用同一份 Standard.ttf 运行十个页面和双计数器。下方保留原 Wasm 版本供对照。
+
 ## Dashboard 概览
 
 [构建并打开 Dashboard](docs/wasm-shaper.md#浏览器内的-dashboard)。在四张指标卡下方切换 Total Visitors 的 90、30、7 天，核对日期和 Desktop、Mobile 合计。把窗口调到 1280 像素，点击一张卡，再用左上角的侧栏按钮在两列与四列之间切换。手机上默认单列。在趋势图下方的 [Documents](docs/wasm-shaper.md#documents) 勾选两行，查看选中数量，再点表头方框全选和清空。点侧栏的 Analytics，再点 Team，按两次 Back 返回并核对图表和勾选状态。[内存路由与可粘贴的 Lua 用例](docs/wasm-shaper.md#内存路由)介绍其余入口和添加页面的步骤。复制修改后的 [Lua 组件和数据](shaper/browser/site/dashboard.lua)，在页面粘贴即可运行。按 E 恢复示例。

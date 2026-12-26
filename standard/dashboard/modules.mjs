@@ -1,0 +1,98 @@
+import { decode } from './layout.mjs'
+import { wire, measure, transition } from './port.mjs'
+
+// Scalar extensions of the shared flow stream (controls.py). The names
+// are ordinal wire fields. No text from the source is inspected here.
+const fields = `
+port slot px py wide high grow stretch grid outline shadow icon minWidth maxWidth
+above below viewport inset channel initial listen toggle choose push pop all
+visible hidden active inactive item source column summary series axis
+stroke swatch labelFrom dataKey tag align bind rowFill breakAt cap selectBy divisor shift curve guides
+`.trim().split(/\s+/)
+function property(node, id, value) {
+  if (!fields[id]) throw Error('Unsupported flow field')
+  node[fields[id]] = value
+}
+
+export function load(bundle) {
+  const sources = new Map(), cache = new Map()
+  function shape(id, events = '') {
+    const k = id + '\x1f' + events
+    if (!cache.has(k)) {
+      try {
+        const stream = measure(wire(sources.get(id), events))
+        const node = decode(stream, property)
+        if (!node) throw Error('Truncated display list')
+        cache.set(k, node)
+      } catch (e) {
+        throw Error(id + ' · ' + e.message)
+      }
+    }
+    return cache.get(k)
+  }
+  for (const record of bundle.split('\x1e')) {
+    const [id, source] = record.includes('\x1f') ? record.split('\x1f') : ['main', record]
+    if (sources.has(id)) throw Error('Duplicate module')
+    sources.set(id, source)
+  }
+  const ids = [...sources.keys()]
+  const initial = new Map(), handlers = new Map(), slots = new Map()
+  function add(port, node, id, index) {
+    if (!port) throw Error('Missing port in ' + id)
+    if (!slots.has(port)) slots.set(port, [])
+    slots.get(port).push({ node, id, index })
+  }
+  for (const id of ids.slice(1)) {
+    const n = shape(id)
+    if (n.listen) {
+      for (const key of n.listen) {
+        if (handlers.has(key)) throw Error('Duplicate event')
+        handlers.set(key, id)
+      }
+      if (!initial.has(n.channel)) initial.set(n.channel, n.initial || '')
+    } else if (n.port) add(n.port, n, id)
+    else n.children.forEach((child, i) => add(child.port, child, id, i))
+  }
+  function step(state, key) {
+    const next = new Map(state)
+    if (ids.length === 1) {
+      next.set('', (state.get('') || '') + key)
+      return next
+    }
+    const id = handlers.get(key)
+    if (!id) throw Error('Unbound input ' + key)
+    const n = shape(id, key)
+    const prior = state.get(n.channel)
+    const op = ['push', 'pop', 'choose', 'toggle', 'all'].find(k => n[k] !== undefined)
+    if (!op) throw Error('Missing transition')
+    const value = op === 'pop' ? '' : n[op]
+    next.set(n.channel, transition(prior, op, value))
+    return next
+  }
+
+  function project(state) {
+    const signals = new Set(), values = new Map(), route = new Map()
+    for (const id of new Set(handlers.values())) {
+      const n = shape(id), name = n.channel, prior = state.get(name)
+      const current = n.push !== undefined || n.pop !== undefined ? prior.slice(0, 1) : prior
+      if (n.push !== undefined) route.set(name, prior)
+      for (const k of current) signals.add(name + k)
+      if ((n.push !== undefined || n.pop !== undefined) && prior.length > 1) signals.add(name + 'Back')
+      signals.add(name + (!prior ? 'Empty' : prior.length === n.item?.length ? 'Full' : 'Mixed'))
+      values.set(name, current)
+    }
+    const enabled = n => (!n.visible || signals.has(n.visible)) && !signals.has(n.hidden)
+    function get(port) {
+      if (!slots.has(port)) throw Error('Unknown port ' + port)
+      return slots.get(port).filter(({node}) => enabled(node)).map(({node, id, index}) => {
+        const def = shape(id)
+        if (!def.bind || !signals.has(def.bind)) return node
+        const active = shape(id, "Y")
+        return index === undefined ? active : active.children[index]
+      })
+    }
+    const root = shape(ids[0], state.get('') || '')
+    return { root, get, enabled, signals, values, handlers, route:[...route.values()].join('|') }
+  }
+  return { initial, step, project }
+}
