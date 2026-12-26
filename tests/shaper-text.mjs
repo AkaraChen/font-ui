@@ -177,7 +177,19 @@ async function verify(file, width, deviceScaleFactor) {
     compare(cursor)
     const stage = page.locator('canvas')
     assert.deepEqual(await page.evaluate(() => Array.from(document.body.children, n => n.tagName)), ['CANVAS'])
-    assert.equal(await page.locator('style,link,[style],canvas > *').count(), 0)
+    assert.equal(await page.locator('style,link,[style]:not(canvas),canvas > *').count(), 0)
+    // The host may only size the single output surface and keep its
+    // origin fixed while a narrower layout is in flight.
+    const surface = await stage.evaluate(c => ({
+      style: Array.from(c.style).sort(), width: c.offsetWidth, height: c.offsetHeight,
+      pixels: [c.width, c.height]
+    }))
+    assert.deepEqual(surface.style, ['height', 'max-width', 'object-fit', 'object-position', 'width'])
+    assert.equal(surface.width, width)
+    assert.deepEqual(surface.pixels, [width, surface.height].map(n => Math.round(n * deviceScaleFactor)))
+    assert.deepEqual(await worker.evaluate(() => self.transform),
+      [deviceScaleFactor, 0, 0, deviceScaleFactor, 0, 0])
+    item.surface = surface
     assert.equal(requests.filter(([, path]) => path === 'experiment.ttf').length, 1)
     await page.context().setOffline(true)
     const capture = async suffix => {

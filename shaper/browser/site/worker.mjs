@@ -1,8 +1,9 @@
 // One coordinator per surface. Positioning, focus and event replay work
-// unchanged on a private surface and on one transferred by a browser.
+// unchanged whether the caller keeps the surface or receives each frame.
 import { hit, position, write } from './text.mjs'
 
 let surface, ctx, shaper, face, cursor, frame
+let transfer, dirty = false, scale = 1
 let view, example, layout, program, focus, error
 let tape = '', busy = false, keyboard = false, display = true, disable = false
 // Actions belong to the visible program. Commands survive a failed action
@@ -57,12 +58,14 @@ function selected() {
 }
 
 function paint() {
+  dirty = true
   if (!frame) {
     ctx.clearRect(0, 0, surface.width, surface.height)
     return
   }
-  const scale = view.scale
-  const w = Math.ceil(frame.width * scale), h = Math.ceil(frame.height * scale)
+  // Match the nearest device pixel at the edges of the logical surface.
+  const w = Math.max(1, Math.round(frame.width * scale))
+  const h = Math.max(1, Math.round(frame.height * scale))
   if (surface.width !== w) surface.width = w
   if (surface.height !== h) surface.height = h
   ctx.setTransform(scale, 0, 0, scale, 0, 0)
@@ -75,7 +78,12 @@ function paint() {
 }
 
 function report(extra) {
-  self.postMessage({ tape, busy, focus, error, display, disable, boxes: targets(), ...extra })
+  const state = { tape, busy, focus, error, display, disable, boxes: targets(), ...extra }
+  if (transfer && dirty) {
+    dirty = false
+    const bitmap = frame ? surface.transferToImageBitmap() : null
+    self.postMessage({ ...state, bitmap, width: frame?.width, height: frame?.height }, bitmap ? [bitmap] : [])
+  } else self.postMessage(state)
 }
 
 // Only commit a successful frame. Queue resolved addresses, never coordinates
@@ -101,17 +109,17 @@ async function run(text, events, replace = false) {
       // later queued navigation would bring the same keys back into view.
       const visible = key => next.boxes.some(b => b.key === key)
       if (actions.length) actions = actions.filter(visible)
-      // A stale resize may commit an action, but it must never move hit
-      // targets while the previous frame is still visible.
-      if (current === view) {
+      // Keep the visible frame and its coordinates through a burst or a
+      // stale resize. Only the last result is presented with its reveal.
+      if (current === view && !actions.length) {
         if (frame && frame.transitions !== next.transitions) revealTop = true
         frame = next
         frame.view = current
         if (!selected()) focus = undefined
         if (!commands.length) paint()
       } else if (frame && frame.transitions !== next.transitions) {
-        // Navigation committed during a resize. Until the new layout arrives,
-        // only shared controls can still be hit at their old coordinates.
+        // Until the new layout arrives, only shared controls can still
+        // be hit at their old coordinates.
         frame.boxes = frame.boxes.filter(b => visible(b.key))
         if (!selected()) focus = undefined
       }
@@ -192,17 +200,28 @@ function drain(revealTop = false) {
 
 self.onmessage = ({ data }) => {
   if (data.type === 'start' && !view) {
-    surface = data.surface
+    transfer = !data.surface
+    surface = data.surface ?? new OffscreenCanvas(1, 1)
     ctx = surface.getContext('2d')
     example = program = data.program
     layout = data.layout
-    view = { width: data.width, height: data.height, scale: data.scale || 1, cursor: data.cursor }
+    scale = data.scale || 1
+    view = { width: data.width, height: data.height, cursor: data.cursor }
     return run(example, '')
   }
   if (!view) return
   if (data.type === 'resize') {
     if (!data.width || !data.height) return
-    if (view.width === data.width && view.height === data.height) return
+    const previous = scale
+    scale = data.scale || scale
+    if (view.width === data.width && view.height === data.height) {
+      // Density alone changes neither shaping nor the active hit targets.
+      if (previous !== scale && frame && !busy) {
+        paint()
+        report()
+      }
+      return
+    }
     view = { ...view, width: data.width, height: data.height }
     if (!busy && !error && display) run(program, tape)
     return

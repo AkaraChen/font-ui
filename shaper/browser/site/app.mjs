@@ -8,10 +8,13 @@ const source = async file => {
   return response.text()
 }
 const [program, cursor] = await Promise.all([source(canvas.dataset.file), source('./focus.lua')])
-// The browser may reserve a few pixels below an inline surface's baseline.
-// Measure the unstyled host once before handing the surface to the worker.
-const inset = Math.max(0, document.body.offsetHeight - canvas.offsetHeight)
-const surface = canvas.transferControlToOffscreen()
+const output = canvas.getContext('bitmaprenderer')
+// While a narrower layout is shaping, keep the old pixels at their
+// original scale and origin. Otherwise mobile browsers zoom the page out
+// to fit the old surface, changing the viewport again during reflow.
+canvas.style.maxWidth = '100%'
+canvas.style.objectFit = 'cover'
+canvas.style.objectPosition = 'left top'
 // Keep a scrollbar gutter once it appears until the next viewport change.
 // Otherwise a breakpoint could alternate between a short and a tall frame.
 let viewportWidth, viewportHeight, available
@@ -22,16 +25,28 @@ function size() {
     available = innerWidth
   }
   available = Math.min(available, document.documentElement.clientWidth || innerWidth)
-  return { width: available, height: Math.max(1, innerHeight - inset) }
+  // The inline baseline gap can change when moving between displays.
+  const inset = Math.max(0, document.body.offsetHeight - canvas.offsetHeight)
+  return { width: available, height: Math.max(1, innerHeight - inset), scale: devicePixelRatio }
 }
-ui.onmessage = ({ data: { reveal, error } }) => {
+ui.onmessage = ({ data: { bitmap, width, height, reveal, error } }) => {
   if (error) console.warn(error)
+  // Swap the native pixels, logical extent and scroll position in one task.
+  // An independently composited canvas could still show the previous page
+  // when its scroll position changes.
+  if (bitmap) {
+    canvas.style.width = width + 'px'
+    canvas.style.height = height + 'px'
+    if (canvas.width !== bitmap.width) canvas.width = bitmap.width
+    if (canvas.height !== bitmap.height) canvas.height = bitmap.height
+    output.transferFromImageBitmap(bitmap)
+  } else if (bitmap === null) output.transferFromImageBitmap(null)
   if (reveal) {
     const y = canvas.getBoundingClientRect().top + reveal.y
     if (y < 0 || y + reveal.height > innerHeight) scrollBy(0, y - (innerHeight - reveal.height) / 2)
   }
 }
-ui.postMessage({ type: 'start', surface, program, cursor, layout: canvas.hasAttribute('data-layout'), ...size() }, [surface])
+ui.postMessage({ type: 'start', program, cursor, layout: canvas.hasAttribute('data-layout'), ...size() })
 const send = (type, fields) => {
   // Resize notifications can arrive a frame after raw keyboard input.
   if (type === 'click' || type === 'key') ui.postMessage({ type: 'resize', ...size() })
@@ -43,6 +58,16 @@ document.addEventListener('visibilitychange', () => {
   if (document.hidden) send('blur')
 })
 addEventListener('resize', () => send('resize', size()))
+// Chromium can change density without firing resize or a media query
+// change. Only sample the ratio here. No layout reads or paints at rest.
+let density = devicePixelRatio
+requestAnimationFrame(function watchDensity() {
+  if (density !== devicePixelRatio) {
+    density = devicePixelRatio
+    send('resize', size())
+  }
+  requestAnimationFrame(watchDensity)
+})
 // A native scrollbar can change the usable width without a window resize.
 new ResizeObserver(() => send('resize', size())).observe(document.documentElement)
 addEventListener('keydown', e => {
