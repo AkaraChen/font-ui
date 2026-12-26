@@ -71,7 +71,12 @@ async function check(name, tape, selected, { code = source, ids = 'cieadbghjk', 
   const item = { name, width, height, tape, inputs, hits, boxes, text, focus: state.focus, ms }
   cases.push(item)
   console.log(name, width, tape, summary, ms)
-  await page.screenshot({ fullPage: true, path: out + name + '.png' })
+  // Full-page captures can briefly resize a scrolled Chromium viewport
+  // to 1x1, injecting extra frames in the middle of the input sequence.
+  if (name !== 'last') {
+    await page.evaluate(y => scrollTo(0, (y ?? document.body.scrollHeight) - 100), boxes[0]?.y)
+  }
+  await page.screenshot({ path: out + name + '.png' })
   return item
 }
 
@@ -94,9 +99,8 @@ try {
   const loaded = requests.length
   await page.context().setOffline(true)
 
-  // Scroll to the table and find the first two 18px empty outlines in
-  // screenshot pixels. Resolve their keys only after the actual clicks.
-  await page.evaluate(y => scrollTo(0, y - 100), first.boxes[0].y)
+  // Find the 18px empty outlines in screenshot pixels and resolve their
+  // keys only after the actual clicks.
   const { width, height, data } = PNG.sync.read(await page.screenshot())
   const points = []
   const accent = i => data[i] === 172 && data[i + 1] === 172 && data[i + 2] === 176
