@@ -118,6 +118,7 @@ jobs:
           node tests/dashboard.mjs
           node tests/shaper-commands.mjs
           node tests/visitors.mjs
+          node tests/documents.mjs
           node tests/shaper-text.mjs
       - uses: actions/upload-artifact@v4
         if: always()

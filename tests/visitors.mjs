@@ -28,6 +28,7 @@ function inspect(stdout, code, days) {
     const x = dx / 16, y = -dy / 16
     if (id !== '0') continue
     const [, kind, color, width, rise] = glyph.split('.')
+    if (base && kind === 'brand') break // Next section after the axis.
     if (kind === 'edge') edges[color].push([x, y, +width, rise / 4])
     if (kind === 'wash') {
       top ??= y
@@ -139,7 +140,7 @@ async function check(name, tape, expected, code = source) {
   assert.equal(plot.box[2], Math.max(...cards.map(b => b.x + b.width)))
   assert.ok(plot.box[1] > Math.max(...cards.map(b => b.y + b.height)))
   assert.ok(cards[0].label.includes(tape.includes('A') ? '$1,111.11' : '$1,250.00'))
-  const active = bounds.buttons.slice(-3).filter(b => b.label.includes('selected'))
+  const active = bounds.buttons.slice(6, 9).filter(b => b.label.includes('selected'))
   assert.deepEqual(active.map(b => b.label), [`Last ${days} days, selected, ${plot.period}`])
   const png = await page.locator('canvas').screenshot({ path: out + name + '.png' })
   const item = { name, width, height, surfaceHeight, hits, inputs, days, ...plot, ...bounds,
@@ -163,7 +164,7 @@ try {
   const loaded = requests.length
   await page.context().setOffline(true)
   // The segmented control's background is passive, including its 2px gaps.
-  const [first, second] = cases[0].buttons.slice(-3)
+  const [first, second] = cases[0].buttons.slice(6, 9)
   assert.ok(first.x + first.width < second.x)
   const before = await page.evaluate(() => window.responses)
   await page.mouse.click((first.x + first.width + second.x) / 2, first.y + first.height / 2)

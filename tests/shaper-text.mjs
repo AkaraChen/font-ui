@@ -94,7 +94,20 @@ async function independent(file, width, scale) {
       [{ type: 'click', x: 270, y: 20 }, 'XY', 320],
       [{ type: 'resize', width: 400, height: 40 }, 'XY', 400]
     ] : [[start, '', width]]
+    if (file === 'dashboard') {
+      // Click the actual checkbox ink in a private Worker, including a miss
+      // between the first two targets. No web host dispatches these events.
+      for (const [key, tape] of [['c', 'c'], [null, 'c'], ['i', 'ci'], ['u', 'ciu'], ['u', 'ciuu']]) {
+        frames.push([{ type: 'click', target: key }, tape, width])
+      }
+    }
     for (const [index, [event, tape, w]] of frames.entries()) {
+      if ('target' in event) {
+        const { x, y } = await page.evaluate(key => window.state.boxes.find(b => b.key === key), event.target || 'c')
+        event.x = x + 22
+        event.y = y + (event.target ? 22 : 46)
+        delete event.target
+      }
       const n = await page.evaluate(() => window.responses)
       await worker.evaluate(data => {
         if (data.type === 'start') data.surface = self.output = new OffscreenCanvas(1, 1)
@@ -109,6 +122,14 @@ async function independent(file, width, scale) {
         assert.equal(count, [1, 1, 2, 3, 4][index])
         assert.deepEqual(state.boxes.map(b => b.label), [index < 2 ? 'Count 1' : 'Count 2', index < 3 ? 'Count 3' : 'Count 4'])
         assert.equal(state.boxes[1].x - state.boxes[0].width, 20)
+      }
+      if (file === 'dashboard') {
+        const n = [0, 1, 1, 2, 10, 0][index]
+        const [header, ...rows] = state.boxes.slice(9)
+        const mode = n === 10 ? 'checked' : n ? 'mixed' : 'unchecked'
+        assert.equal(header.label, `All documents, ${n} of 10 selected, ${mode}`)
+        assert.equal(rows.filter(b => b.label.endsWith(', checked')).length, n)
+        assert.equal(count, index + (index < 2 ? 1 : 0))
       }
       const name = file + '-' + scale + '-' + index
       const item = await inspect(worker, call, w, name)

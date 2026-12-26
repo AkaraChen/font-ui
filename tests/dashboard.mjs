@@ -58,8 +58,9 @@ async function check(name, events, columns, expected, code = source, disable = f
   } else {
     assert.equal(state.error, '')
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width)
-    const cards = boxes.slice(2, -3)
-    assert.deepEqual(boxes.slice(-3).map(b => b.key), ['n', 't', 'w'])
+    const ranges = boxes.findIndex(b => b.key === 'n')
+    const cards = boxes.slice(2, ranges)
+    assert.deepEqual(boxes.slice(ranges, ranges + 3).map(b => b.key), ['n', 't', 'w'])
     assert.equal(cards.length, expected.length)
     assert.equal(cards.filter(b => b.y === cards[0].y).length, columns)
     for (const [i, box] of boxes.entries()) {
@@ -137,7 +138,9 @@ try {
   const sha256 = createHash('sha256').update(font).digest('hex')
   const first = await check('desktop', '', 4, current)
   const h = first.surfaceHeight
-  assert.equal(await page.evaluate(() => document.documentElement.scrollHeight), desktop.height)
+  const content = await page.evaluate(() => -window.calls[0].glyphs[0][4] / 16)
+  assert.ok(content > desktop.height)
+  assert.equal(await page.evaluate(() => document.documentElement.scrollHeight), content + desktop.height - h)
   assert.deepEqual(Object.values(first.trends), ['+12.5%', '-20%', '+12.5%', '+4.5%'])
   const loaded = requests.length
   await page.context().setOffline(true)

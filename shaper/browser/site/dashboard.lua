@@ -124,6 +124,140 @@ end
 
 local visitors = Visitors(visits, "ntw")
 
+-- Each document has a stable action id, independent of title and position.
+local documents = {
+  { id = "c", title = "Cover page", kind = "Cover", status = "In progress",
+    target = 8, limit = 12, reviewer = "Eddie Lake" },
+  { id = "i", title = "Table of contents", kind = "Index", status = "Done",
+    target = 12, limit = 15, reviewer = "Eddie Lake" },
+  { id = "e", title = "Executive summary", kind = "Narrative", status = "Done",
+    target = 18, limit = 24, reviewer = "Mia Chen" },
+  { id = "a", title = "Technical approach", kind = "Technical", status = "In progress",
+    target = 25, limit = 30, reviewer = "Jamik Tashpulatov" },
+  { id = "d", title = "Design", kind = "Narrative", status = "In review",
+    target = 14, limit = 20, reviewer = "Mia Chen" },
+  { id = "b", title = "Capabilities", kind = "Overview", status = "Done",
+    target = 10, limit = 12, reviewer = "Eddie Lake" },
+  { id = "g", title = "Integration with existing systems", kind = "Technical", status = "In review",
+    target = 36, limit = 40, reviewer = "Jamik Tashpulatov" },
+  { id = "h", title = "Implementation schedule and milestones", kind = "Timeline", status = "In progress",
+    target = 16, limit = 20, reviewer = "Mia Chen" },
+  { id = "j", title = "Pricing", kind = "Financial", status = "Done",
+    target = 6, limit = 10, reviewer = "Eddie Lake" },
+  { id = "k", title = "Supporting documentation", kind = "Appendix", status = "In review",
+    target = 22, limit = 28, reviewer = "Jamik Tashpulatov" },
+}
+
+local function Checkbox(state, action, label, fill, caption)
+  local mark
+  if state == "mixed" then
+    mark = Column { width = 10, height = 2, fill = "paper", radius = 1 }
+  elseif state == "checked" then
+    mark = Text("X", "inverse")
+  end
+  local box = Row { width = 18, height = 18, radius = 5,
+    border = not mark and "accent" or nil, fill = mark and "ink" or "paper",
+    Space(), mark or Space(0), Space() }
+  -- Include the padding in the same glyph cluster as the visible square.
+  return Row { onClick = action, label = label .. ", " .. state, fill = fill,
+    height = 44, px = 13, gap = 9, box, caption and Text(caption, "medium") }
+end
+
+local statusColors = { Done = "ink", ["In review"] = "accent", ["In progress"] = "paper" }
+local function Status(value)
+  local color = statusColors[value] or "paper"
+  local dot = Column { width = 8, height = 8, radius = 4,
+    border = color == "paper" and "accent" or nil, fill = color }
+  local badge = Row { gap = 6, px = 8, py = 3, radius = 11,
+    border = "border", dot, Text(value, "badge") }
+  -- Reserve wrapping space for other, potentially longer status labels.
+  if not statusColors[value] then badge.width = 100 end
+  return badge
+end
+
+-- Pass no record for the heading. Both paths use the same column widths.
+local function DocumentLine(unit, check, fill, row)
+  local line = Row { px = 6, py = row and 4 or 1, fill = fill, check }
+  if not unit then
+    if row then
+      table.insert(line, Column { grow = true, gap = 5, py = 8,
+        Text(row.title, "medium"),
+        Row { gap = 8, Text(row.kind, "small"), Status(row.status) },
+        Row { gap = 14, Text("Target " .. row.target, "small"), Text("Limit " .. row.limit, "small") },
+        Text("Reviewer: " .. row.reviewer, "small") })
+    end
+    return line
+  end
+
+  local function cell(value, size, right)
+    if right then return Row { width = size, Space(), value } end
+    return Row { width = size, value }
+  end
+  local title = Text(row and row.title or "Document", "medium")
+  title.grow = true
+  local style = row and "body" or "medium"
+  table.insert(line, title)
+  table.insert(line, Space(16))
+  table.insert(line, cell(Text(row and row.kind or "Type", row and "muted" or "medium"), unit+42))
+  table.insert(line, cell(row and Status(row.status) or Text("Status", style), unit+50))
+  table.insert(line, cell(Text(row and tostring(row.target) or "Target", style), unit, true))
+  table.insert(line, cell(Text(row and tostring(row.limit) or "Limit", style), unit, true))
+  table.insert(line, Space(unit//2))
+  table.insert(line, cell(Text(row and row.reviewer or "Reviewer", style), unit+78))
+  return line
+end
+
+local function DocumentTable(rows, allKey)
+  local selected, actions = {}, {}
+  for _, row in ipairs(rows) do
+    local id = row.id
+    actions[id] = Action(id, function() selected[id] = not selected[id] end)
+  end
+  local function count()
+    local n = 0
+    for _, row in ipairs(rows) do
+      if selected[row.id] then n = n+1 end
+    end
+    return n
+  end
+  local toggle = Action(allKey, function()
+    local check = count() < #rows
+    for _, row in ipairs(rows) do selected[row.id] = check end
+  end)
+
+  return function(width)
+    local n = count()
+    local summary = n .. " of " .. #rows .. " selected"
+    local section = Column { gap = 12,
+      Row { Text("Documents", "brand"), Space(), Text(summary, n > 0 and "medium" or "muted") } }
+    if #rows == 0 then
+      table.insert(section, Row { padding = 16, radius = 10, border = "border", Text("No documents", "muted") })
+      return section
+    end
+
+    local unit = width >= 800 and math.min(88, width//12)
+    local state = n == 0 and "unchecked" or n == #rows and "checked" or "mixed"
+    local caption = n == #rows and "Clear all" or "Select all"
+    local header = Checkbox(state, toggle, "All documents, " .. summary, "tint", not unit and caption or nil)
+    local body = Column { border = "border", fill = "tint", radius = 10, padding = 1,
+      DocumentLine(unit, header) }
+    for i, row in ipairs(rows) do
+      local checked = selected[row.id]
+      local fill = checked and "shade" or "paper"
+      local check = Checkbox(checked and "checked" or "unchecked", actions[row.id], row.title, fill)
+      local line = DocumentLine(unit, check, fill, row)
+      if i == #rows then line.radius = 9 end
+      table.insert(body, Column { height = 1, fill = "border" })
+      table.insert(body, line)
+    end
+    table.insert(section, body)
+    if not unit then table.insert(section, Text(summary, "small")) end
+    return section
+  end
+end
+
+local documentTable = DocumentTable(documents, "u")
+
 local function Metric(props, key)
   local previous = false
   local toggle = Action(key, function() previous = not previous end)
@@ -228,6 +362,6 @@ return function(view)
     table.insert(page, Column { width = 1, fill = "border", stretch = true })
   end
   table.insert(page, Column { grow = true, stretch = true, Header(narrow, view.width < 380),
-    Column { padding = inset, gap = inset, grid, Responsive(visitors) } })
+    Column { padding = inset, gap = inset, grid, Responsive(visitors), Responsive(documentTable) } })
   return page
 end
