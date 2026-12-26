@@ -12,6 +12,7 @@ npm ci
 npx playwright install chromium
 node tests/shaper-browser.mjs
 node tests/dashboard.mjs
+node tests/shaper-commands.mjs
 node tests/visitors.mjs
 node tests/shaper-text.mjs
 python3 -m http.server 8195 --bind 127.0.0.1 --directory dist/browser
@@ -28,6 +29,7 @@ python3 -m http.server 8195 --bind 127.0.0.1 --directory dist/browser
 - 同一事件簇的字形范围并成一个左闭右开、上闭下开的矩形。圆角与外接矩形之间的透明小角也可点，控件之间的间隔无命中框。翻倍页沿用按基线分组的协议。按输出顺序循环 Tab 或 Shift+Tab，用空格或回车激活。键盘焦点使用[独立的 Lua 组件](../shaper/browser/site/focus.lua)，同一 TTF 排出光标，再按目标底边居中定位。失焦、Esc 或点击空白清除焦点。标记中的辅助名称保留在 Worker 消息里。单一表面没有逐控件的屏幕阅读器语义或可选中文本。
 - F 键仅停用显示字体。为绕开 Chromium 的字族缓存，移除 Worker 字体集中的 FontFace 并请求未注册字族，原字形对应的字符和坐标不变，系统可能显示缺字符号。再按 F 恢复，期间暂停命中。W 键单独关闭字体 Wasm 表，字体仍注册，排版失败时清帧。重新按 W 恢复。
 - 将完整的 ASCII Lua 程序复制后在页面粘贴即可替换程序。R 清空事件，E 恢复示例，Z 重排最近一次成功的程序与事件。出错时会清空表面和待处理输入，原因见控制台。无需编辑器或调试面板。
+- [忙时命令回归](../tests/shaper-commands.mjs)在断网实页暂扣一次真实排版响应。粘贴、R、E、Z、F、W 按到达顺序处理，收到命令后立即停止旧目标的命中并清除焦点。此前已收到的点击按原顺序执行。回调出错时丢弃尚未执行的点击，保留命令，Z 使用最后成功提交的程序和历史。每条命令执行时沿用空闲时的开关限制。记录在 `test-results/shaper/commands/`。
 - [验证](../tests/shaper-text.mjs)在不加载 Web 入口的独立 Worker 中先运行[同排双按钮](../tests/pair.lua)，再运行整页和翻倍。实页测试观察原生文字 API、FontFace 字节和 Worker 边界，独立核对 FontTools cmap、HarfBuzz 字形、原点位置、缩放、键盘光标、失焦及两种单独禁用结果。输出在 `test-results/shaper/text/`。
 
 ### Total Visitors

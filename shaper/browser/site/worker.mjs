@@ -5,7 +5,9 @@ import { hit, position, write } from './text.mjs'
 let surface, ctx, shaper, face, cursor, frame
 let view, example, layout, program, focus, error
 let tape = '', busy = false, keyboard = false, display = true, disable = false
-const queue = []
+// Actions belong to the visible program. Commands survive a failed action
+// and close that program's hit targets until the command queue drains.
+const actions = [], commands = []
 
 function shape(input) {
   shaper ??= new Worker('./shaper.mjs', { type: 'module' })
@@ -46,7 +48,7 @@ async function load(input, width) {
 }
 
 function targets() {
-  return display && frame ? frame.boxes : []
+  return display && !commands.length && frame ? frame.boxes : []
 }
 
 function selected() {
@@ -99,21 +101,21 @@ async function run(text, events, replace = false) {
         frame = next
         frame.view = current
         if (!selected()) focus = undefined
-        paint()
+        if (!commands.length) paint()
       }
       program = text
       tape = events
-      if (!queue.length && current === view) break
-      events = tape + (queue.shift() ?? '')
+      if (!actions.length && current === view) break
+      events = tape + (actions.shift() ?? '')
     }
   } catch (reason) {
     error = reason.message
     frame = focus = undefined
-    queue.length = 0
+    actions.length = 0
     paint()
   } finally {
     busy = false
-    report({ reveal: keyboard && selected() })
+    drain()
   }
 }
 
@@ -144,8 +146,36 @@ function input(event) {
   } else return
   if (!focus) return report()
   report({ action: focus, event })
-  if (busy) queue.push(focus)
+  if (busy) actions.push(focus)
   else run(program, tape + focus)
+}
+
+// Serialize commands on the same shaper. Resolve program and tape only when
+// the previous operation has committed or rolled back. Don't publish an idle
+// state between commands, even when toggling the display needs no shaping.
+function drain() {
+  while (commands.length) {
+    const data = commands.shift()
+    if (data.type === 'display' && face && !disable) {
+      display = !display
+      if (display) self.fonts.add(face)
+      else self.fonts.delete(face)
+      paint()
+      if (display && frame && frame.view !== view) return run(program, tape)
+      continue
+    }
+    if (!display) continue
+    if (data.type === 'wasm') {
+      disable = !disable
+      return run(program, tape, true)
+    }
+    if (disable) continue
+    if (data.type === 'apply') return run(data.program, '', true)
+    if (data.type === 'example') return run(example, '', true)
+    if (data.type === 'restore') return run(program, tape, true)
+    if (data.type === 'reset') return run(program, '', true)
+  }
+  report({ reveal: keyboard && selected() })
 }
 
 self.onmessage = ({ data }) => {
@@ -170,25 +200,10 @@ self.onmessage = ({ data }) => {
     if (command) data.type = command
   }
   if (['click', 'key', 'blur'].includes(data.type)) return input(data)
-  if (busy) return
-  if (data.type === 'display' && face && !disable) {
-    display = !display
-    keyboard = false
-    focus = undefined
-    if (display) self.fonts.add(face)
-    else self.fonts.delete(face)
-    paint()
-    if (display && frame && frame.view !== view) return run(program, tape)
-    return report()
-  }
-  if (!display) return
-  if (data.type === 'wasm') {
-    disable = !disable
-    return run(program, tape, true)
-  }
-  if (disable) return
-  if (data.type === 'apply') run(data.program, '', true)
-  if (data.type === 'example') run(example, '', true)
-  if (data.type === 'restore') run(program, tape, true)
-  if (data.type === 'reset') run(program, '', true)
+  if (!['display', 'wasm', 'apply', 'example', 'restore', 'reset'].includes(data.type)) return
+  commands.push(data)
+  focus = undefined
+  keyboard = false
+  if (busy) report()
+  else drain()
 }
