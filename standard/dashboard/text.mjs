@@ -14,11 +14,11 @@ function split(span, place, max, step = 2) {
   }
 }
 
-export function compose(scale) {
+export function compose(dense) {
   // GPU text rasterization can draw oversized colour glyphs after
   // atlas glyphs in the same run. Keep even the page background in
   // small pieces so it never covers later text, icons or chart strokes.
-  const power = scale > 3 ? 4 : 6
+  const power = dense ? 4 : 6
   let text = ''
   function glyph(g, left, top) {
     const x = Math.round((left + 8) * 16),

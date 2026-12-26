@@ -7,15 +7,21 @@
 ```sh
 python3 -m pip install -r requirements.txt
 bash standard/dashboard/build.sh
-python3 -m http.server 8192 --bind 127.0.0.1 --directory dist/standard-dashboard
+python3 standard/dashboard/serve.py
 ```
 
-用 Chromium 打开 <http://127.0.0.1:8192/>。要主动禁用 WebAssembly，可用 `--js-flags=--jitless` 启动 Chromium。等待加载文字消失，随后可以断网操作。请通过 HTTP 打开，模块、Lua 和字体都使用相对地址。新页面只有一个 main 和一个显示文字的 Text，CSP 禁用 Worker。新路径全程不调用 Canvas、离屏图形接口或 Wasm。独立计数器的旧入口和旧测试保留在 standard/ 下。
+用 Chromium 打开 <http://127.0.0.1:8192/>。要主动禁用 WebAssembly，可用 `--js-flags=--jitless` 启动 Chromium。打开页面后先看依赖和模块进度。标题显示 Dashboard · Ready 且卡片出现后即可点击，随后可以断网操作。请通过 HTTP 打开，模块、Lua 和字体都使用相对地址。新页面只有一个 main 和一个显示文字的 Text，CSP 禁用 Worker。新路径全程不调用 Canvas、离屏图形接口或 Wasm。独立计数器的旧入口和旧测试保留在 standard/ 下。
 
 - 依次点击收入、新客户、收入，核对收入回到 $1,250.00，新客户仍为 1,543。右上日历把四卡统一切到上期，再点击恢复本期。
 - 选择 7 天，核对 Dec 25 – Dec 31、桌面 2,025、手机 1,629。在 Documents 勾选前两行。表头半选，此时再点表头会全选，再点一次清空。
 - 保持 2 项选中，从 Analytics 进入 Team，再点两次 Back。图表和表格应保留 7 天和 2 项。重复进入同一页不会多压一层历史。Reports 汇总所选项，未选择时汇总全部。Data Library 与首页共用选择。
 - 左上按钮在桌面折叠，在手机展开。侧栏还可进入 Lifecycle、Projects、More、公司和个人页。Tab、Shift+Tab 移动焦点，Enter 或空格触发，Esc 清除焦点。R 重置，E 恢复默认程序。粘贴原文或整个打包文件会先尝试新排版，出错时控制台报告模块名并保留上次成功的页面。
+
+### 首载与重试
+
+HTML 自带一个可读的文本节点。网络请求开始前就能显示状态。入口脚本由构建生成的 CSP 哈希授权，并行请求模块、应用原文、字体和探测原文。下载进度是已收到的字体字节数。随后一次执行并解码一个模块，显示完成数和实际总数。探测、进度、错误和正式页面始终复用同一节点。普通状态文字使用系统字体，布局和应用界面仍只用 Standard。应用排版完成后才绑定输入。
+
+依赖连续 45 秒无响应、字体拒载、缺表或首次排版失败时，点击页面或按 Enter 重新加载文档。此操作会重建整个模块图，避免重用本页缓存的失败模块。运行中粘贴错误原文仍保留最近的有效帧。构建脚本给所有依赖和传递导入追加同一内容版本号，改动后需重建。部署时先复制依赖，最后替换 index.html。预览服务器用 Cache-Control 的 no-cache 指令让浏览器每次重新验证入口。此前已打开旧页面的用户需刷新一次。
 
 ## 修改应用
 
@@ -47,9 +53,17 @@ python3 -m http.server 8192 --bind 127.0.0.1 --directory dist/standard-dashboard
 
 换行、回车、制表、纵向制表和换页按顺序一对一传成 U+01A0–01A4，避免 HTML 分行。保留空格，用 `white-space:pre` 和 `text-rendering:geometricPrecision`。首个查找删除预算字符 U+01B0 和 U+E813。GSUB 计算产生的许多字形共享一个源簇，Range 无法直接逐一访问。[字体](../font/standard/native.py)让前缀的每个原字符轮流取走一个输出标记，保留各自的簇和独立推进量。容量不足时可增加前缀直至 4096 格，缺首尾标记或精度异常会拒绝整帧。实际可用长度仍受浏览器排版预算限制。
 
+若探测原文的首格为零，使用第二种逐码传输重试。将可打印 ASCII 的码值统一加 512，字体 cmap 直接映射回相同字形，控制符和事件保持原样，预算尾部缩为 2048 格。此举避免 WebKit 对标点和空格的分段。宿主不分析任何关键字或字面量。
+
 用 U+E811 探测私用区请求，避免与拉丁字符分属不同的排版段。完整曲线表有 2574 个字节，一次读取在 Chromium 上会截断。U+F380 加页号向同一张表请求小段。外观先送 U+E580 加参数，再送 U+E700 加颜色序号，返回四条边、三字节地址和固定尺寸标志。相对远边的约束以 64 为起点。
 
 [显示串生成](../standard/dashboard/text.mjs)只调度通用图元。以横纵坐标各加 8 为起点，负向余量留给焦点框。U+F800 编码两个方向的 1024 px 块，U+F340 编码 1/16 px 横向和 1/4 px 纵向小数，U+F440、U+F640 编码 32 px 步长。以上四组为零时可省略。U+F400 和 U+F600 总是给出各自低五位，随后是实际字形字符。GPOS 通过 GDEF 过滤各轴的标记，PairPos 叠加位移，链式 SinglePos 抵消带定位码的文字和图标的自然推进量。整串共用 50 px 的基线，不为控件设置 CSS。底色和边框按四的幂拼接，圆角用 1–16 px 的象限字形，曲线由原有斜边、填充条及渐变字形组成。字库生成只读通用规则、Geist 及图标轮廓，不依赖 Lua 文件。
+
+### 加速绘制与字形顺序
+
+在 macOS 默认 GPU 下可复现旧版的遮挡。先放一个 256 px 的白色底块，再放小字和图标，底块内的字会消失。将底块拆为十六个 64 px 的同色方块后，字和图标出现。相同输入的 Chromium 软件绘制可以按原顺序显示两种组合。不能以 Range、命中区或状态机通过来判定实际像素正确。
+
+排版器限制色块、渐变和填充条每个方向最多 64 CSS px。设备像素比乘以 visualViewport.scale 超过 3 时改用最多 16 px。双指缩放跨过阈值时重新拼接，命中坐标仍依据 CSS 像素。这个分档来自实测，浏览器没有承诺统一的栅格化阈值。字体为同一批轮廓同时提供 COLR v1 实色绘制及等价的 v0 图层，避免 Firefox 在旧版大量彩色字形下的绘制停顿。字形和调色板都与应用无关。
 
 ### 分段排版的数据与造型
 
@@ -84,6 +98,18 @@ python3 tests/standard-dashboard-native.py
 - `boundaries.json` 复现混用脚本、长表和分页的差别。`controls.json` 记录关字体、去 GSUB、去 GPOS、去 COLR 时的首格宽度与实际字体。去 GSUB 后已排好的显示串仍能显示，此时新输入不再生成合法记录。去 GPOS 后回读仍可用，字形失去二维定位。
 - [浏览器拦截](../tests/standard-dashboard-audit.mjs)在导航前安装。新会话以 `--jitless` 禁用 WebAssembly，拦截画布和离屏对象的创建与方法，并在创建 Worker 时直接失败。每个动画帧核对原节点与最近提交的文字。另按 [standard.md](standard.md) 跑旧计数器回归。可从基线 `a29c15b` 单独构建原 Dashboard，用该版本的测试重放 4191。
 
-当前实测环境为 Linux 和 Playwright Chromium。手机为触摸与 DPR 模拟。未验证实体手机、其他浏览器、系统缩放与辅助技术。可见内容是私用区排版串，原生复制和读屏无法直接还原语义。此路径要求支持 Range、自定义字体、GSUB、GDEF、GPOS 和 COLR/CPAL。字体加载失败时无备用渲染器。冷启和换源会逐个运行 98 个 Lua 模块，首次激活多项仍会停顿。加载后断网可继续操作，离线刷新需另行提供静态文件。
+保持上面的本地服务器运行，以下命令测试首载及恢复、独立绘制样例、桌面与移动缩放。先运行标准 Dashboard 的 Python 测试生成去表字体。在 macOS 上也可用 ENGINE=chrome 测试已安装的 Chrome。macOS 的 Chrome 与 Chromium 测试要求开启 GPU 栅格化。软件绘制只作对照。
+
+```sh
+npx playwright install chromium firefox webkit
+node tests/standard-dashboard-startup.mjs http://127.0.0.1:8192/
+node tests/standard-dashboard-probe.mjs
+ENGINE=chromium,software,firefox node tests/standard-dashboard-paint.mjs
+MOBILE=1 ENGINE=chromium SHOTS=test-results/paint/mobile node tests/standard-dashboard-paint.mjs
+```
+
+[首载测试](../tests/standard-dashboard-startup.mjs)记录 393×852、DPR 3、弱网、刷新、故障注入和重试。结果在验收目录的 startup 子目录。[绘制测试](../tests/standard-dashboard-paint.mjs)在 1447×838、DPR 2 折叠侧栏并进入 Acme Inc.，检查图标、标题、标签、数值、快捷行、图表和点击后金额区变化，原图与指标放在 test-results/paint 下。[小样](../tests/standard-dashboard-probe.mjs)分离垂直定位、遮挡与源文分段。
+
+已在 Linux 和 macOS 的 Chromium、Firefox 实测。Linux WebKit 27.2 的 WPE 和 GTK 在小样里忽略纵向偏移，建议改用 Chromium 或 Firefox。手机为触摸与 DPR 模拟。未验证实体手机、系统 Safari、系统缩放与辅助技术。可见内容是私用区排版串，原生复制和读屏无法直接还原语义。此路径要求支持 Range、自定义字体、GSUB、GDEF、GPOS 和 COLR/CPAL。字体加载失败时无备用渲染器。冷启和换源会逐个运行 98 个 Lua 模块，首次激活多项仍会停顿。加载后断网可继续操作，离线刷新需另行提供静态文件。
 
 保留标准 Lua 子集的词法、数值和调用边界。原始单文件 Dashboard 仍需要旧实现。新应用有独立的模块堆，通过显示记录和状态频道组合。坐标范围为 [−8, 8184) CSS px。单次投影至多 128 行，窗口上限 127，单项度量 0–1023，排名量 0–4095，整除结果限四位，事件键限大小写字母和数字。

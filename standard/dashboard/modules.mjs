@@ -25,7 +25,7 @@ export async function load(bundle, pause) {
         if (!node) throw Error('Truncated display list')
         cache.set(k, node)
       } catch (e) {
-        throw Error(id + ' · ' + e.message)
+        throw Error(id + ' · ' + e.message, { cause: e })
       }
     }
     return cache.get(k)

@@ -68,7 +68,7 @@ async function process(data) {
     }
     if (!frame) return
     if (data.type === 'resize') {
-      if (view.width === data.width && view.height === data.height && view.scale === data.scale) return
+      if (view.width === data.width && view.height === data.height && view.dense === data.dense) return
       return commit(app, state, data, focus, keyboard)
     }
     if (data.type === 'blur' || k === 'Escape') {
@@ -111,7 +111,10 @@ function size() {
     available = innerWidth
   }
   available = Math.min(available, document.documentElement.clientWidth || innerWidth)
-  return { width: available, height: innerHeight, scale: devicePixelRatio }
+  // Pinch zoom changes the raster scale without changing CSS hit geometry.
+  // Recompose only at a tile-size boundary, not on every pinch event.
+  const dense = devicePixelRatio * (window.visualViewport?.scale || 1) > 3
+  return { width: available, height: innerHeight, dense }
 }
 
 // Bind coordinates at event time. Process the resulting capabilities in
@@ -131,7 +134,7 @@ let viewport
 const send = (type, fields) => {
   if (type === 'resize' || type === 'click' || type === 'key') {
     const next = size()
-    if (next.width !== viewport.width || next.height !== viewport.height || next.scale !== viewport.scale) {
+    if (next.width !== viewport.width || next.height !== viewport.height || next.dense !== viewport.dense) {
       viewport = next
       enqueue({ type: 'resize', revision: ++revision, ...viewport })
     }
@@ -142,7 +145,6 @@ const send = (type, fields) => {
     fields.hit =
       view?.width === viewport.width &&
       view?.height === viewport.height &&
-      view?.scale === viewport.scale &&
       frame?.targets.findLast(
         (t) => fields.x >= t.x && fields.x < t.x + t.w && fields.y >= t.y && fields.y < t.y + t.h
       )
@@ -156,6 +158,7 @@ function listen() {
     if (document.hidden) send('blur')
   })
   addEventListener('resize', () => send('resize'))
+  window.visualViewport?.addEventListener('resize', () => send('resize'))
   // Chromium can change density without firing resize or a media query
   // change. Only sample the ratio here. No layout reads or paints at rest.
   let density = devicePixelRatio
@@ -195,7 +198,7 @@ export async function start(program, probe, status) {
     try {
       test = await load(probe)
     } catch (e) {
-      if (!e.message.includes('Incomplete OpenType record at 0 (width 0)')) throw e
+      if (!e.cause?.emptyPrefix) throw e
       useLatinTransport()
       test = await load(probe)
     }
@@ -204,13 +207,18 @@ export async function start(program, probe, status) {
     throw Error('Font layout check failed. ' + e.message + '\nTry a current Chrome or Firefox.')
   }
   let last = -Infinity
-  const next = await load(program, async (done, total) => {
+  const progress = async (done, total) => {
     if (done !== total && performance.now() - last < 150) return
     const action = done === total ? 'Laying out the page…' : 'Preparing the page…'
     await show(action + '\n' + done + ' / ' + total + ' modules complete')
     last = performance.now()
-  })
-  viewport = size()
-  commit(next, next.initial, viewport, undefined, false, true)
+  }
+  try {
+    const next = await load(program, progress)
+    viewport = size()
+    commit(next, next.initial, viewport, undefined, false, true)
+  } catch (e) {
+    throw Error('Source or layout failed. ' + e.message)
+  }
   listen()
 }

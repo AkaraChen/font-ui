@@ -42,7 +42,11 @@ export function measure(input, count = input.startsWith('\ue800') ? 130 : 320) {
     if (Math.abs(n - raw) > 0.125) throw Error('Imprecise OpenType record at ' + i + ' (width ' + raw + ')')
     if (i === 0 && n === 129) continue
     if (i && n === 130) return result
-    if (!i || n < 1 || n > 128) throw Error('Incomplete OpenType record at ' + i + ' (width ' + raw + ')')
+    if (!i || n < 1 || n > 128) {
+      const error = Error('Incomplete OpenType record at ' + i + ' (width ' + raw + ')')
+      error.emptyPrefix = i === 0 && raw === 0
+      throw error
+    }
     result.push(n - 1)
   }
   if (count < 4096) return measure(input, Math.min(4096, count * 2))

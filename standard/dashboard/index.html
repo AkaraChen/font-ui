@@ -94,7 +94,16 @@ addEventListener('DOMContentLoaded', async () => {
       }
       bytes = await new Blob(chunks).arrayBuffer()
     } else bytes = await response.arrayBuffer()
-    return new FontFace('Standard', bytes).load()
+    const face = await new FontFace('Standard', bytes).load()
+    // A valid but stripped TTF can load successfully and leave a blank
+    // or unpositioned page. Check only table presence, never their programs.
+    const view = new DataView(bytes)
+    const tables = new Set()
+    for (let i = 0; i < view.getUint16(4); i++)
+      tables.add(String.fromCharCode(...new Uint8Array(bytes, 12 + i * 16, 4)))
+    for (const tag of ['GSUB', 'GPOS', 'GDEF', 'COLR', 'CPAL'])
+      if (!tables.has(tag)) throw Error('Missing ' + tag + ' table')
+    return face
   }
   try {
     report()
