@@ -42,9 +42,10 @@ export async function load(bundle, pause) {
     if (!slots.has(port)) slots.set(port, [])
     slots.get(port).push({ node, id, index })
   }
-  for (const id of ids.slice(1)) {
+  for (let i = 1; i < ids.length; i++) {
+    const id = ids[i]
     const n = shape(id)
-    if (pause) await pause()
+    if (pause) await pause(i, ids.length)
     if (n.listen) {
       for (const key of n.listen) {
         if (handlers.has(key)) throw Error('Duplicate event')
@@ -54,6 +55,9 @@ export async function load(bundle, pause) {
     } else if (n.port) add(n.port, n, id)
     else n.children.forEach((child, i) => add(child.port, child, id, i))
   }
+  shape(ids[0])
+  if (pause) await pause(ids.length, ids.length)
+
   function step(state, key) {
     const next = new Map(state)
     if (ids.length === 1) {

@@ -1,4 +1,10 @@
 const pad = '\u01b0'.repeat(16384)
+// Some text engines word-segment even preformatted source. Use a
+// reversible, one-codepoint Latin transport only if the probe needs it.
+let latin = false
+export function useLatinTransport() {
+  latin = true
+}
 const aliases = '\n\r\t\v\f'
 export function wire(source, events = '') {
   return (
@@ -6,7 +12,7 @@ export function wire(source, events = '') {
       const n = aliases.indexOf(c)
       if (n >= 0) return String.fromCharCode(0x1a0 + n)
       if (c < ' ' || c > '~') throw Error('Unsupported source character')
-      return c
+      return latin ? String.fromCharCode(c.charCodeAt(0) + 512) : c
     }).join('') +
     '\u0100' +
     events +
@@ -15,7 +21,7 @@ export function wire(source, events = '') {
 }
 
 export const mount = document.querySelector('main')
-export const node = mount.appendChild(document.createTextNode(''))
+export const node = mount.firstChild
 const range = new Range()
 function width(i, j) {
   range.setStart(node, i)
@@ -33,10 +39,10 @@ export function measure(input, count = input.startsWith('\ue800') ? 130 : 320) {
   for (let i = 0; i < count; i++) {
     const raw = width(i, i + 1)
     const n = Math.round(raw)
-    if (Math.abs(n - raw) > 0.125) throw Error('Imprecise OpenType record at ' + i)
+    if (Math.abs(n - raw) > 0.125) throw Error('Imprecise OpenType record at ' + i + ' (width ' + raw + ')')
     if (i === 0 && n === 129) continue
     if (i && n === 130) return result
-    if (!i || n < 1 || n > 128) throw Error('Incomplete OpenType record at ' + i)
+    if (!i || n < 1 || n > 128) throw Error('Incomplete OpenType record at ' + i + ' (width ' + raw + ')')
     result.push(n - 1)
   }
   if (count < 4096) return measure(input, Math.min(4096, count * 2))

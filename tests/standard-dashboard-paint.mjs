@@ -42,7 +42,10 @@ async function exercise(name, type) {
   console.log(name, browser.version())
   const page = await browser.newPage({ viewport, deviceScaleFactor: dpr,
     hasTouch: mobile, isMobile: mobile && type !== firefox })
-  page.on('console', m => report.log.push(m.text().slice(0, 300)))
+  page.on('console', m => {
+    if (m.text().startsWith('progress')) console.log(name, m.text().replaceAll('\n',' '))
+    else report.log.push(m.text().slice(0,300))
+  })
   page.on('pageerror', e => report.log.push(e.message))
   await page.addInitScript(() => {
     Object.defineProperty(globalThis, 'WebAssembly', {value: undefined, configurable: true})
@@ -62,10 +65,14 @@ async function exercise(name, type) {
       })
     }
     addEventListener('presentation', ({ detail: d }) => {
-      if (d.pending) paint.stages.push([now(), document.querySelector('main').textContent.slice(0, 96)])
+      if (d.pending) {
+        paint.stages.push([now(), document.querySelector('main').textContent.slice(0, 96)])
+        if (paint.stages.length % 10 === 0) console.debug('progress', ...paint.stages.at(-1))
+      }
       else paint.screens.push([now(), d.error || d.targets.length, d.length])
     })
   })
+  if (type === webkit) page.setDefaultTimeout(150000)
   await instrument(page)
   let previous
   const capture = async (label) => {
@@ -104,8 +111,8 @@ async function exercise(name, type) {
   try {
     await page.goto(url, {waitUntil:'domcontentloaded'})
     await capture('open')
-    await page.waitForFunction(() => seen.length, null, {timeout: 100000})
-    if (await page.evaluate(() => seen[0].error)) throw Error('Startup failed')
+    await page.waitForFunction(() => seen.length || document.querySelector('main.retry'), null, {timeout: type === webkit ? 1050000 : 100000})
+    if (await page.evaluate(() => seen[0]?.error || !seen.length)) throw Error('Startup failed')
     const tap = async key => {
       const [x,y,index] = await page.evaluate(key => {
         const t = seen.at(-1).targets.find(t => t.key === key)

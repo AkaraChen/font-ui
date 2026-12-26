@@ -1,18 +1,8 @@
 import { load } from './modules.mjs'
 import { flow } from './flow.mjs'
-import { mount, node } from './port.mjs'
+import { mount, node, useLatinTransport } from './port.mjs'
 
-const source = async (file) => {
-  const response = await fetch(file)
-  if (!response.ok) throw new Error(file)
-  return response.text()
-}
-const [example, loading, face] = await Promise.all([
-  source('./app.txt'),
-  source('./loading.lua'),
-  new FontFace('Standard', 'url(./Standard.ttf)').load()
-])
-document.fonts.add(face)
+let example
 let app, state, view, frame, focus, keyboard
 let generation = 0,
   revision = 0
@@ -64,14 +54,9 @@ let current
 async function process(data) {
   current = data.revision
   try {
-    if (data.type === 'start') {
-      view = data
-      const pending = await load(loading)
-      present(flow(pending.project(pending.initial), view), { pending: true })
-    }
     if (data.repeat) return
     const k = data.key
-    if (data.type === 'start' || data.type === 'apply' || k === 'e') {
+    if (data.type === 'apply' || k === 'e') {
       let last = 0
       const next = await load(data.program || example, async () => {
         if (performance.now() - last < 240) return
@@ -142,8 +127,7 @@ function enqueue(data) {
       }
     }, 0)
 }
-let viewport = size()
-enqueue({ type: 'start', revision, ...viewport })
+let viewport
 const send = (type, fields) => {
   if (type === 'resize' || type === 'click' || type === 'key') {
     const next = size()
@@ -165,30 +149,68 @@ const send = (type, fields) => {
   }
   enqueue({ type, revision, ...fields })
 }
-mount.onclick = (e) => send('click', { x: e.offsetX, y: e.offsetY })
-addEventListener('blur', () => send('blur'))
-document.addEventListener('visibilitychange', () => {
-  if (document.hidden) send('blur')
-})
-addEventListener('resize', () => send('resize'))
-// Chromium can change density without firing resize or a media query
-// change. Only sample the ratio here. No layout reads or paints at rest.
-let density = devicePixelRatio
-requestAnimationFrame(function watchDensity() {
-  if (density !== devicePixelRatio) {
-    density = devicePixelRatio
-    send('resize')
+function listen() {
+  mount.onclick = (e) => send('click', { x: e.offsetX, y: e.offsetY })
+  addEventListener('blur', () => send('blur'))
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) send('blur')
+  })
+  addEventListener('resize', () => send('resize'))
+  // Chromium can change density without firing resize or a media query
+  // change. Only sample the ratio here. No layout reads or paints at rest.
+  let density = devicePixelRatio
+  requestAnimationFrame(function watchDensity() {
+    if (density !== devicePixelRatio) {
+      density = devicePixelRatio
+      send('resize')
+    }
+    requestAnimationFrame(watchDensity)
+  })
+  // A native scrollbar can change the usable width without a window resize.
+  new ResizeObserver(() => send('resize')).observe(document.documentElement)
+  addEventListener('keydown', (e) => {
+    if (e.altKey || e.ctrlKey || e.metaKey) return
+    if (['Tab', 'Enter', ' ', 'Escape'].includes(e.key)) e.preventDefault()
+    send('key', { key: e.key, shift: e.shiftKey, repeat: e.repeat })
+  })
+  addEventListener('paste', (e) => {
+    const program = e.clipboardData.getData('text/plain')
+    if (program) send('apply', { program })
+  })
+}
+
+// The very same node displays ordinary status text between layout batches.
+// Never yield to the renderer with a raw wire input in the node.
+export async function start(program, probe, status) {
+  example = program
+  current = revision
+  const show = async message => {
+    status(message)
+    await new Promise(resolve => setTimeout(resolve, 0))
+    mount.className = ''
   }
-  requestAnimationFrame(watchDensity)
-})
-// A native scrollbar can change the usable width without a window resize.
-new ResizeObserver(() => send('resize')).observe(document.documentElement)
-addEventListener('keydown', (e) => {
-  if (e.altKey || e.ctrlKey || e.metaKey) return
-  if (['Tab', 'Enter', ' ', 'Escape'].includes(e.key)) e.preventDefault()
-  send('key', { key: e.key, shift: e.shiftKey, repeat: e.repeat })
-})
-addEventListener('paste', (e) => {
-  const program = e.clipboardData.getData('text/plain')
-  if (program) send('apply', { program })
-})
+  await show('Checking font layout…')
+  try {
+    let test
+    try {
+      test = await load(probe)
+    } catch (e) {
+      if (!e.message.includes('Incomplete OpenType record at 0 (width 0)')) throw e
+      useLatinTransport()
+      test = await load(probe)
+    }
+    flow(test.project(test.initial), size())
+  } catch (e) {
+    throw Error('Font layout check failed. ' + e.message + '\nTry a current Chrome or Firefox.')
+  }
+  let last = -Infinity
+  const next = await load(program, async (done, total) => {
+    if (done !== total && performance.now() - last < 150) return
+    const action = done === total ? 'Laying out the page…' : 'Preparing the page…'
+    await show(action + '\n' + done + ' / ' + total + ' modules complete')
+    last = performance.now()
+  })
+  viewport = size()
+  commit(next, next.initial, viewport, undefined, false, true)
+  listen()
+}

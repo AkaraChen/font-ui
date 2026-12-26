@@ -1,7 +1,98 @@
 <!doctype html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'unsafe-inline'; worker-src 'none'; object-src 'none'; base-uri 'none'">
-<title>Dashboard · OpenType</title>
-<script type="module" src="./app.mjs"></script>
-<body style="margin:0"><main style="font:64px/64px Standard;white-space:pre;text-rendering:geometricPrecision;overflow:clip;max-width:100%;user-select:none;-webkit-text-size-adjust:none"></main>
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-BOOT_HASH'; style-src 'unsafe-inline'; worker-src 'none'; object-src 'none'; img-src data:; base-uri 'none'">
+<title>Opening Dashboard</title>
+<link rel="icon" href="data:,">
+<style>
+body { margin: 0 }
+main {
+  font: 64px/64px Standard;
+  white-space: pre;
+  text-rendering: geometricPrecision;
+  overflow: clip;
+  max-width: 100%;
+  user-select: none;
+  -webkit-text-size-adjust: none;
+}
+main.status {
+  box-sizing: border-box;
+  min-height: 100vh;
+  padding: 32px 24px;
+  font: 500 16px/1.6 system-ui, sans-serif;
+  color: #404047;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.status::first-line { font-size: 24px; font-weight: 650; color: #18181b }
+.retry { cursor: pointer }
+</style>
+<script>
+addEventListener('DOMContentLoaded', async () => {
+  const mount = document.querySelector('main')
+  const node = mount.firstChild
+  const pending = new Set(['modules', 'source', 'font'])
+  let failed = false
+  function status(message) {
+    mount.className = 'status'
+    node.data = 'Dashboard\n\n' + message
+    dispatchEvent(new CustomEvent('presentation', { detail: { pending: true, message } }))
+  }
+  function report() {
+    if (!failed && pending.size) status('Loading ' + [...pending].join(', ') + '…')
+  }
+  async function dependency(name, promise) {
+    let timer
+    try {
+      const timeout = new Promise((_, reject) => {
+        timer = setTimeout(() => reject(Error('request timed out')), 45000)
+      })
+      const value = await Promise.race([promise, timeout])
+      pending.delete(name)
+      report()
+      return value
+    } catch (e) {
+      throw Error('Could not load ' + name + '. ' + e.message)
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+  async function read(file) {
+    const response = await fetch(file, { cache: 'no-cache' })
+    if (!response.ok) throw Error('HTTP ' + response.status)
+    return response
+  }
+  async function source(file) {
+    const text = await (await read(file)).text()
+    if (!text.trim()) throw Error('Empty source file')
+    return text
+  }
+  async function font() {
+    const bytes = await (await read('./Standard.ttf')).arrayBuffer()
+    return new FontFace('Standard', bytes).load()
+  }
+  try {
+    report()
+    const [{ start }, [program, probe], face] = await Promise.all([
+      dependency('modules', import('./app.mjs')),
+      dependency('source', Promise.all([source('./app.txt'), source('./loading.lua')])),
+      dependency('font', font())
+    ])
+    document.fonts.add(face)
+    await start(program, probe, status)
+    document.title = 'Dashboard · Ready'
+  } catch (e) {
+    failed = true
+    document.title = 'Dashboard · Retry'
+    status('Could not open Dashboard.\n' + e.message + '\n\nTap anywhere or press Enter to retry.')
+    mount.className = 'status retry'
+    mount.onclick = () => location.reload()
+    addEventListener('keydown', event => {
+      if (event.key === 'Enter' || event.key === ' ') location.reload()
+    })
+  }
+})
+</script>
+<body><main class="status">Dashboard
+
+Opening…</main>
