@@ -111,7 +111,7 @@ def syntax(m, look, take, remove, ops):
     r(["checkStmt", "ls"], ["syntax.error.statement"])
     r(["checkStmt", WHILE], ["checkExpr", "loopCondition"], [take])
     look(["checkStmt", FOR], ["forName"], [take])
-    look(["forName", names], ["forSep"], [take])
+    look(["forName", names], ["forSep", (2, fixed)], [take])
     r(["forName", ["gt", "lt", "shr", "shl", "eq", "eof"]], ["syntax.error.for"])
     look(["forSep", "comma"], ["iterName"], [take])
     look(["iterName", names], ["iterSep"], [take])
@@ -120,6 +120,7 @@ def syntax(m, look, take, remove, ops):
         r([state, "in"], ["checkExpr", "iterExpr"], [take])
         r([state, ["eof", "do", "blockDo", *BODY]], ["syntax.error.for"])
     r(["forSep", "eq"], ["checkExpr", "fromExpr"], [take])
+    r(["checkStmt", "break", bindings, "inLoop"], ["validate", 3, 4], [take])
     r(["checkStmt", "break", "inLoop"], ["validate", "inLoop"], [take])
     r(["checkStmt", "break", "main"], ["syntax.error.break"])
     look(["checkStmt", "global"], ["checkLocal"], [take])
@@ -167,6 +168,8 @@ def syntax(m, look, take, remove, ops):
     look(["memberName", names], ["checkName"], [take])
     r(["checkName", "ls"], ["checkExpr", "stmtIndex"], [take])
     look(["checkName", "colon"], ["methodName", "callStatement"], [take])
+    look(["checkName", "lb"], ["fieldList", "callStatement"], [take])
+    r(["tailLiteral", TOKENS, "callStatement"], ["checkStmt", 2])
     look(["checkName", "lp"], ["checkArgs", "callStatement"], [take])
     r(["checkName", strings], ["validate"], [take])
     r(["checkName", [*closing, *names, "semi"]], ["syntax.error.statement"])
@@ -280,7 +283,12 @@ def syntax(m, look, take, remove, ops):
     r(["tailLiteral", "comma", "toExpr"], ["checkExpr", "stepExpr"], [take])
     r(["tailLiteral", "comma", "iterExpr"], ["checkExpr", "iterExpr"], [take])
     r(
-        ["tailLiteral", BODY, ["stepExpr", "toExpr", "iterExpr", "loopCondition"]],
+        ["tailLiteral", BODY, ["stepExpr", "toExpr", "iterExpr"], list(fixed.values())],
+        ["validate", 4, "inLoop"],
+        [take],
+    )
+    r(
+        ["tailLiteral", BODY, "loopCondition"],
         ["validate", "inLoop"],
         [take],
     )

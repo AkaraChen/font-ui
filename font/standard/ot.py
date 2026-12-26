@@ -4,7 +4,7 @@ ordered actions of each contextual rule (including repeated calls).
 """
 
 from collections import Counter
-from itertools import accumulate
+from itertools import accumulate, product
 from struct import pack
 
 from fontTools.otlLib.builder import buildMarkGlyphSetsDef
@@ -98,7 +98,7 @@ class Assembler:
             start += count
         return self.lookup(2, parts, **opts)
 
-    def join(self, mapping):
+    def join(self, mapping, *, visible=None):
         groups = {}
         for (first, *rest), out in sorted(mapping.items(), key=lambda p: -len(p[0])):
             groups.setdefault(first, []).append(
@@ -107,7 +107,12 @@ class Assembler:
         keys = sorted(groups, key=self.gid)
         tables = [words(len(groups[k])) + offsets(2 + 2 * len(groups[k]), groups[k]) for k in keys]
         part = offsets(6 + 2 * len(keys), tables)
-        self.lookup(4, [words(1, 6 + len(part), len(keys)) + part + self.cover(keys)], repeat=1)
+        self.lookup(
+            4,
+            [words(1, 6 + len(part), len(keys)) + part + self.cover(keys)],
+            visible=visible,
+            repeat=1,
+        )
 
     def exact(self, rules):
         # ChainContext format 1 groups exact tests by first glyph. Keep
@@ -136,36 +141,47 @@ class Assembler:
     def classified(self, rules):
         """Pack compatible consecutive chain tests into format 2.
 
-        All slots share a single class partition. Refuse overlaps, including
-        a singleton also appearing in a larger class. Preserve the priority
-        of rules for the same leading class and fall back to format 3.
+        All slots share a single class partition. Refine overlapping classes
+        into disjoint sets when the resulting rules still fit in a subtable.
+        Keep input order for each leading class, including singleton matches.
         """
-        ids = {}
-        classes = {}
-        groups = {}
+        if len(rules) > 96 or any(len(rule) != 2 for rule in rules):
+            return
+        # A bit in a glyph's signature denotes membership in one of the
+        # original input sets. Only identical signatures share a class.
+        signatures = {}
+        sets = {}
+        rows = []
         coverage = set()
-        for inputs, actions, *context in rules:
-            if context:
-                return
+        for inputs, actions in rules:
             row = []
             for item in inputs:
-                members = frozenset(seq(item))
-                if members not in classes:
-                    idx = classes[members] = len(classes) + 1
-                    # Class identity is unordered, glyph allocation is not.
-                    # Even a rejected packing attempt interns new glyphs.
-                    for g in dict.fromkeys(seq(item)):
-                        gid = self.gid(g)
-                        if gid in ids:
-                            return
-                        ids[gid] = idx
-                row.append(classes[members])
+                key = tuple(seq(item))
+                if key not in sets:
+                    bit = sets[key] = 1 << len(sets)
+                    for g in key:
+                        signatures[g] = signatures.get(g, 0) | bit
+                row.append(sets[key])
             coverage.update(seq(inputs[0]))
-            groups.setdefault(row[0], []).append(
-                words(
-                    0, len(row), *row[1:], 0, len(actions), *(n for pair in actions for n in pair)
-                )
-            )
+            rows.append((row, actions))
+        classes = {}
+        ids = {}
+        for g, sig in signatures.items():
+            ids[self.gid(g)] = classes.setdefault(sig, len(classes) + 1)
+        options = {bit: [i for sig, i in classes.items() if sig & bit] for bit in sets.values()}
+        groups = {}
+        budget = 3 * len(rules)
+        for slots, actions in rows:
+            choices = [options[bit] for bit in slots]
+            size = 1
+            for values in choices:
+                size *= len(values)
+            budget -= size
+            if budget < 0:
+                return
+            tail = words(0, len(actions), *(n for pair in actions for n in pair))
+            for row in product(*choices):
+                groups.setdefault(row[0], []).append(words(0, len(row), *row[1:]) + tail)
         runs = []
         for gid, idx in sorted(ids.items()):
             if runs and runs[-1][1] + 1 == gid and runs[-1][2] == idx:

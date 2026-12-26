@@ -40,6 +40,12 @@ def results(m, look, take, env, getenv, getcaller, register, remove, pop):
     look(["received", COUNT[0], "arg", COUNT[0]], ["emptyArgs"])
     r(["emptyArgs", "rp"], ["call", COUNT[0]], [take])
     r(["emptyArgs", TOKENS], ["post", 2, "nil", "arg", COUNT[0]])
+    for cont, state in [
+        ("assignValues", "writeValues"),
+        ("firstValue", "deliver"),
+        ("tripleInit", "deliver"),
+    ]:
+        r(["received", COUNT[0], cont], [state, COUNT[1], "nil"])
     r(["received", COUNT[0]], ["got", "nil"])
     for i in range(1, len(COUNT)):
         tail = [VAL] * i
@@ -108,40 +114,62 @@ def results(m, look, take, env, getenv, getcaller, register, remove, pop):
     r(["installResults", "endResults"], ["stmt"])
 
 
-def unpack(m, target, read_target):
-    from lex import INTEGERS
+def unpack(m, register, promote):
+    """Expand actual numeric keys, including absent keys and signed ranges."""
+    from lex import INTEGERS, SIGNED
+    from machine import rename
 
     r = m.rule
-    r(["call", COUNT[1], PTR, "table.unpack"], ["read", 3, "unpack", 3])
-    r(["unpack", "table", ENV, INTEGERS[0], PTR], ["received", COUNT[0]])
-    for n in range(1, len(COUNT)):
-        r(
-            ["unpack", "table", ENV, INTEGERS[n], PTR],
-            ["indexed", INTEGERS[1], 5, "unpacking", COUNT[n], COUNT[1], 5],
-        )
-        for j in range(1, n + 1):
-            prev = list(range(6, 5 + j))
-            table = 5 + j
-            step = ["got", VAL, "unpacking", COUNT[n], COUNT[j], *([VAL] * (j - 1)), PTR]
-            if j < n:
-                r(
-                    step,
-                    [
-                        "indexed",
-                        INTEGERS[j + 1],
-                        "?",
-                        "unpacking",
-                        COUNT[n],
-                        COUNT[j + 1],
-                        2,
-                        *prev,
-                        table,
-                        (table, target),
-                    ],
-                    after=read_target,
-                )
-            else:
-                r(step, ["received", COUNT[n], 2, *prev])
+    value, fetch = register("subject", VAL)
+    both = [*fetch, promote("?2"), *fetch]
+    step = rename(SIGNED[:-1], SIGNED[1:])
+    r(["call", COUNT[1], PTR, "table.unpack"], ["read", 3, "unpack", INTEGERS[1], 3])
+    r(
+        ["call", COUNT[2], SIGNED, PTR, "table.unpack"],
+        ["read", "?", "unpack", 3, 4, (4, value)],
+        after=fetch,
+    )
+    r(["unpack", "table", ENV, INTEGERS], ["unpackRange", 4])
+    r(["call", COUNT[3], SIGNED, SIGNED, PTR, "table.unpack"], ["unpackRange", 3, 4, 5])
+    r(
+        ["unpackRange", SIGNED, SIGNED, PTR],
+        ["le", "?", "?2", "rangeCheck", 2, (2, value), 3, (3, value), 4, COUNT[0]],
+        after=both,
+    )
+    r(
+        ["got", "false", "rangeCheck", SIGNED, SIGNED, PTR, COUNT[0]],
+        ["received", COUNT[0]],
+    )
+    r(["got", "true", "rangeCheck"], ["readRange"])
+    r(
+        ["readRange", SIGNED, SIGNED, PTR],
+        ["indexed", "?", "?2", "unpacking", 2, 3, (3, value), 4, (4, value)],
+        after=both,
+    )
+    r(
+        ["got", VAL, "unpacking", SIGNED, SIGNED],
+        ["compare", "?", "?2", "moreResults", 2, 4, (4, value), 5, (5, value)],
+        after=both,
+    )
+    grow = rename(COUNT[:-1], COUNT[1:])
+    r(
+        ["sameValue", "moreResults", VAL, SIGNED, SIGNED, PTR, COUNT[:-1]],
+        ["received", "?", 3, (7, {k: "bus." + v for k, v in grow.items()})],
+        after=fetch,
+    )
+    r(
+        ["different", "moreResults", VAL, SIGNED, SIGNED[:-1], PTR, COUNT[:-2]],
+        [
+            "readRange",
+            (3, value),
+            4,
+            (5, step),
+            6,
+            (7, grow),
+            "?",
+        ],
+        after=fetch,
+    )
 
 
 def variadic(m, look, take, args, getarg, getenv, copy):

@@ -3,7 +3,7 @@ binding chain, so a captured counter survives the back edge."""
 
 from lex import BODY, FOR, INTEGERS, LOOP, NEXT, SIGNED, WHILE
 from machine import rename
-from runtime import ENV, FALSY, NAMES, PTR, TRUTHY, VAL
+from runtime import COUNT, ENV, FALSY, NAMES, PTR, STRING, TRUTHY, VAL
 
 
 def loops(m, look, take, jump, remove, env, getenv, register, promote):
@@ -33,20 +33,29 @@ def loops(m, look, take, jump, remove, env, getenv, register, promote):
     look(["statement", FOR], ["induction", 2], [take])
     look(["induction", NAMES], ["rangeKind", 2], [take])
     r(["rangeKind", "eq"], ["expr", "from"], [take])
+    for stage in ("from", "to", "stride"):
+        r(
+            ["post", ["comma", *BODY], STRING, stage],
+            ["call", COUNT[1], 3, "tonumber", stage],
+        )
     r(["post", "comma", SIGNED, "from"], ["expr", "to", 3], [take])
-    r(["post", BODY, SIGNED, "to", SIGNED], ["testBounds", 3, 5], [take])
+    r(["post", BODY, SIGNED, "to", SIGNED], ["testBounds", INTEGERS[1], 3, 5], [take])
+    r(["post", "comma", SIGNED, "to", SIGNED], ["expr", "stride", 3, 5], [take])
+    r(["post", BODY, SIGNED, "stride", SIGNED, SIGNED], ["testBounds", 3, 5, 6], [take])
+    r(["testBounds", INTEGERS[0], SIGNED, SIGNED, NAMES, FOR], ["raise", "nil"])
+    for steps, relation in [(INTEGERS[1:], "le"), (SIGNED[: -len(INTEGERS)], "ge")]:
+        r(
+            ["testBounds", steps, SIGNED, SIGNED],
+            [relation, "?", "?2", "bounded", 2, 3, (3, save_limit), 4, (4, save_limit)],
+            after=[*get_limit, promote("?2"), *get_limit],
+        )
     r(
-        ["testBounds", SIGNED, SIGNED],
-        ["le", 2, (2, save_limit), 3, "bounded", "?", 3],
-        after=get_limit,
-    )
-    r(
-        ["got", "true", "bounded", SIGNED, SIGNED, NAMES, FOR],
-        ["loopEnter", "?", 4, 5, 6, 7],
+        ["got", "true", "bounded", SIGNED, SIGNED, SIGNED, NAMES, FOR],
+        ["loopEnter", "?", 4, 5, 6, 7, 8],
         after=getenv,
     )
     r(
-        ["loopEnter", ENV, SIGNED, SIGNED, NAMES, FOR],
+        ["loopEnter", ENV, SIGNED, SIGNED, SIGNED, NAMES, FOR],
         [
             "binding",
             2,
@@ -59,35 +68,81 @@ def loops(m, look, take, jump, remove, env, getenv, register, promote):
             "advance",
             3,
             4,
-            (4, save_value),
             5,
-            (5, save_name),
+            (5, save_value),
             6,
+            (6, save_name),
+            7,
         ],
         after=[*get_value, promote("?2"), *get_name, promote("?3"), *get_outer],
+    )
+    r(
+        ["increase", INTEGERS[1], SIGNED, SIGNED[:-1]],
+        ["testBounds", 2, 3, (4, next_index)],
+    )
+    r(
+        ["increase", SIGNED, SIGNED, SIGNED],
+        ["add", 2, "?", "nextInduction", 2, 3, (4, save_limit)],
+        after=get_limit,
+    )
+    r(
+        ["got", SIGNED, "nextInduction", SIGNED, SIGNED],
+        ["testBounds", (2, save_limit), 4, 5, "?"],
+        after=get_limit,
     )
 
     # ipairs stops at the first missing key. The read uses the very same
     # table and equality continuations as an explicit indexing expression.
     look(["rangeKind", "comma"], ["valueName"], [take])
+    look(["rangeKind", "in"], ["iterator", "iterationValue"], [take])
     look(["valueName", NAMES], ["loopIn", 2], [take])
     look(["loopIn", "in"], ["iterator"], [take])
-    look(["iterator", "ipairs"], ["openIterator"], [take])
+    modes = ["ipairs", "pairs"]
+    look(["iterator", modes], ["openIterator", 2], [take])
+    look(["iterator", "next"], ["nextSequence"], [take])
+    r(["nextSequence", "comma"], ["expr", "iteratorSource", "pairs"], [take])
+    r(
+        ["openIterator", "lb"],
+        ["fields", "nil", "table", INTEGERS[0], "iteratorTable"],
+        [take],
+    )
+    look(["got", PTR, "iteratorTable"], ["iteratorSource", 2])
     r(["openIterator", "lp"], ["expr", "sequence"], [take])
-    look(["post", "rp", PTR, "sequence"], ["iteratorBody", 3], [take])
-    r(["iteratorBody", BODY, PTR], ["fetchIndex", INTEGERS[1], 3], [take])
+    look(["post", "rp", PTR, "sequence"], ["iteratorSource", 3], [take])
+    r(["iteratorSource", BODY, PTR, "ipairs"], ["fetchIndex", INTEGERS[1], 3], [take])
+    r(["post", BODY, PTR, "iteratorSource", "pairs"], ["fetchNext", "nil", 3], [take])
+    r(["iteratorSource", BODY, PTR, "pairs"], ["fetchNext", "nil", 3], [take])
     r(
         ["fetchIndex", INTEGERS, PTR],
         ["indexed", 2, (2, save_limit), 3, "yieldItem", "?", 3],
         after=get_limit,
     )
+    r(["fetchNext", VAL, PTR], ["call", COUNT[2], 2, 3, "next", "yieldPair", 3])
     r(
-        ["got", [v for v in VAL if v != "nil"], "yieldItem", INTEGERS, PTR, NAMES, NAMES, FOR],
-        ["pairEnter", "?", 2, 4, 5, 6, 7, 8],
+        ["received", COUNT[1], "nil", "yieldPair", PTR],
+        ["got", "nil", "yieldItem", INTEGERS[0], 5],
+    )
+    r(
+        ["received", COUNT[2], VAL, VAL, "yieldPair", PTR, NAMES, NAMES, FOR],
+        ["pairEnter", "?", 3, 4, 6, 7, 8, 9, "pairs"],
         after=getenv,
     )
     r(
-        ["pairEnter", ENV, VAL, INTEGERS, PTR, NAMES, NAMES, FOR],
+        [
+            "got",
+            [v for v in VAL if v != "nil"],
+            "yieldItem",
+            INTEGERS,
+            PTR,
+            NAMES,
+            NAMES,
+            FOR,
+        ],
+        ["pairEnter", "?", 2, 4, 5, 6, 7, 8, "ipairs"],
+        after=getenv,
+    )
+    r(
+        ["pairEnter", ENV, VAL, VAL, PTR, NAMES, NAMES, FOR],
         [
             "binding",
             2,
@@ -108,7 +163,7 @@ def loops(m, look, take, jump, remove, env, getenv, register, promote):
         after=[*get_name, promote("?2"), *get_outer, promote("?3"), *get_value],
     )
     r(
-        ["valueEnter", ENV, VAL, INTEGERS, PTR, NAMES, NAMES, FOR],
+        ["valueEnter", ENV, VAL, VAL, PTR, NAMES, NAMES, FOR],
         [
             "binding",
             "?",
@@ -131,26 +186,66 @@ def loops(m, look, take, jump, remove, env, getenv, register, promote):
 
     for i, f in enumerate(FOR, len(WHILE)):
         for mode, pattern in [
-            ("bounded", ["false", "bounded", SIGNED, SIGNED, NAMES]),
+            ("bounded", ["false", "bounded", SIGNED, SIGNED, SIGNED, NAMES]),
             ("yieldItem", ["nil", "yieldItem", INTEGERS, PTR, NAMES, NAMES]),
         ]:
             r(["got", *pattern, f], ["stmt"], after=[remove, finish[i]])
         r(
-            ["statement", NEXT[i], "block", ENV, "advance", SIGNED, SIGNED[:-1], NAMES, f],
-            ["resetLoop", "?", 4, "testBounds", 6, (7, next_index), 8, f],
+            [
+                "statement",
+                NEXT[i],
+                "block",
+                ENV,
+                "advance",
+                SIGNED,
+                SIGNED,
+                SIGNED,
+                NAMES,
+                f,
+            ],
+            ["resetLoop", "?", 4, "increase", 6, 7, 8, 9, f],
             after=[remove, resume[i], *getenv],
         )
         r(
-            ["statement", NEXT[i], "block", ENV, "stepIndex", INTEGERS[:-1], PTR, NAMES, NAMES, f],
+            [
+                "statement",
+                NEXT[i],
+                "block",
+                ENV,
+                "stepIndex",
+                INTEGERS[:-1],
+                PTR,
+                NAMES,
+                NAMES,
+                f,
+                "ipairs",
+            ],
             ["resetLoop", "?", 4, "fetchIndex", (6, next_index), 7, 8, 9, f],
+            after=[remove, resume[i], *getenv],
+        )
+        r(
+            [
+                "statement",
+                NEXT[i],
+                "block",
+                ENV,
+                "stepIndex",
+                VAL,
+                PTR,
+                NAMES,
+                NAMES,
+                f,
+                "pairs",
+            ],
+            ["resetLoop", "?", 4, "fetchNext", 6, 7, 8, 9, f],
             after=[remove, resume[i], *getenv],
         )
     r(["resetLoop", ENV, ENV], [(3, env)])
     r(["returnTo", [*NEXT, "endDo"], VAL, "block", ENV], ["unwind", 3])
     for name, tail in [
         ("again", [WHILE]),
-        ("advance", [SIGNED, SIGNED, NAMES, FOR]),
-        ("stepIndex", [INTEGERS, PTR, NAMES, NAMES, FOR]),
+        ("advance", [SIGNED, SIGNED, SIGNED, NAMES, FOR]),
+        ("stepIndex", [VAL, PTR, NAMES, NAMES, FOR, modes]),
     ]:
         r(["unwind", VAL, name, *tail], ["unwind", 2])
     r(["statement", "break"], ["escapeLoop"])
@@ -159,12 +254,20 @@ def loops(m, look, take, jump, remove, env, getenv, register, promote):
             [("again", [])]
             if loop in WHILE
             else [
-                ("advance", [SIGNED, SIGNED, NAMES]),
-                ("stepIndex", [INTEGERS, PTR, NAMES, NAMES]),
+                ("advance", [SIGNED, SIGNED, SIGNED, NAMES]),
+                ("stepIndex", [VAL, PTR, NAMES, NAMES]),
             ]
         ):
             r(
-                ["escapeLoop", "block", ENV, state, *tail, loop],
+                [
+                    "escapeLoop",
+                    "block",
+                    ENV,
+                    state,
+                    *tail,
+                    loop,
+                    *([modes] if state == "stepIndex" else []),
+                ],
                 ["leave", "?", 3],
                 after=[remove, leave, *getenv],
             )

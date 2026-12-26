@@ -422,6 +422,48 @@ assert(not a[6])""",
 
     check("while", "local n=0 while n<4 do n=n+1 end assert(n==4)", 1)
     check("for-sum", "local s=0 for i=1,5 do s=s+i end assert(s==15)", 1)
+    check(
+        "pair-shadow",
+        "local t={1,2,3} t[1]=5 t[2]=nil local s=0 for k,v in pairs(t) do s=s+v end assert(s==8)",
+        1,
+        fuel=8192,
+    )
+    check(
+        "pair-strings",
+        'local t={xy=1} t["x".."y"]=2 local i=0 for k,v in pairs(t) do assert(k=="xy" and v==2) i=i+1 end assert(i==1)',
+        2,
+        fuel=8192,
+    )
+    check(
+        "pair-false",
+        "local t={[false]=7} for k,v in pairs(t) do assert(k==false and v==7) end",
+        1,
+    )
+    check("pair-next", "local t={x=1} for k,v in next,t do assert(v==1) end", 1)
+    check(
+        "pair-key-only",
+        "local s=0 for k in pairs({1,2,3}) do s=s+k end assert(s==6)",
+        1,
+        fuel=8192,
+    )
+    check(
+        "move-wrong-order",
+        "local a=table.move({1,2,3},1,3,2) assert(a[4]==1)",
+        0,
+        status=FAILED,
+    )
+    check(
+        "move-nil",
+        "local a={2,4,6} table.move({[2]=7},1,2,2,a) assert(a[2]==nil and a[3]==7)",
+        1,
+        fuel=8192,
+    )
+    check(
+        "unpack-range",
+        "local a={[-2]=4,[0]=3} local x,y,z=table.unpack(a,-2,0) assert(x==4 and y==nil and z==3)",
+        1,
+    )
+    check("empty-range", "local x,y=table.unpack({1,2},2,1) assert(x==nil and y==nil)", 1)
     check("for-pairs", "local s=0 for i,v in ipairs({1,3,4}) do s=s+v end assert(s==8)", 1)
     check(
         "for-closures",

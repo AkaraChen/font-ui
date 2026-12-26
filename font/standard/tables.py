@@ -5,7 +5,7 @@ the table header at its original address. All aliases observe the new head.
 from lex import INTEGERS as INT
 from lex import TOKENS
 from machine import rename
-from runtime import ENV, FIELDS, NAMES, OP, PTR, VAL
+from runtime import ENV, FIELDS, KEY_STRINGS, NAMES, OP, PTR, STRING, VAL
 
 
 def tables(m, look, take, register, get_target, target, promote, argc):
@@ -79,6 +79,13 @@ def tables(m, look, take, register, get_target, target, promote, argc):
     )
     for name in NAMES + FIELDS + ["metaSlot"]:
         r(["compare", name, name], ["sameValue"])
+    names = list(KEY_STRINGS)
+    strings = list(KEY_STRINGS.values())
+    for name in strings:
+        r(["compare", name, name], ["sameValue"])
+    r(["compare", strings, strings], ["different"])
+    r(["compare", names, [*STRING, *PTR]], ["compare", (2, KEY_STRINGS), 3])
+    r(["compare", [*STRING, *PTR], names], ["compare", 2, (3, KEY_STRINGS)])
     r(["compare", "metaSlot", keys], ["different"])
     r(["compare", keys, "metaSlot"], ["different"])
     r(["sameValue", "matched", VAL, ENV, keys], ["got", 3])
@@ -297,3 +304,108 @@ def shift_sequence(m, register, promote):
         after=get_ptr,
     )
     r(["removedValue"], ["got", "?"], after=get_arg)
+
+
+def range_move(m, register, promote):
+    """Snapshot the source slice on the stack, then commit in index order.
+
+    This preserves values through overlaps, including moves between aliases.
+    Holes overwrite existing destination keys just like explicit nil writes.
+    """
+    from lex import SIGNED
+    from runtime import COUNT
+
+    r = m.rule
+    bus, get = register("subject", VAL)
+    two = [*get, promote("?2"), *get]
+    up = rename(SIGNED[:-1], SIGNED[1:])
+    down = rename(SIGNED[1:], SIGNED[:-1])
+    r(
+        ["call", COUNT[4], SIGNED, SIGNED, SIGNED, PTR, "table.move"],
+        ["moveSlice", "?", 3, 4, 5, 6, (6, bus)],
+        after=get,
+    )
+    r(
+        ["call", COUNT[5], PTR, SIGNED, SIGNED, SIGNED, PTR, "table.move"],
+        ["moveSlice", 3, 4, 5, 6, 7],
+    )
+    r(
+        ["moveSlice", PTR, SIGNED, SIGNED, SIGNED, PTR],
+        ["le", "?", "?2", "sliceCheck", 2, 3, 4, (4, bus), 5, (5, bus), 6, "sliceEnd"],
+        after=two,
+    )
+    r(
+        ["got", "false", "sliceCheck", PTR, SIGNED, SIGNED, SIGNED, PTR, "sliceEnd"],
+        ["got", 4],
+    )
+    r(["got", "true", "sliceCheck"], ["readSlice"])
+    r(
+        ["readSlice", PTR, SIGNED, SIGNED, SIGNED, PTR],
+        ["indexed", "?", "?2", "sliceCell", 2, 3, 4, (4, bus), 5, 6, (6, bus)],
+        after=two,
+    )
+    r(
+        ["got", VAL, "sliceCell", PTR, SIGNED, SIGNED, SIGNED, PTR],
+        ["saveSlice", (2, bus), 4, 5, 6, 7, 8, "moveField", "?"],
+        after=get,
+    )
+    r(
+        ["saveSlice", PTR, SIGNED, SIGNED, SIGNED],
+        ["compare", "?", "?2", "atStart", 2, 3, 4, (4, bus), 5, (5, bus)],
+        after=two,
+    )
+    r(
+        ["different", "atStart", PTR, SIGNED, SIGNED[1:], SIGNED, PTR],
+        ["readSlice", 3, 4, (5, down), 6, 7],
+    )
+    r(["sameValue", "atStart", PTR, SIGNED, SIGNED, SIGNED, PTR], ["commitSlice", 3, 4])
+    r(
+        ["commitSlice", PTR, SIGNED, "moveField", VAL],
+        ["writeField", "?", 2, 3, (5, bus)],
+        after=get,
+    )
+    r(
+        ["writeField", VAL, PTR, SIGNED, "sliceEnd"],
+        ["writeIndex", 2, "?", 3, "got", 3, (4, bus)],
+        after=get,
+    )
+    r(
+        ["writeField", VAL, PTR, SIGNED[:-1]],
+        ["writeIndex", 2, "?", 3, "commitSlice", 3, (4, up), (4, bus)],
+        after=get,
+    )
+
+
+def enumerate_table(m, register, promote):
+    """Walk the chain in newest-first order. Only the first live binding
+    for each key may be yielded. Identify it by its unique predecessor,
+    even if two writes stored the same value.
+    """
+    from runtime import COUNT
+
+    r = m.rule
+    bus, get = register("subject", [*VAL, *NAMES, *FIELDS])
+    r(["call", COUNT[1], PTR, "pairs"], ["received", COUNT[3], "nil", 3, "next"])
+    r(["call", COUNT[1], PTR, "next"], ["read", 3, "pairHead", 3])
+    r(["call", COUNT[2], "nil", PTR, "next"], ["read", 4, "pairHead", 4])
+    r(["call", COUNT[2], VAL, PTR, "next"], ["indexed", 3, 4, "afterKey", 4])
+    r(["sameValue", "matched", VAL, ENV, VAL, "afterKey"], ["scanPair", 4])
+    r(["seekEntry", "nil", VAL, "afterKey", PTR], ["raise", "nil"])
+    r(["pairHead", "table", ENV, INT], ["scanPair", 3])
+    r(["scanPair", "nil", PTR], ["received", COUNT[1], "nil"])
+    r(["scanPair", PTR], ["read", 2, "pairCell"])
+    r(["pairCell", VAL, "metaSlot", ENV], ["scanPair", 4])
+    r(["pairCell", "nil", [*VAL, *NAMES, *FIELDS], ENV], ["scanPair", 4])
+    r(["pairCell", VAL, list(KEY_STRINGS), ENV], ["pairCell", 2, (3, KEY_STRINGS), 4])
+    r(
+        ["pairCell", VAL, VAL, ENV, PTR],
+        ["indexed", 3, "?", "liveCell", 4, 5, (5, bus)],
+        after=get,
+    )
+    r(
+        ["sameValue", "matched", VAL, ENV, VAL, "liveCell", ENV, PTR],
+        ["compare", "?", "?2", "sameEntry", 3, (4, bus), 5, 7, (7, bus), 8],
+        after=[*get, promote("?2"), *get],
+    )
+    r(["sameValue", "sameEntry", VAL, VAL, ENV, PTR], ["received", COUNT[2], 3, 4])
+    r(["different", "sameEntry", VAL, VAL, ENV, PTR], ["scanPair", 5, 6])

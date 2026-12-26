@@ -59,6 +59,7 @@ BUILTINS = [
     "assert",
     "table.insert",
     "table.remove",
+    "table.move",
     "table.unpack",
     "table.pack",
     "table.concat",
@@ -101,6 +102,8 @@ BUILTINS = [
     "utf8.len",
     "utf8.codepoint",
     "ipairs",
+    "pairs",
+    "next",
     "math.type",
     "math.tointeger",
 ]
@@ -165,6 +168,12 @@ PROPERTIES = [
     "guides",
 ]
 FIELDS += PROPERTIES
+# Keep one spelling for every interned identifier. Dynamic table keys
+# use ordinary string equality and the same byte reader as literals.
+IDENTIFIERS = ["key." + n for n in NAMES]
+SPELLINGS = ["spell." + n for n in IDENTIFIERS]
+LETTERS = [BYTES[ord(c)] for c in ascii_letters + "_" + digits] + ["close"]
+PRESERVED = ["spelling." + g for g in LETTERS]
 STYLES += ["brand", "inverse", "badge"]
 COLORS += ["ink", "border", "accent", "graphite", "silver", "mutedPaint"]
 WORDS = (
@@ -560,6 +569,29 @@ def lex(a):
         | {raw[c]: v for c, v in SYMS.items()}
         | rename(nums, NUM[:10])
     )
+    # Spelling cannot be observed without iteration or computed keys.
+    # Discard the private copies in that case, before the two cursor walks.
+    dynamic = ["ls", "pairs", "next", "rawget", "rawset", "setmetatable"]
+    saved = SPELLINGS + PRESERVED
+    once(
+        [
+            (["boot", dynamic], []),
+            (["boot"], [(0, sub("boot", "trimSpelling"))]),
+        ],
+        visible=["boot", *dynamic],
+    )
+    once(
+        [
+            (
+                [saved],
+                [(0, sub(saved, "omitSpelling"))],
+                [["trimSpelling", "omitSpelling"]],
+                [],
+            )
+        ],
+        visible=[*saved, "trimSpelling", "omitSpelling"],
+    )
+    change({"trimSpelling": "boot", "omitSpelling": []} | rename(PRESERVED, LETTERS))
     # Remaining hex numerals did not fit the small direct representation.
     # Regroup bits into six base-64 digits without rounding.
     bits = bank("bit", 2)
@@ -609,9 +641,10 @@ def lex(a):
                 ("colon", ["rp"], ["self"]),
                 ("colon", [], ["self", "comma"]),
             ]
-        ]
+        ],
+        visible=TOKENS,
     )
-    a.join({("function", n, "lp"): "namedFunction" + n for n in names})
+    a.join({("function", n, "lp"): "namedFunction" + n for n in names}, visible=TOKENS)
     change({"namedFunction" + n: [n, "eq", "function", "lp"] for n in names})
     number(a, "function", FUN)
     # An elseif is a nested if in the previous else scope. Delay its
@@ -721,7 +754,12 @@ def intern(a, alphabet):
         )
         tests.append(([c], [(0, compare)]))
     compare = a.context(tests)
-    own = a.change({g: s for row in ref for g, s in zip(row, same)})
+    # The representative retains its characters in a private projection.
+    # Only the duplicates go through the reverse deletion pass.
+    saved = PRESERVED
+    own = a.change(
+        {g: s for row in ref for g, s in zip(row, saved)} | dict.fromkeys(ref[-1][:-1], "bad")
+    )
     check = a.context(
         [([same], [(0, a.change(rename(same, valid)))], [[root, other, *valid[:-1]]], [])]
     )
@@ -746,8 +784,14 @@ def intern(a, alphabet):
     )
     erase = a.lookup(8, [rev])
     trim = a.change({"drop": [], valid[-1]: [], root: "bad"})
-    for n in NAMES:
-        assign = a.context([([[root, other]], [(0, a.change({root: n, other: n}))], [], ["drop"])])
+    for n, key in zip(NAMES, IDENTIFIERS):
+        apply_name = a.change({root: [n, "spell." + key], other: n})
+        assign = a.context(
+            [
+                ([root], [(0, apply_name)]),
+                ([other], [(0, apply_name)], [], ["drop"]),
+            ]
+        )
         for k in [select, order, compare, own, check, erase, assign, trim, reset]:
             a.passes.append(len(a.entries))
             a.entries.append(a.entries[k])

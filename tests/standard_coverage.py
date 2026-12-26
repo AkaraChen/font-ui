@@ -36,6 +36,71 @@ RANGES = [
     ),
     ("language", "bitwise", 54, 54, 1, "logical shift from the sign bit", [(8, 8), (54, 54)]),
     ("language", "bitwise", 55, 58, 1, "shift by integer width", [(8, 8), (55, 58)]),
+    (
+        "library",
+        "sort",
+        70,
+        73,
+        2,
+        "unpack one return and adjust arity",
+        [(47, 47), (52, 52), (70, 73)],
+    ),
+    *(
+        (
+            "library",
+            "sort",
+            first,
+            last,
+            count,
+            topic,
+            [(139, 142), *([] if first == 144 else [(144, 144)]), (first, last)],
+        )
+        for first, last, count, topic in [
+            (144, 145, 8, "move with overlap"),
+            (148, 149, 10, "move with one overlapping key"),
+            (152, 154, 10, "move to an explicit alias"),
+            (156, 157, 6, "move towards the start"),
+            (159, 161, 7, "move into a separate table"),
+            (163, 165, 1, "empty move returns its destination"),
+            (167, 168, 6, "move over absent keys"),
+        ]
+    ),
+    *(
+        (
+            "library",
+            "nextvar",
+            n,
+            n,
+            (n - 436) * 2,
+            "next and pairs over mixed keys",
+            [(433, 438), (n, n)],
+        )
+        for n in range(440, 445)
+    ),
+    ("library", "nextvar", 708, 709, 2, "next on an empty table"),
+    ("library", "nextvar", 711, 711, 0, "empty iteration skips error"),
+    ("language", "nextvar", 712, 712, 0, "empty ascending range"),
+    ("language", "nextvar", 713, 713, 0, "empty descending range"),
+    ("language", "nextvar", 715, 715, 2, "descending singleton"),
+    (
+        "language",
+        "nextvar",
+        721,
+        721,
+        1,
+        "explicit positive step",
+        [(719, 719), (721, 721)],
+    ),
+    (
+        "language",
+        "nextvar",
+        746,
+        746,
+        1,
+        "convert numeric strings for a negative stride",
+    ),
+    ("language", "nextvar", 714, 714, 2, "singleton range"),
+    ("library", "nextvar", 891, 895, 1, "pairs returns an iterator, state and control"),
     ("library", "sort", 124, 125, 1, "pack zero values", [(52, 52), (124, 125)]),
     ("library", "sort", 130, 131, 1, "pack trailing nils", [(52, 52), (130, 131)]),
     ("library", "utf8", 108, 123, 9, "invalid continuation bytes and first bad byte offset"),
@@ -276,6 +341,23 @@ def observe():
             excerpt("constructs", first, last),
             0,
             "captured or to-be-closed binding is immutable",
+        )
+    for n in (738, 741):
+        line = excerpt("nextvar", n, n)
+        i = line.index(b'load "') + 6
+        j = line.index(b'"', i)
+        probe(
+            "nextvar",
+            n,
+            {
+                "category": "reject",
+                "lines": [n, n],
+                "byte_range_in_line": [i, j],
+                "diagnostics": ["syntax.error.const"],
+            },
+            line[i:j],
+            0,
+            "loop control variable is immutable",
         )
     for n in range(197, 205):
         line = excerpt("locals", n, n)

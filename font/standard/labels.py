@@ -18,7 +18,8 @@ def resolve(a, names, tokens, once, change, sub):
     last = bank("lastLabel", len(names))
     a.join(
         {("colon", "colon", n, "colon", "colon"): label for n, label in zip(names, LABELS)}
-        | {("goto", n): jump for n, jump in zip(names, branch)}
+        | {("goto", n): jump for n, jump in zip(names, branch)},
+        visible=tokens,
     )
     # A label at the end of a block lies outside the intervening
     # declarations. Empty statements and further labels don't change this.

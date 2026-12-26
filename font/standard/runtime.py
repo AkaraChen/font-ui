@@ -16,6 +16,7 @@ from lex import (
     FI,
     FIELDS,
     FUN,
+    IDENTIFIERS,
     IF,
     INTEGERS,
     KEY,
@@ -72,8 +73,20 @@ NAMES = [
     "self",
     "n",
     "varargsRef",
+    "iterationValue",
 ]
-STRING = [*SINGLE, "emptyString", *TYPES, *LIT, *STYLES, *COLORS, "luaVersion"]
+KEY_STRINGS = dict(zip(NAMES, IDENTIFIERS))
+KEY_STRINGS.update({k: "key." + k for k in [*NAMES, *FIELDS] if k not in KEY_STRINGS})
+STRING = [
+    *KEY_STRINGS.values(),
+    *SINGLE,
+    "emptyString",
+    *TYPES,
+    *LIT,
+    *STYLES,
+    *COLORS,
+    "luaVersion",
+]
 VAL = [*PTR, *CONSTANTS, *STRING, *SIGNED, *BUILTINS, "mainThread"]
 FALSY = ["false", "nil"]
 TRUTHY = [v for v in VAL if v not in FALSY]
@@ -266,7 +279,16 @@ def runtime(m):
     def register(prefix, items):
         # A value produced and consumed in the very same rule can go
         # directly on the bus. No extra glyph bank or register scan.
-        if prefix in {"target", "result", "parent", "limit", "subject", "otherPtr"}:
+        if prefix in {
+            "target",
+            "result",
+            "parent",
+            "limit",
+            "subject",
+            "otherPtr",
+            "lookupKey",
+            "orderLimb",
+        }:
             return {v: "bus." + v for v in items}, [copy, drop]
         marks = [prefix + "." + v for v in items]
         m.hide(marks)
@@ -354,6 +376,8 @@ def runtime(m):
         "otherType",
         "array",
         "entry",
+        "pairHead",
+        "pairCell",
         "writeHead",
         "sizeOf",
         "numericType",
@@ -531,7 +555,7 @@ def runtime(m):
     r(["ignore", VAL], ["stmt"])
     look(["statement", NAMES], ["assign", 2], [take])
     r(["assign", "colon", NAMES], ["load", 3, "ignore"])
-    r(["assign", "lp", NAMES], ["load", 3, "ignore"])
+    r(["assign", ["lp", "lb", *STRING], NAMES], ["load", 3, "ignore"])
     r(["assign", "eq", NAMES], ["expr", "set", 3], [take])
     r(["statement", "return"], ["expr", "ret"], [take])
     r(["statement", END], ["discard", "?", "nil"], after=[remove, pop, *getenv])
@@ -601,9 +625,12 @@ def runtime(m):
 
     variadic(m, look, take, args, getarg, getenv, [copy, drop])
 
-    unpack(m, target, get_target)
+    unpack(m, register, promote)
     from runs import runs
-    from tables import concatenate, shift_sequence
+    from tables import concatenate, enumerate_table, range_move, shift_sequence
+
+    enumerate_table(m, register, promote)
+    range_move(m, register, promote)
 
     runs(m, register, promote)
     shift_sequence(m, register, promote)
