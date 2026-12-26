@@ -183,7 +183,11 @@ async function exercise(width, dpr) {
     }, value)
     await wait(name, 1, fail, start)
   }
-  const fontResponse = await observePageFont(page, url + 'Standard.ttf', disk('Standard.ttf').length)
+  // Follow the same versioned request as the boot script. Keep the CDP
+  // observer scoped to that exact URL, including its content version.
+  const fontPath = disk('index.html').toString().match(/\.\/Standard\.ttf\?v=[0-9a-f]{16}/)
+  assert.ok(fontPath, 'Missing versioned font request in built document')
+  const fontResponse = await observePageFont(page, new URL(fontPath[0], url).href, disk('Standard.ttf').length)
   await page.goto(url)
   await wait('initial')
   report.loading = await page.evaluate(() => window.loading)
