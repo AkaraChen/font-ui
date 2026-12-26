@@ -28,6 +28,10 @@ jobs:
           npx playwright install --with-deps chromium
           node tests/standard-dashboard.mjs
           python tests/standard-dashboard-native.py
+      - name: Check boot, failure recovery, slow delivery and reloads
+        run: |
+          python standard/dashboard/serve.py &
+          node tests/standard-dashboard-startup.mjs http://127.0.0.1:8192/
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -35,4 +39,36 @@ jobs:
           path: |
             dist/standard-dashboard/
             test-results/standard-dashboard/
+          retention-days: 7
+  mac-paint:
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Capture actual pixels at 1447 CSS pixels and DPR 2
+        run: |
+          python -m pip install -r requirements.txt
+          bash standard/dashboard/build.sh
+          npm ci
+          npx playwright install chromium webkit firefox
+          node tests/standard-dashboard-probe.mjs
+          ENGINE=chromium,chrome,software,firefox node tests/standard-dashboard-paint.mjs
+          ENGINE=chromium MOBILE=1 SHOTS=test-results/paint/mobile node tests/standard-dashboard-paint.mjs
+      - name: Check WebKit startup and isolated revenue card on macOS
+        run: |
+          python standard/dashboard/serve.py &
+          node tests/standard-dashboard-webkit.mjs http://127.0.0.1:8192/
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mac-paint
+          path: test-results/paint/
           retention-days: 7

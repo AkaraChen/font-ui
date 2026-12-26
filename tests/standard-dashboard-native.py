@@ -23,6 +23,7 @@ def run(text, face=font):
 summary = {"harfbuzz": hb.version_string(), "sha256": sha(FONT)}
 seen = set()
 evidence = []
+latin = 0
 for r in actual["probes"] + actual["queries"]:
     cell, fuel = ("\u01b2", "\u01b0") if "source" in r else ("\ue811", "\ue813")
     text = cell * r["cells"] + r["input"] + fuel * r["fuel"]
@@ -40,6 +41,23 @@ for r in actual["probes"] + actual["queries"]:
     widths = [129, *(1 + v for v in r["marks"]), 130]
     assert result == list(enumerate(widths)), r["input"]
     evidence.append({"input": sha(text.encode()), "clusters": result})
+    if "source" in r:
+        # A word-segmenting engine needs the alternate cmap and a shorter
+        # run. Verify each partial read, including the growth boundaries.
+        source, events = r["input"].split("\u0100")
+        encoded = "".join(chr(ord(c) + 512) if " " <= c <= "~" else c for c in source)
+        size = 64
+        while True:
+            partial = cell * size + encoded + "\u0100" + events + fuel * 256
+            actual_cells = [
+                (g.cluster, p.x_advance / 16) for g, p in run(partial) if p.x_advance
+            ]
+            assert actual_cells == result[:size], (size, source)
+            if size >= len(result):
+                break
+            size *= 2
+        latin += 1
+summary["latinRuns"] = latin
 summary["completeRuns"] = len(evidence)
 summary["rejectedRuns"] = len(seen) - len(evidence)
 assert summary["rejectedRuns"] == 1
