@@ -4,7 +4,7 @@
 
 [#1337 的原应用](../tests/standard-1337.lua)按原字节保留。使用同一份字体，原应用依次触摸 ABA 得到 Stars 2 和 Votes 5。另有第三次渲染 A、独立第三个键 C、重复注册同一键的反例。
 
-这是独立的、有界的 Lua 子集。[旧 Button 字体](direct.md)、[官方文件实验](font-suite.md)和 [Dashboard](wasm-shaper.md) 的构建与入口不变。
+这是有界的 Lua 子集。和 [标准 Dashboard](standard-dashboard.md) 共享一个 TTF。[旧 Button 字体](direct.md)、[官方文件实验](font-suite.md)和 [Wasm Dashboard](wasm-shaper.md) 分开保留。
 
 ## 本地复现
 
@@ -28,9 +28,13 @@ python3 tests/standard.py
 python3 tests/standard_chunks.py
 python3 tests/standard_coverage.py
 python3 tests/standard_inventory.py --workers 2
+SKIP_FONT=1 bash standard/dashboard/build.sh
+cmp dist/standard/Standard.ttf dist/standard-dashboard/Standard.ttf
+python3 tests/standard-dashboard.py
 npm ci
 npx playwright install chromium
 node tests/standard.mjs
+node tests/standard-dashboard.mjs
 ```
 
 [浏览器测试](../tests/standard.mjs)也可传入以斜杠结尾的静态预览 URL。它核对所有响应与本地文件，检查主线程和 Worker 的 WebAssembly 都为 undefined，加载后断网，再触摸、粘贴、旋转式改变宽度，记录测量和原生送字，比较独立字形。结果在 test-results/standard。CI 中 [Standard OpenType](../.github/workflows/standard.yml) 的通过条件包括复现官方入口的已知中断。
@@ -57,6 +61,22 @@ node tests/standard.mjs
 ## 验证边界
 
 - 当前调度为 192 × 128 次栈改写。896 个三元组地址，96 个普通标识符槽，每个至多 16 个字符，32 个函数位置，11 层保存的调用者，6 个实参，192 个普通字符串槽。堆没有回收器。写入新表项、循环变量和闭包都会占用地址。递归、长循环或长输入可能先耗尽排版预算。普通 GSUB 的表头和子表偏移量是 16 位，生成器使用共享表头、ClassDef、分割的替换表以及 ExtensionSubst。
-- 已覆盖条件、短路、嵌套块、局部绑定、函数、可变参数、部分多返回、循环、部分标签跳转、表、部分元表及协程行为。字符串按字节比较，包括单独构造的字符串、拼接树和 NUL。测试通道对无效 UTF-8 的原文字节使用 byte-cmap。浏览器输入仍为可打印 ASCII 及空白，单字符事件键限大小写字母和数字。属性顺序、Row、Column、Text、Space、Action、7 位 out 序列和 text_output 输出阶段保持兼容。
-- 直接数值主要覆盖 −1279 至 1279 的整数及部分三位小数。缺少完整 64 位整数、浮点、类型转换、字符串模式、动态装载、元方法分派、协程栈与多个标准库。字段名和字符串键尚未完整统一。词法、语法诊断及作用域检查均有边界。独立环境没有文件系统、进程、随机熵源、调试运行时或 Lua 测试专用 C 接口。每个涉及这些依赖的文件仍单独检查。
+- 已覆盖条件、短路、嵌套块、局部绑定、函数、可变参数、部分多返回、循环、部分标签跳转、表、部分元表及协程行为。字符串按字节比较，包括单独构造的字符串、拼接树和 NUL。测试通道把非 ASCII 原文逐字节映射到 cmap，保留多字节 UTF-8 字符在 Lua 字符串中的长度与偏移，传输后缀单独按码点映射。纯 ASCII 入口使用原始 UTF-8 缓冲区。浏览器输入仍为可打印 ASCII 及空白，单字符事件键限大小写字母和数字。属性顺序、Row、Column、Text、Space、Action、7 位 out 序列和 text_output 输出阶段保持兼容。
+- 直接数值主要覆盖 −1279 至 1279 的整数及部分三位小数。十六进制和移位另有 11 个六位分组保存 64 位掩码。数值文本、分数、科学计数法、UTF-8、二进制字符串等仅覆盖部分操作。缺少完整 64 位算术、IEEE 浮点、类型转换、字符串模式、动态装载、元方法分派、协程栈与多个标准库。字段名和字符串键尚未完整统一。词法、语法诊断及作用域检查均有边界。独立环境没有文件系统、进程、随机熵源、调试运行时或 Lua 测试专用 C 接口。每个涉及这些依赖的文件仍单独检查。
 - 通过条件为同一字体产生真实断言或输出。没有外部解释器、应用专属字形或 WebAssembly 回退。单次排版无法完成超大生成程序，例如 `big.lua` 中含 26 万余项的动态装载测试。
+
+
+## 资源实验
+
+[压力测试](../tests/standard_limits.py)单列每组原文摘要、补位、字形栈摘要、分配游标、首个未读标记和耗时。默认用页面的字体。第二条构建命令只改变静态调度次数，输出到另一目录，不替换页面 TTF。运行前按上文解包官方档案。
+
+```sh
+python3 tests/standard_limits.py --output limits-current.json
+PYTHONPATH=font/standard python3 -c 'from build import build, Path; build(passes=384, out=Path("dist/long"))'
+python3 tests/standard_limits.py --font dist/long/Standard.ttf --output limits-long.json
+```
+
+- 同一字符串按连续正整数键写入时，[表项压缩](../font/standard/runs.py)保留前缀的值和末端下标。不同写入会在原有前缀前增加覆盖记录。带分隔符的重复串先保存次数和单元。追加的尾串与分隔符逐字节相同才能折叠。等次数的正重复串只需比较原单元，不同次数回到完整字节比较。覆盖、别名、内容、尾串和不同周期都有对照。
+- 增加查找次数不保证完成排版。HarfBuzz 的操作上限也随输入长度变化。原文区间优先无补位，遇到 MemoryError 才逐级增加中性传输补位，记录在 `budget_failures`。原版 all.lua 和整档检查一律没有传输后缀。浏览器回放和部分锁定的独立对照固定使用 8192 个补位。不同配置的结果不能相加。
+- [协程](../font/standard/threads.py)在挂起时把支持的表达式和块状态逐项写入堆，保存执行位置与环境。恢复时重建栈并保留多值中的 nil。仅支持有界的延续状态。跨多重函数调用挂起、通用错误展开、资源关闭与调试接口均未得到完整验证。
+- [二进制格式](../font/standard/binary.py)使用 8 位字节、小端、4 字节 C int、8 字节 long、Lua 整数和数字。packsize 能逐项读取部分类型、长度与对齐。pack 和 unpack 目前支持单个原生整数字段，覆盖符号扩展、溢出和下一字节位置。混合端序、多字段编解码、浮点打包等还不完整。

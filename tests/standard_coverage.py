@@ -16,6 +16,26 @@ from standard import FONT, ROOT, dump, sha, shape, wire
 # exactly that many successful calls. Additional ranges deliberately cover
 # families that the current machine cannot finish. No driver rewriting.
 RANGES = [
+    ("library", "tpack", 24, 25, 1, "native field sizes", [(4, 6), (13, 20), (24, 25)]),
+    *(
+        ("library", "tpack", n, n, 1, "integer pack/unpack boundaries", [(4, 6), (n, n)])
+        for n in (45, 46, 47, 49, 50, 51, 53, 54, 55)
+    ),
+    *(
+        ("library", "tpack", n, n, 1, "field width and alignment", [(5, 5), (n, n)])
+        for n in (224, 227, 270, 276, 278, 280, 282, 284)
+    ),
+    (
+        "language",
+        "bitwise",
+        22,
+        22,
+        1,
+        "complement after logical right shift",
+        [(16, 16), (19, 19), (22, 22)],
+    ),
+    ("language", "bitwise", 54, 54, 1, "logical shift from the sign bit", [(8, 8), (54, 54)]),
+    ("language", "bitwise", 55, 58, 1, "shift by integer width", [(8, 8), (55, 58)]),
     ("library", "sort", 124, 125, 1, "pack zero values", [(52, 52), (124, 125)]),
     ("library", "sort", 130, 131, 1, "pack trailing nils", [(52, 52), (130, 131)]),
     ("library", "utf8", 108, 123, 9, "invalid continuation bytes and first bad byte offset"),

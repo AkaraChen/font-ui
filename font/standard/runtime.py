@@ -275,9 +275,12 @@ def runtime(m):
             [
                 (["H", *[marks] * i], [(i, send)])
                 for i in range(
-                    {"arg": len(COUNT) - 1, "caller": len(DEPTH), "active": len(DEPTH)}.get(
-                        prefix, 1
-                    ),
+                    {
+                        "packedByte": 8,
+                        "arg": len(COUNT) - 1,
+                        "caller": len(DEPTH),
+                        "active": len(DEPTH),
+                    }.get(prefix, 1),
                     0,
                     -1,
                 )
@@ -435,6 +438,7 @@ def runtime(m):
         "collectRest",
         "collectPack",
         "packFields",
+        "packedString",
         "collectList",
         "converted",
         "foldText",
@@ -583,10 +587,12 @@ def runtime(m):
         r(["atom", f], ["capture", "?", f], after=[remove, j, *getenv])
     r(["capture", ENV, FUN], [(2, env), "new", "closure", 2, 3, "got"])
     from arithmetic import numbers
+    from binary import integers
     from coercion import conversions
     from loops import loops
     from words32 import wide
 
+    integers(m, register)
     conversions(m, register)
     wide(m, look, take, register, promote)
     numbers(m, take, register, look, promote)

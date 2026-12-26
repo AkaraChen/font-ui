@@ -82,6 +82,25 @@ def bitops(m, register):
         ["bits", *[D] * 10, D[:16], "invertBits"],
         ["packLong", *((i, inv) for i in range(2, 12)), (12, rename(D[:16], D[:16][::-1]))],
     )
+    # Propagate the carry of two's-complement negation through the
+    # trailing zero sextets, then invert all more significant bits.
+    r(
+        ["negNumber", "wideNumber", PTR, PTR],
+        ["unpackWord", 3, 4, "lowerRead", *[Z] * 5, "negativeBits"],
+    )
+    r(
+        ["negNumber", "longBits", numbers, numbers],
+        ["expandHalf", 3, "upperRead", 4, "negativeBits"],
+    )
+    for i in range(11):
+        first = D[1:16] if i == 10 else D[1:]
+        invert = [(j, inv) for j in range(3 + i, 12)]
+        if i < 10:
+            invert.append((12, rename(D, D[::-1]) | dict(zip(D[:16], D[:16][::-1]))))
+        r(
+            ["bits", *[Z] * i, first, *[D] * (10 - i), "negativeBits"],
+            ["packLong", *[Z] * i, (2 + i, rename(first, first[::-1])), *invert],
+        )
     # Stream each pair through the same low-bit ALU as ordinary integers.
     ops = ["bitAnd", "bitOr", "bitXor"]
     rhs, operand = register("bitOperand", D)

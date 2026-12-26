@@ -9,6 +9,7 @@ import uharfbuzz as hb
 from standard import ALL, FONT, ROOT, dump, sha, shape, wire
 
 FILES = {
+    "tpack": "43984831af8269b9f9c1be90d39880863b395e835bf094e5dc5be2025674a246",
     "sort": "283f72b600acda62016689c92a694f2b91c1fc49dbcba377a9a5ed78b2784dc3",
     "pm": "f1413157b8dc0979f9cda8b2551cc9a953a719e5b14d2b84f375462e56355dc5",
     "closure": "d03b641a7a7c4cb395762321200532f786e1554395e8499838e702b56d21880a",
@@ -345,6 +346,25 @@ def matrix():
         fuel=8192,
     )
     check("pack-table-negative", "assert(table.pack(nil,5,nil).n==2)", 0, status=FAILED, fuel=8192)
+    check("binary-order", r'assert(string.pack("H",0x4567)=="\x67\x45")', 1, fuel=8192)
+    check(
+        "wrong-binary", r'assert(string.pack("H",0x4567)=="\x45\x67")', 0, status=FAILED, fuel=8192
+    )
+    check(
+        "binary-index",
+        r'local x,n=string.unpack("h","\xff\x7f!") assert(x==0x7fff and n==3)',
+        1,
+        fuel=8192,
+    )
+    check("binary-overflow", 'assert(not pcall(string.pack,"B",256))', 1, fuel=8192)
+    check("binary-negative", r'assert(string.pack("h",-0x8000)=="\0\x80")', 1, fuel=8192)
+    check(
+        "binary-sizes",
+        'assert(string.packsize("!8 bhd")==16 and string.packsize("c5I")==9)',
+        1,
+        fuel=8192,
+    )
+    check("wrong-alignment", 'assert(string.packsize("!8 bhd")==14)', 0, status=FAILED, fuel=8192)
     check("dot-colon", "local t={x=3} function t:get() return self.x end assert(t:get()==3)", 1)
     check("named-varargs", "local function v(...t) return t end assert(v(nil,nil).n==2)", 1)
     check(
