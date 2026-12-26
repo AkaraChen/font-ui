@@ -173,6 +173,8 @@ def output(m, proj, copy, drop, register, promote):
             [(2, {g: [char(c) for c in spelling] for g, spelling in zip(items, spellings)})],
         )
     # A separate cursor walks the literal's glyphs in the original code.
+    r(["print", "preloadOrigin"], [char(c) for c in ":preload:"])
+    r(["print", "packageConfig"], [text[BYTES[b]] for b in b"/\n;\n?\n!\n-\n"])
     r(["print", "utf8Pattern"], [text[BYTES[b]] for b in b"[\x00-\x7f\xc2-\xfd][\x80-\xbf]*"])
     static = {
         g: [char(c) for c in name.removeprefix("name.")]

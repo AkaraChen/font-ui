@@ -30,7 +30,6 @@ OPEN_RANGES = [
         [(8, 8), (77, 89)],
     ),
     ("language", "goto", 463, 474, 4, "run-time errors on global redefinition via load"),
-    ("library", "attrib", 316, 332, 4, "preload registry, extra results and module environment"),
     (
         "language",
         "closure",
@@ -650,6 +649,8 @@ RANGES = [
     ),
     # These continuous prefixes preserve declarations and repeated tests
     # already checked in isolation. Counts refer to assertion executions.
+    ("library", "attrib", 316, 332, 4, "preload registry, extra results and module environment"),
+    ("library", "attrib", 13, 18, 5, "package search fields, registry types and configuration"),
     ("library", "attrib", 4, 11, 4, "preloaded library identity", [(4, 8), (11, 11)]),
     ("library", "bwcoercion", 1, 78, 0, "complete string metatable installer (no assertions)"),
     (

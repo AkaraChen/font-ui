@@ -5,10 +5,11 @@ across calls, even if a local variable hides the global library name.
 """
 
 from lex import LIBRARIES, MEMBERS, METHODS, NUM, SPELL, TOKENS
-from runtime import COUNT, ENV, KEY_STRINGS, PTR, STRING, VAL
+from machine import reorder
+from runtime import COUNT, DATA, ENV, FALSY, KEY_STRINGS, PTR, RESULTS, STRING, VAL
 
 
-def modules(m, register):
+def modules(m, register, promote):
     r = m.rule
     names = {SPELL[s]: s for s in LIBRARIES}
     r(["defaultValue", list(names)], ["library", 2])
@@ -16,16 +17,108 @@ def modules(m, register):
     ref, fetch = register("target", [*VAL])
     # The argument can be calculated at run time, so use the same byte
     # comparator as ==. Keep it until a module name has matched.
-    r(["call", COUNT[1], text, "require"], ["requireFrom", 3, *names])
+    # Until package.loaded is observable, the registry has only the
+    # initially opened libraries. Once exposed, every require consults
+    # its actual (possibly modified) table, including for built-ins.
+    package, preload, loaded = (SPELL[name] for name in ("package", "preload", "loaded"))
+    move = reorder(m, *register("target", DATA), promote)
+    exposed = m.projection(
+        [
+            (
+                ["H", "slot." + loaded, "requestModule"],
+                [(2, m.a.change({"requestModule": "requestCached"}))],
+            )
+        ]
+    )
+    r(["call", COUNT[1], text, "require"], ["requestModule", 3], after=[exposed])
+    r(["requestModule", text], ["requireFrom", 2, *names, "_G"])
+    names_and_root = [*names, "_G"]
     r(
-        ["requireFrom", text, list(names)],
-        ["compare", 2, "?", "testedModule", 2, 3, (3, {k: ref[KEY_STRINGS[k]] for k in names})],
+        ["requireFrom", text, names_and_root],
+        [
+            "compare",
+            2,
+            "?",
+            "testedModule",
+            2,
+            3,
+            (3, {k: ref[KEY_STRINGS[k]] for k in names_and_root}),
+        ],
         after=fetch,
     )
     for i, name in enumerate(names):
-        r(["sameValue", "testedModule", text, name, *list(names)[i + 1 :]], ["library", name])
-    r(["different", "testedModule", text, list(names)], ["requireFrom", 3])
+        r(["sameValue", "testedModule", text, name, *names_and_root[i + 1 :]], ["library", name])
+    r(["different", "testedModule", text, names_and_root], ["requireFrom", 3])
+    r(["sameValue", "testedModule", text, "_G"], ["find", "nil", "load", "_ENV"])
     r(["requireFrom", text], ["unsupported.module", 2])
+
+    # The registry owns both tables, even if Lua assigns a new value to
+    # package or to one of its fields. There is no filesystem searcher.
+    r(["cached", "?", preload], ["moduleList", "nil", preload])
+    r(["cached", "?", loaded], ["find", "nil", "load", "_ENV", "loadedRoot"])
+    r(
+        ["got", PTR, "loadedRoot"],
+        [
+            "new",
+            2,
+            "_G",
+            "nil",
+            "moduleList",
+            *[v for key in names for v in ("openModule", key)],
+            loaded,
+        ],
+    )
+    for key in names:
+        r(["moduleList", ENV, "openModule", key], ["new", "libraryField", key, 2, "moduleList"])
+    r(["cached", "?", package], ["library", preload, "initPackage"])
+    r(["got", PTR, "initPackage"], ["new", 2, preload, "nil", "packageHead"])
+    r(["packageHead", PTR], ["library", loaded, "packageLoaded", 2])
+    r(["got", PTR, "packageLoaded", PTR], ["new", 2, loaded, 4, "packagePaths"])
+    r(
+        ["packagePaths", PTR],
+        [
+            "moduleList",
+            2,
+            "emptyString",
+            SPELL["path"],
+            "emptyString",
+            SPELL["cpath"],
+            "packageConfig",
+            SPELL["config"],
+            "finishPackage",
+        ],
+    )
+    for value, key in [
+        ("emptyString", "path"),
+        ("emptyString", "cpath"),
+        ("packageConfig", "config"),
+    ]:
+        r(["moduleList", ENV, value, SPELL[key]], ["new", value, SPELL[key], 2, "moduleList"])
+    r(["moduleList", PTR, "finishPackage"], ["new", "table", 2, NUM[0], "moduleReady", package])
+
+    r(["requestCached", text], ["library", loaded, "loadedName", 2])
+    move(["got", PTR, "loadedName", text], ["indexed", 4, 2, "loadedValue", 4, 2])
+    r(["got", FALSY, "loadedValue", text, PTR], ["library", preload, "loaderTable", 4, 5])
+    r(["got", VAL, "loadedValue", text, PTR], ["got", 2])
+    move(["got", PTR, "loaderTable", text, PTR], ["indexed", 4, 2, "loader", 4, 5])
+    r(["got", "nil", "loader", text, PTR], ["unsupported.module", 4])
+    move(
+        ["got", VAL, "loader", text, PTR],
+        ["call", COUNT[2], "preloadOrigin", 4, 2, "loaderResult", 4, 5],
+    )
+    for i, count in enumerate(RESULTS):
+        r(
+            ["received", count, *([VAL] * i), "loaderResult"],
+            ["got", i + 2 if i else "nil", "loaderResult"],
+        )
+    r(["raise", VAL, "loaderResult", text, PTR], ["raise", 2])
+    move(["got", "nil", "loaderResult", text, PTR], ["indexed", 4, 5, "loaderFallback", 4, 5])
+    r(["got", "nil", "loaderFallback", text, PTR], ["got", "true", "loaderResult", 4, 5])
+    r(["got", VAL, "loaderFallback", text, PTR], ["received", COUNT[2], "preloadOrigin", 2])
+    move(
+        ["got", VAL, "loaderResult", text, PTR],
+        ["writeIndex", 2, 4, 5, "received", COUNT[2], "preloadOrigin", 2],
+    )
 
     # Ordinary tables own individual metatables. For all other Lua
     # types, including heap-backed numbers and ropes, the type selects
@@ -78,7 +171,7 @@ def modules(m, register):
     r(["got", "nil", "bitMethod", VAL, VAL], ["raise", "nil"])
     r(["got", PTR, "initStringMeta"], ["new", 2, "__index", "nil", "moduleList", meta])
 
-    slots = [*names, *basic]
+    slots = [*names, *basic, preload, loaded]
     stored = {p: "library." + p for p in ENV}
     m.hide(list(stored.values()))
     send = m.a.change({v: [v, ref[p]] for p, v in stored.items()})
@@ -104,7 +197,7 @@ def modules(m, register):
             r(["cached", "?", slot], ["library", SPELL["string"], "initStringMeta"])
         elif slot in basic:
             r(["cached", "?", slot], ["got", "nil"])
-        else:
+        elif slot not in (package, preload, loaded):
             fields = []
             for fn in MEMBERS:
                 lib, field = fn.split(".")

@@ -93,6 +93,8 @@ STRING = [
     *STYLES,
     *COLORS,
     "luaVersion",
+    "preloadOrigin",
+    "packageConfig",
     "utf8Pattern",
 ]
 SPECIAL = ["positiveInfinity", "negativeInfinity", "notANumber"]
@@ -117,6 +119,8 @@ DATA = [
     *FIELDS,
     "metaSlot",
     "globalRef",
+    "baseSlot",
+    "libraryField",
     "iterFirst",
     "iterNext",
     "closure",
@@ -539,7 +543,11 @@ def runtime(m):
         "endPart",
         "globals",
         "globalList",
+        "globalMessage",
+        "globalError",
         "moduleList",
+        "packageHead",
+        "packagePaths",
         "moduleReady",
         "freeze",
         "parkFrame",
@@ -574,7 +582,7 @@ def runtime(m):
     # pointer. The call site supplies independent parameter/local cells.
     from tables import assignment_continuations
 
-    assignment_continuations(m, COUNT)
+    assignment_continuations(m, COUNT, look, register, promote)
     r(["stmt", "moreGlobals"], ["globalResults"])
     look(["stmt"], ["statement"])
     from labels import JUMPS, LABELS
@@ -594,7 +602,7 @@ def runtime(m):
     r(["statement", "eof", "main"], ["chunk.done"])
     r(["statement", IF], ["expr", "test", 2], [take])
     # File chunks may declare a default policy and explicit writable
-    # globals. This experiment starts with an empty global name space.
+    # globals. A declaration without an initializer only creates an alias.
     look(["statement", "global"], ["globalDecl"], [take])
     r(["globalDecl", "mul"], ["stmt"], [take])
     r(["globalDecl", SPELL["none"]], ["stmt"], [take])
@@ -621,9 +629,43 @@ def runtime(m):
     global_slot, global_read = register("lookupKey", NAMES)
     r(
         ["globalValue", NAMES, VAL],
-        ["binding", "?2", "globalRef", 2, (2, global_slot), "set", 3, "?", "moreGlobals"],
-        after=[*global_read, promote("?2"), *getenv],
+        [
+            "binding",
+            "?",
+            "globalRef",
+            2,
+            "globalAlias",
+            "load",
+            2,
+            "initializeGlobal",
+            2,
+            3,
+            "moreGlobals",
+        ],
+        after=getenv,
     )
+    # Initialization is checked at run time, after RHS evaluation. Even
+    # false counts as an existing definition. An error must discard the
+    # pending declaration names before the caller can catch it.
+    r(
+        ["got", "nil", "initializeGlobal", NAMES, VAL],
+        ["globalAlias", (4, global_slot), "set", 5, "?"],
+        after=global_read,
+    )
+    r(
+        ["got", VAL, "initializeGlobal", NAMES, VAL],
+        ["new", "pair", (4, KEY_STRINGS), "globalPrefix", "globalMessage"],
+    )
+    r(["globalMessage", PTR], ["new", "pair", "globalSuffix", 2, "globalError"])
+    r(["globalError", PTR], ["raise", 2])
+    r(["raise", VAL, "initializeGlobal", NAMES, VAL], ["raise", 2])
+    r(
+        ["raise", VAL, "moreGlobals", VAL],
+        ["dropGlobal", 2, "?"],
+        after=register("resultName", NAMES)[1],
+    )
+    r(["dropGlobal", VAL, NAMES], ["raise", 2, "moreGlobals"])
+    r(["raise", VAL, "moreGlobals", "endResults", "globalTargets"], ["raise", 2])
     r(["globalResults", "endResults", "globalTargets"], ["stmt"])
     look(["statement", "local"], ["localName"], [take])
     look(["localName", "lt"], ["prefixLocal"], [take])
@@ -677,8 +719,7 @@ def runtime(m):
     # Resolve the built-in only after trying all lexical bindings.
     from modules import modules
 
-    modules(m, register)
-    r(["find", "nil", "load", "_VERSION"], ["got", "luaVersion"])
+    modules(m, register, promote)
     builtin = {SPELL[s]: s for s in BASE}
     r(["defaultValue", list(builtin)], ["got", (2, builtin)])
     global_key, read_key = register("globalKey", NAMES)
@@ -691,7 +732,7 @@ def runtime(m):
     r(["checkGlobal", "?", defaults], ["defaultValue", 3])
     r(["checkGlobal", PTR, defaults], ["globals", 2, "globalRead", 3])
     r(["seekEntry", "nil", defaults, "globalLoaded"], ["defaultValue", 3])
-    r(["find", "nil", "load", ["_G", "_ENV"]], ["globals", "?"], after=get_globals)
+    r(["find", "nil", "load", "_ENV"], ["globals", "?"], after=get_globals)
     r(["globals", "?"], ["new", "luaVersion", "_VERSION", "nil", "globalList"])
     r(["globalList", PTR], ["new", "table", 2, NUM[0], "globals"])
     r(
@@ -713,8 +754,42 @@ def runtime(m):
     # locals *outside* a shadowing _ENV. Only a miss or an explicit
     # global declaration starts the walk to the nearest _ENV upvalue.
     m.hide("hasEnvironment")
-    r(["startEnvironment"], ["hasEnvironment", "globals", "?", "bindEnvironment"])
-    r(["got", PTR, "bindEnvironment"], ["let", 2, "_ENV"])
+    # Install the base table in a single substitution before the first
+    # allocation. All fields are ordinary records, including the circular
+    # _G link. Programs that cannot observe this table retain the lazy path.
+    libraries = [SPELL[s] for s in LIBRARIES]
+    fields = [("libraryField", key) for key in libraries] + [(name, SPELL[name]) for name in BASE]
+    fields.extend([("luaVersion", "_VERSION"), (PTR[0], "baseSlot")])
+    initial = [tag[0], store["table"], store[PTR[len(fields)]], store[NUM[0]]]
+    for i, (value, key) in enumerate(fields, 1):
+        parent = PTR[i - 1] if i > 1 else "nil"
+        initial.extend([tag[i], store[value], store[key], store[parent]])
+    reserve = proj([(["H", free[0]], [(1, a.change({free[0]: free[len(fields) + 1]}))])])
+    r(
+        ["startEnvironment"],
+        [*initial, "hasEnvironment", global_pointer[PTR[0]], "let", PTR[0], "_ENV"],
+        before=[reserve],
+    )
+    r(["startGlobals"], [*initial, global_pointer[PTR[0]], "stmt"], before=[reserve])
+    # Overrides precede this immutable suffix, so an interned key can
+    # index it directly. Computed keys and next still walk the real chain.
+    r(["entry", PTR, "baseSlot", PTR, "_G"], ["got", 2])
+    r(["entry", PTR, "baseSlot", PTR, "_VERSION"], ["got", "luaVersion"])
+    r(["entry", PTR, "baseSlot", PTR, defaults], ["defaultValue", 5])
+    r(["entry", PTR, "baseSlot", PTR, NAMES], ["got", "nil"])
+    r(["entry", PTR, "baseSlot", PTR], ["entry", 2, "_G", 4])
+    r(["pairCell", PTR, "baseSlot", PTR], ["pairCell", 2, "_G", 4])
+    global_slot_values, read_slot_values = register("target", DATA)
+    r(
+        ["entry", "libraryField", libraries, ENV, [*VAL, *NAMES, *FIELDS, "metaSlot"]],
+        ["compare", 3, "?", "matchLibrary", 3, 4, 5, (5, global_slot_values)],
+        after=read_slot_values,
+    )
+    r(["different", "matchLibrary", libraries, ENV, DATA], ["seekEntry", 4, 5])
+    r(["sameValue", "matchLibrary", libraries, ENV, DATA], ["library", 3, "matchedLibrary", 4, 5])
+    r(["got", PTR, "matchedLibrary", ENV, DATA], ["sameValue", "matched", 2, 4, 5])
+    r(["pairCell", "libraryField", libraries, ENV], ["library", 3, "nextLibrary", 3, 4])
+    r(["got", PTR, "nextLibrary", libraries, ENV], ["pairCell", 2, 4, 5])
     explicit = proj([(["H", "hasEnvironment", "find"], [(2, a.change({"find": "resolveAlias"}))])])
     r(["resolveAlias", "nil"], ["envRead", "?", "lookupEnvironment"], after=getenv)
     r(["found", ENV, VAL, "_ENV", PTR, "lookupEnvironment"], ["useEnvironment", 3])

@@ -8,17 +8,48 @@ from machine import rename, reorder
 from runtime import DATA, ENV, FIELDS, KEY_STRINGS, NAMES, OP, PTR, STRING, VAL
 
 
-def assignment_continuations(m, argc):
+def assignment_continuations(m, argc, look, register, promote):
     """Resume before the generic statement fetch or exception unwind."""
     r = m.rule
     keys = [*VAL, *NAMES, *FIELDS]
+    move = reorder(m, *register("target", DATA), promote)
+    # A later _ENV destination conflicts with earlier free names. Save
+    # its table while reading the LHS, before a call on the RHS can
+    # replace it. Local cells and explicit field targets stay independent.
+    for n in range(2, len(argc)):
+        r(
+            ["got", VAL, "saveLast", argc[n]],
+            ["expr", "assignValues", argc[n], "environmentTarget", 2],
+        )
+        look(["got", VAL, "saveMore", argc[n]], ["targetName", argc[n], "environmentTarget", 2])
     for n in range(1, len(argc)):
         pending = [argc[n], *([VAL] * n)]
-        for fields in (["variableTarget", NAMES], ["fieldTarget", keys, PTR]):
+        prior = ["remainingSaved", 3, argc[n - 1], *range(6, n + 5)]
+        prefix = ["resumeSaved", "remainingSaved", VAL, *pending]
+        move([*prefix, "variableTarget", NAMES], ["set", 5, n + 6, *prior])
+        move([*prefix, "fieldTarget", keys, PTR], ["metaWrite", 5, n + 6, n + 7, "stmt", *prior])
+        move(
+            [*prefix, "environmentTarget", VAL],
+            ["set", 5, "_ENV", "remainingSaved", n + 6, argc[n - 1], *range(6, n + 5)],
+        )
+        for fields in (
+            ["variableTarget", NAMES],
+            ["fieldTarget", keys, PTR],
+            ["environmentTarget", VAL],
+        ):
             r(
                 ["raise", VAL, "remainingAssignments", *pending, *fields],
                 ["raise", 2, "remainingAssignments", argc[n - 1], *range(6, n + 5)],
             )
+    r(["stmt", "remainingSaved", VAL, argc[0]], ["stmt"])
+    r(["stmt", "remainingSaved"], ["resumeSaved", 2])
+    r(["raise", VAL, "remainingSaved", VAL], ["raise", 2, "remainingAssignments"])
+    for state, missing in [("beginEnvironment", []), ("resolveAlias", ["nil"])]:
+        k = len(missing)
+        move(
+            [state, *missing, "set", VAL, NAMES, "remainingSaved", VAL],
+            ["useEnvironment", 6 + k, "set", 3 + k, 4 + k, "remainingSaved", 6 + k],
+        )
     r(["stmt", "remainingAssignments", argc[0]], ["stmt"])
     r(["stmt", "remainingAssignments"], ["assignNext"])
     r(["raise", VAL, "remainingAssignments", argc[0]], ["raise", 2])
@@ -98,6 +129,17 @@ def tables(m, look, take, register, get_target, target, promote, argc):
         ["load", 3, "lvalue", 4],
     )
     for n in range(1, len(argc) - 1):
+        r(
+            ["targetSuffix", "eq", "_ENV", argc[n]],
+            ["load", "_ENV", "saveLast", argc[n + 1]],
+            [take],
+        )
+        if n < len(argc) - 2:
+            r(
+                ["targetSuffix", "comma", "_ENV", argc[n]],
+                ["load", "_ENV", "saveMore", argc[n + 1]],
+                [take],
+            )
         for state, fields, label in [
             ("targetSuffix", [NAMES], "variableTarget"),
             ("destination", [keys, PTR], "fieldTarget"),
@@ -124,6 +166,10 @@ def tables(m, look, take, register, get_target, target, promote, argc):
     for n in range(1, len(argc)):
         prior = ["remainingAssignments", argc[n - 1], *range(4, n + 3)]
         pending = [argc[n], *([VAL] * n)]
+        move(
+            ["assignNext", *pending, "environmentTarget", VAL],
+            ["set", 3, "_ENV", "remainingSaved", n + 4, *prior[1:]],
+        )
         move(["assignNext", *pending, "variableTarget", NAMES], ["set", 3, n + 4, *prior])
         move(
             ["assignNext", *pending, "fieldTarget", keys, PTR],

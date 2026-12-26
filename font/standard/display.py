@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 
 from fontTools.pens.ttGlyphPen import TTGlyphPen
-from lex import COLORS, KEY, QUERY, STYLES
+from lex import COLORS, KEY, QUERY, STYLES, numbered_actions
 from machine import bank
 
 OUT = bank("out", 128)
@@ -60,8 +60,11 @@ def display(a):
         visible=["H", "halt", "duplicate"],
         repeat=1,
     )
+    # Share row and column lookups for the 128 selector values. The
+    # intermediate row exists only inside this contextual substitution.
+    selectors = numbered_actions(a, "complete", req)
     a.context(
-        [(["complete", q], [(0, a.change({"complete": v}))]) for q, v in zip(QUERY, req)],
+        [(["complete", q], [(0, row), (0, col)]) for q, (row, col) in zip(QUERY, selectors)],
         visible=["complete", *QUERY],
         repeat=1,
     )

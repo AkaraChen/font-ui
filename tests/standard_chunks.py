@@ -864,59 +864,73 @@ assert(not a[6])""",
     check("fncases-8", 'local _,d,m=table.unpack({"1/2",700,520}) assert(d==700 and m==520)', 1)
     check("fncases-9", "local a,b=table.unpack({3}) assert(a==3 and b==nil)", 1)
     check("fncases-10", 'assert(string.rep("ab",3)=="ababab") assert(#string.rep("abc",4)==12)', 2)
-    check("global-table", "assert(rawset(_G,'a',5)==_G and rawget(_G,'a')==5)", 1)
+    check("global-table", "assert(rawset(_G,'a',5)==_G and rawget(_G,'a')==5)", 1, fuel=8192)
     check(
         "env-numeric",
         'local ok,e=pcall(function() local _ENV <const> = 11 X="hi" end) assert(not ok) assert(string.find(e,"number"))',
         2,
         fuel=8192,
     )
-    check("env-update", "local e={x=4} do local _ENV=e x=x+1 end assert(e.x==5)", 1)
-    check("env-outer-local", "local e={} local x=7 do local _ENV=e y=x end assert(e.y==7)", 1)
+    check("env-update", "local e={x=4} do local _ENV=e x=x+1 end assert(e.x==5)", 1, fuel=8192)
+    check(
+        "env-outer-local",
+        "local e={} local x=7 do local _ENV=e y=x end assert(e.y==7)",
+        1,
+        fuel=8192,
+    )
     check(
         "env-capture",
         "local e={x=4} local f do local _ENV=e f=function()return x end end assert(f()==4)",
         1,
+        fuel=8192,
     )
     check(
         "env-replace",
         "local e={x=4} local f=function()return x end local old=_ENV _ENV=e x=x+1 _ENV=old assert(f()==nil) assert(e.x==5)",
         2,
+        fuel=8192,
     )
     check(
         "env-replace-capture",
         "local e={x=4} local check=assert local f=function()return x end local old=_ENV _ENV=e check(f()==4) _ENV=old check(f()==nil)",
         2,
+        fuel=8192,
     )
     check(
         "env-parameter",
         "local e={x=4} local function f(_ENV) x=x+2 return x end assert(f(e)==6 and e.x==6)",
         1,
+        fuel=8192,
     )
     check(
         "env-global-init",
-        "local e={x=4} do local _ENV=e global x = 9 end assert(e.x==9 and x==nil)",
+        "local e={x=nil} do local _ENV=e global x = 9 end assert(e.x==9 and x==nil)",
         1,
+        fuel=8192,
     )
     check(
         "env-primitive",
         "local e={print=function(x) return x*2 end} do local check=assert local _ENV=e check(print(3)==6) end",
         1,
+        fuel=8192,
     )
     check(
         "env-nested",
         "local e={x=4} do local _ENV=e do local _ENV={x=9} x=x+3 end x=x+1 end assert(e.x==5)",
         1,
+        fuel=8192,
     )
     check(
         "env-index",
         "local e=setmetatable({},{__index={x=4}}) do local _ENV=e y=x+1 end assert(e.y==5)",
         1,
+        fuel=8192,
     )
     check(
         "env-newindex",
         "local e={} local t=setmetatable({},{__newindex=e}) do local _ENV=t x=42 end assert(e.x==42)",
         1,
+        fuel=8192,
     )
     check(
         "env-boolean",
@@ -946,26 +960,165 @@ assert(not a[6])""",
         "env-number-handlers",
         "local e={} debug.setmetatable(0,{__index={x=4},__newindex=e}) do local _ENV=17 y=x+1 end assert(e.y==5)",
         1,
+        fuel=8192,
     )
     check(
         "env-scalar-hooks",
         "local e={} debug.setmetatable(0,{__index=function(a,k)return a+1 end,__newindex=function(a,k,v)e[k]=a+v end}) do local _ENV=5 y=x end assert(e.y==11)",
         1,
+        fuel=8192,
     )
     check(
         "env-missing-primitive",
         "local e={} local check=assert do local _ENV=e check(assert==nil) end",
         1,
+        fuel=8192,
     )
     check(
         "env-wrong",
         "local e={x=4} local f do local _ENV=e f=function()return x end end assert(f()==nil)",
         0,
         status=FAILED,
+        fuel=8192,
     )
     check(
         "env-wrong-type",
         'local ok,e=pcall(function() local _ENV=11 x=5 end) assert(not ok and string.find(e,"string"))',
+        0,
+        status=FAILED,
+        fuel=8192,
+    )
+    # Lua 5.5 rejects initialization of a field already holding a
+    # non-nil value. A declaration with no initializer remains legal.
+    check(
+        "env-global-redefinition",
+        "local e={x=4} do local _ENV=e global x = 9 end assert(e.x==9 and x==nil)",
+        0,
+        status="runtime-error",
+        fuel=8192,
+    )
+    for name, src, count in [
+        (
+            "env-parallel-env",
+            "local old=_ENV local a={value=4} local x=9 local t={} do local _ENV=a x,t.old,value=value,x,8 end assert(x==4 and t.old==9 and a.value==8 and old==_ENV)",
+            1,
+        ),
+        (
+            "env-outer-alias",
+            "local e={foo=5} local t={} local check=assert do local _ENV=e local foo=8 global foo t.x=foo end check(t.x==5)",
+            1,
+        ),
+        (
+            "env-conflict-last",
+            "local check=assert local a={x=4} local b={} do local _ENV=a x,_ENV=11,b end check(a.x==11 and b.x==nil)",
+            1,
+        ),
+        (
+            "env-conflict-first",
+            "local check=assert local a={x=4} local b={} do local _ENV=a _ENV,x=b,11 end check(a.x==11 and b.x==nil)",
+            1,
+        ),
+        (
+            "env-rhs-changes-env",
+            "local a={x=4} local b={} do local _ENV=a x=(function()_ENV=b return 11 end)() end assert(a.x==4 and b.x==11)",
+            1,
+        ),
+        (
+            "env-local-clear",
+            "local env={assert=assert} do local _ENV=env if false then error() else assert(_G==nil) end end assert(_G==_ENV)",
+            2,
+        ),
+        (
+            "env-root-field",
+            "local old=_G local check=assert do local _ENV=old assert(_ENV.assert==assert) end check(old==_G)",
+            2,
+        ),
+        (
+            "env-replace-g",
+            "local check=assert local saved=_G _G={} check(_G~=saved and _ENV==saved)",
+            1,
+        ),
+        (
+            "env-replace-version",
+            'local v=_VERSION _VERSION="x" assert(_VERSION=="x") _VERSION=v',
+            1,
+        ),
+        (
+            "env-fallback-index",
+            "local check=assert local e=setmetatable({},{__index=_G}) do local _ENV=e check(assert==check) end",
+            1,
+        ),
+        ("env-raw-assert", 'assert(rawget(_G,"assert")==assert)', 1),
+        (
+            "env-alias-switch",
+            "local check=assert local t={} local a=_G do local _ENV=t global x=42 local _ENV=a x=3 end check(t.x==42 and a.x==3)",
+            1,
+        ),
+        (
+            "env-redefine-true",
+            "local ok,e=pcall(function()local _ENV={abc=1} global abc=2 end) assert(not ok)",
+            1,
+        ),
+        (
+            "env-redefine-false",
+            "local ok,e=pcall(function()local _ENV={abc=false} global abc=2 end) assert(not ok) assert(e==\"global 'abc' already defined\")",
+            2,
+        ),
+        (
+            "env-redefine-print",
+            "local ok,e=pcall(function()global print=4 end) assert(not ok) assert(e==\"global 'print' already defined\")",
+            2,
+        ),
+        (
+            "env-redefine-message",
+            "local ok,e=pcall(function()local _ENV={abc=1} global abc=2 end) assert(not ok) assert(string.find(e,\"global 'abc' already defined\"))",
+            2,
+        ),
+        (
+            "env-unwind-many",
+            "local a={z=0} local ok,e=pcall(function()local _ENV=a global x,y,z=2,3,4 end) assert(not ok and a.z==0) local t,u,v=4,5,6 assert(t+u+v==15)",
+            2,
+        ),
+        (
+            "env-capture-before-rhs",
+            "local check=assert local a={x=4} local b={} do local _ENV=a x,_ENV=11,(function()_ENV={} return b end)() end check(a.x==11 and b.x==nil)",
+            1,
+        ),
+        (
+            "env-mixed-env",
+            "local check=assert local a,b={},{} local t={x=4} local n=5 do local _ENV=a q,n,t.x,_ENV,r=8,10,7,b,3 end check(a.q==8 and a.r==3 and t.x==7 and n==10 and b.r==nil)",
+            1,
+        ),
+        (
+            "env-alias-conflict",
+            "local check=assert local a,b={},{} local n=4 do local _ENV=a global q q,n,_ENV=8,5,b end check(a.q==8 and n==5 and b.q==nil)",
+            1,
+        ),
+        (
+            "env-local-before-env",
+            "local check=assert local a,b={},{} local n=4 do local _ENV=a _ENV,q,n=b,8,5 end check(a.q==8 and n==5 and b.q==nil)",
+            1,
+        ),
+        (
+            "env-deleted-builtin",
+            "local a=_G local old=assert a.assert=nil old(assert==nil) a.assert=old assert(true)",
+            2,
+        ),
+        ("env-raw-module", 'assert(rawget(_G,"math")==math)', 1),
+        ("env-root-nil", "local old=_ENV old._G=nil assert(_G==nil and _ENV==old)", 1),
+        ("env-root-self", 'assert(rawget(_G,"_G")==_G and _VERSION==_G._VERSION)', 1),
+    ]:
+        check(name, src, count, fuel=8192)
+    check(
+        "env-conflict-wrong",
+        "local check=assert local a,b={},{} do local _ENV=a x,_ENV=11,b end check(b.x==11)",
+        0,
+        status=FAILED,
+        fuel=8192,
+    )
+    check(
+        "env-error-wrong",
+        """local ok,e=pcall(function()local _ENV={abc=false} global abc=2 end) assert(not ok and e=="global 'different' already defined")""",
         0,
         status=FAILED,
         fuel=8192,
@@ -1128,6 +1281,90 @@ assert(not a[6])""",
             int(name != "wrong"),
             status=FAILED if name == "wrong" else RETURNED,
         )
+    # Registry identity, loader effects and return arity are different
+    # observations. A cached call must not return the searcher data.
+    for name, src, count in [
+        (
+            "preload-types",
+            'assert(type(package.path)=="string" and type(package.preload)=="table")',
+            1,
+        ),
+        (
+            "preload-identity",
+            "assert(package.loaded.math==math and package.loaded.package==package)",
+            1,
+        ),
+        (
+            "preload-loaded",
+            'assert(package.loaded["string"]==string and require"package"==package)',
+            1,
+        ),
+        (
+            "preload-first-call",
+            'local x=0 package.preload.sum=function(k,t)x=x+1 return {k,t} end local a,e=require"sum" local b,f=require"sum" assert(a[1]=="sum" and a[2]==":preload:" and e==":preload:") assert(b==a and f==nil and x==1)',
+            2,
+        ),
+        (
+            "preload-hidden-package",
+            'local p=package package={} p.preload.a=function()return 31 end assert(require("a")==31)',
+            1,
+        ),
+        (
+            "preload-default-true",
+            'local p=package p.preload.foo=function() end assert(require"foo"==true and p.loaded.foo==true)',
+            1,
+        ),
+        (
+            "preload-explicit-cache",
+            'local p=package p.preload.foo=function(k)p.loaded[k]=8 end assert(require"foo"==8 and p.loaded.foo==8)',
+            1,
+        ),
+        (
+            "preload-replace-cache",
+            'local p=package p.loaded.table=123 assert(require"table"==123 and type(table)=="table")',
+            1,
+        ),
+        (
+            "preload-failure",
+            'local p=package p.preload.test=function()error("test",0)end local ok,e=pcall(require,"test") assert(not ok and e=="test")',
+            1,
+        ),
+        (
+            "preload-retry-false",
+            'local p=package local n=0 p.preload.t=function()n=n+1 return false end assert(require"t"==false) assert(require"t"==false and n==2)',
+            2,
+        ),
+        (
+            "preload-computed",
+            'local p=package p.preload.abc=function(n) return n..n end assert(require("a".."bc")=="abcabc")',
+            1,
+        ),
+        (
+            "preload-varargs",
+            'local p=package p.preload.try=function(...)return {...} end local a=require"try" assert(a[1]=="try" and a[2]==":preload:")',
+            1,
+        ),
+        (
+            "preload-discard-extra",
+            'local p=package p.preload.two=function()return 1,2 end local x,y=require"two" assert(x==1 and y==":preload:")',
+            1,
+        ),
+    ]:
+        check(name, src, count, fuel=8192)
+    check(
+        "preload-wrong-origin",
+        'package.preload.a=function()return {} end local x,e=require"a" assert(e==nil)',
+        0,
+        status=FAILED,
+        fuel=8192,
+    )
+    check(
+        "preload-wrong-cached",
+        'package.preload.b=function()return {} end local x=require"b" local y,e=require"b" assert(e==":preload:")',
+        0,
+        status=FAILED,
+        fuel=8192,
+    )
     for name, src, count in [
         ("computed-library", 'assert(require("ma".."th")==math)', 1),
         (

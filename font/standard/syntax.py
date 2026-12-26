@@ -92,6 +92,9 @@ def syntax(m, look, take, remove, ops):
     start = m.projection(
         [(["H", "stmt", "src._ENV"], [(1, m.a.change({"stmt": "startEnvironment"}))])]
     )
+    # An explicit _G exposes the initial table even in chunks that
+    # never bind or replace their lexical environment.
+    expose = m.projection([(["H", "stmt", "src._G"], [(1, m.a.change({"stmt": "startGlobals"}))])])
     # Declaration markers live on the grammar stack until this block
     # closes. A projection sees just the nearest binding for a given name,
     # even across a nested function body or an unselected conditional.
@@ -102,7 +105,11 @@ def syntax(m, look, take, remove, ops):
     pending.extend(bindings)
     look(["validate"], ["checkStmt"])
     r(["checkStmt", closing, bindings], ["checkStmt", 2])
-    r(["checkStmt", "eof", "main"], ["syntax.valid", "stmt", "main"], after=[remove, reset, start])
+    r(
+        ["checkStmt", "eof", "main"],
+        ["syntax.valid", "stmt", "main"],
+        after=[remove, reset, start, expose],
+    )
     from labels import JUMPS, LABELS
 
     r(["checkStmt", [*LABELS, *JUMPS, "jumpOut", "jumpLocal"]], ["validate"], [take])
@@ -401,4 +408,8 @@ def syntax(m, look, take, remove, ops):
     ]:
         r([state, TOKENS], ["abandon"])
     r(["abandon", pending], ["abandon"])
-    r(["abandon", "main"], ["syntax.unchecked", "stmt", "main"], after=[remove, reset, start])
+    r(
+        ["abandon", "main"],
+        ["syntax.unchecked", "stmt", "main"],
+        after=[remove, reset, start, expose],
+    )

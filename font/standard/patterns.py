@@ -38,6 +38,8 @@ QUANT = ["rxOnce", "rxMaybe", "rxMany", "rxFew", "rxFence"]
 SPECIAL = ["rxAny", "rxEnd", *TESTS]
 CAPTURES = ["rxOpen", "rxClose", "rxPosition"]
 ERRORS = {
+    "globalPrefix": "global '",
+    "globalSuffix": "' already defined",
     **{
         "indexError." + kind: "attempt to index a " + kind + " value"
         for kind in ("nil", "number", "boolean", "string", "function", "thread")

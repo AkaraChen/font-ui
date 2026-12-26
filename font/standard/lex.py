@@ -124,12 +124,17 @@ BUILTINS = [
 # bindings. Keep the callable and the identifier in distinct alphabets.
 BASE = [s for s in BUILTINS if "." not in s and s[0].islower()]
 MEMBERS = [s for s in BUILTINS if "." in s]
-LIBRARIES = list(dict.fromkeys(s.split(".")[0] for s in MEMBERS))
+LIBRARIES = [*dict.fromkeys(s.split(".")[0] for s in MEMBERS), "package"]
 SPELL = {
     s: "name." + s
     for s in (
         *BASE,
         *LIBRARIES,
+        "preload",
+        "loaded",
+        "path",
+        "cpath",
+        "config",
         *(s.split(".")[1] for s in MEMBERS),
         "maxinteger",
         "huge",
@@ -630,6 +635,9 @@ def lex(a):
     # Spelling cannot be observed without iteration or computed keys.
     # Discard the private copies in that case, before the two cursor walks.
     dynamic = [
+        "require",
+        SPELL["require"],
+        "global",
         "ls",
         "pairs",
         "next",
@@ -735,7 +743,7 @@ def lex(a):
 
     for s in BASE:
         # A lexical environment may shadow even an unassigned primitive.
-        indirect({s: SPELL[s]}, [SPELL[s], "_ENV"])
+        indirect({s: SPELL[s]}, [SPELL[s], "_ENV", "_G"])
     # Keep module reads compact only when the table cannot be aliased.
     members = {s: [SPELL[s.split(".")[0]], "dot", SPELL[s.split(".")[1]]] for s in MEMBERS}
     mutable = {"mutable." + k: v for k, v in members.items()}
