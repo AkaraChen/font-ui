@@ -1,3 +1,4 @@
+import assert from 'node:assert/strict'
 import { chromium, firefox, webkit } from 'playwright'
 import { createServer } from 'node:http'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
@@ -32,10 +33,12 @@ async function exercise(name, type) {
   if (type === chromium) {
     const session = await browser.newBrowserCDPSession()
     const {gpu} = await session.send('SystemInfo.getInfo')
-    console.log(name, gpu.auxAttributes.glRenderer, gpu.featureStatus.rasterization)
+    options.renderer = gpu.auxAttributes.glRenderer
+    options.raster = gpu.featureStatus.rasterization
+    console.log(name, options.renderer, options.raster)
     await session.detach()
   }
-  const report = { engine: name, version: browser.version(), viewport, dpr, log: [], captures: [] }
+  const report = { engine: name, version: browser.version(), viewport, dpr, renderer: options.renderer, raster: options.raster, log: [], captures: [] }
   console.log(name, browser.version())
   const page = await browser.newPage({ viewport, deviceScaleFactor: dpr,
     hasTouch: mobile, isMobile: mobile && type !== firefox })
@@ -64,6 +67,7 @@ async function exercise(name, type) {
     })
   })
   await instrument(page)
+  let previous
   const capture = async (label) => {
     const file = name + '-' + label + '.png'
     const png = PNG.sync.read(await page.screenshot({path: dir + '/' + file}))
@@ -77,6 +81,22 @@ async function exercise(name, type) {
     const regions = mobile ? {} : {
       toggle: ink(58,0,66,50), title: ink(124,0,300,50),
       card: ink(96,118,260,155), plot: ink(100,393,1260,170)
+    }
+    if (label.startsWith('acme')) {
+      Object.assign(regions, {
+        heading: ink(80, 74, 300, 32), label: ink(98, 137, 130, 29),
+        value: ink(98, 168, 160, 37), links: ink(90, 319, 220, 100)
+      })
+      if (previous) {
+        let changed = 0
+        for (let y = 168*dpr; y < 205*dpr; y++)
+          for (let x = 98*dpr; x < 258*dpr; x++) {
+            const i = (png.width*y+x)*4
+            if (Math.abs(previous[i]-png.data[i]) > 50) changed++
+          }
+        regions.changed = changed
+      }
+      previous = png.data
     }
     report.captures.push({file, ...regions})
     console.log(file, regions)
@@ -109,13 +129,30 @@ async function exercise(name, type) {
   } catch (e) {
     report.failure = e.message
     console.log(name, e.message)
-    await capture('failed')
+    await capture('failed').catch(() => {})
   } finally {
     Object.assign(report, await page.evaluate(() => ({...window.paint, calls: window.calls, text: document.querySelector('main')?.textContent.slice(0,64),
       targets: window.seen?.at(-1)?.targets?.slice(0,3), framesChecked: window.framesChecked})))
     writeFileSync(dir+'/'+name+'.json', JSON.stringify(report,null,2))
     console.log(name, report.failure, report.log.slice(-4), report.cell, report.screens)
     await browser.close()
+  }
+  assert.ok(!report.failure, report.failure)
+  assert.deepEqual(report.calls, [])
+  if (process.platform === 'darwin' && ['chrome','chromium'].includes(name))
+    assert.match(report.raster, /^enabled/)
+  if (!mobile) {
+    // Absolute regions of the reference viewport, independent of the
+    // presentation's hit rectangles. A working click alone is insufficient.
+    for (const shot of report.captures.slice(1)) {
+      for (const key of ['toggle','title','card'])
+        assert.ok(shot[key] > 28*dpr*dpr, shot.file + ' missing ' + key)
+      if (shot.file.includes('acme')) {
+        for (const key of ['heading','label','value','links'])
+          assert.ok(shot[key] > 40*dpr*dpr, shot.file + ' missing ' + key)
+      } else assert.ok(shot.plot > 3000*dpr*dpr, shot.file + ' missing chart')
+    }
+    assert.ok(report.captures.at(-1).changed > 100*dpr*dpr, name + ' card value unchanged')
   }
 }
 const engines = {chromium,webkit,firefox,software: chromium,chrome: chromium}

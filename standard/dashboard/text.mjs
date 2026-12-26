@@ -5,7 +5,7 @@ const edges = new Map()
 
 // Each solid region is a sum of power-of-two advances along either axis.
 // The font supplies corners directly, including their attachment edges.
-function split(span, place, max = 10, step = 2) {
+function split(span, place, max, step = 2) {
   if (!Number.isInteger(span) || span > 8192) throw Error('Invalid tile extent')
   for (let at = 0; at < span; ) {
     const power = Math.min(max, step * Math.floor(Math.log2(span - at) / step))
@@ -14,7 +14,11 @@ function split(span, place, max = 10, step = 2) {
   }
 }
 
-export function compose() {
+export function compose(scale) {
+  // GPU text rasterization can draw oversized colour glyphs after
+  // atlas glyphs in the same run. Keep even the page background in
+  // small pieces so it never covers later text, icons or chart strokes.
+  const power = scale > 3 ? 4 : 6
   let text = ''
   function glyph(g, left, top) {
     const x = Math.round((left + 8) * 16),
@@ -35,7 +39,7 @@ export function compose() {
     }
   }
   function solid(base, x, y, w, h) {
-    split(w, (dx, j) => split(h, (dy, k) => glyph(cp(base + j * 11 + k), x + dx, y + dy)))
+    split(w, (dx, j) => split(h, (dy, k) => glyph(cp(base + j * 11 + k), x + dx, y + dy), power), power)
   }
   function surface(ink, radius, x, y, w, h) {
     const selector = cp(0xe580 + radius, 0xe700 + ink)
@@ -56,13 +60,13 @@ export function compose() {
   }
   function bar(g, x, y, h) {
     const base = 0xf6000 + 16 * (g.codePointAt(0) - 0xe900)
-    split(h, (dy, k) => glyph(cp(base + k), x, y + dy), 7, 1)
+    split(h, (dy, k) => glyph(cp(base + k), x, y + dy), power, 1)
   }
   function band(g, x, y, w) {
     const base = 0xf6200 + 16 * (g.codePointAt(0) - 0xe920)
     for (let dx = 0; dx < w; ) {
       const span = w - dx
-      if (span >= 64) {
+      if (power >= 6 && span >= 64) {
         glyph(g, x + dx, y)
         dx += 64
       } else if (span >= 16) {
