@@ -29,12 +29,16 @@ function commit(next, proposed, viewport, key, show, reset = false) {
   postMessage({ ...frame, focus, bitmap, reveal, revision }, [bitmap])
 }
 onmessage = async ({ data }) => {
-  await ready
   try {
+    await ready
     revision = data.revision
     if (data.type === 'start') {
       example = data.program
       view = data
+      const pending = load(data.loading)
+      const result = flow(ctx, pending.project(pending.initial), view)
+      const bitmap = canvas.transferToImageBitmap()
+      postMessage({ ...result, bitmap, pending:true, revision }, [bitmap])
     }
     const k = data.key
     if (data.type === 'start' || data.type === 'apply' || k === 'e') {
