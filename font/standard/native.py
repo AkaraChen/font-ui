@@ -116,14 +116,32 @@ def positioning(a, add):
     )
 
 
+def joined_corner(ui, radius, part):
+    """Continue the quadrant by one unit inside the same disk.
+
+    Clipping the lap to the circle also handles capsules and circles,
+    where there is no straight section between two neighbouring arcs.
+    """
+    from math import pi, sqrt
+    from fontTools.pens.ttGlyphPen import TTGlyphPen
+
+    pen = TTGlyphPen(None)
+    # Construct the lower right quadrant and reflect it about the centre.
+    lap = min(1, radius / 2)
+    inset = sqrt(radius * radius - lap * lap)
+    points = [(-lap, -lap), (inset, -lap), *ui.arc(0, 0, radius, 0, pi / 2), (-lap, inset)]
+    sx = -1 if part in (2, 3) else 1
+    sy = -1 if part in (3, 4) else 1
+    ui.contour(pen, [(sx * (x - radius), sy * (y - radius)) for x, y in points])
+    return pen.glyph()
+
+
 def tiles(a, out, add, cells, ui, colors):
     """Fixed-size, reusable pieces of the same colour glyphs.
 
     A DOM run has a single em size. Integer-sized solids factor into
     dyadic tiles. Curved corners keep the exact radius of the master.
     """
-    from fontTools.pens.transformPen import TransformPen
-    from fontTools.pens.ttGlyphPen import TTGlyphPen
     from plots import BAND, PITCH, WASH
 
     def put(cp, original, glyph):
@@ -135,54 +153,63 @@ def tiles(a, out, add, cells, ui, colors):
     # existing brush code, so these requests cost only 17 new glyphs.
     a.cmap.update({0xE580 + v: f"edges.{min(v, 16)}" for v in range(128)})
     requests = []
+    sizes = [*range(7), 8, 10]  # Retain the old large glyphs for controls.
     for i in range(len(colors)):
         mapping = {}
         original = 0xE480 + 5 * i
         base = 0xF4000 + 256 * i
-        for w in range(0, 11, 2):
-            for h in range(0, 11, 2):
+        for w in sizes:
+            for h in sizes:
                 put(base + 11 * w + h, original, ui.tile(1 << w, 1 << h))
+                # Anchor the last piece to the far edge. Every glyph along
+                # that edge will share one raster origin, even at fractional
+                # scale. Negative extents grow back into the surface.
+                if max(w, h) <= 6:
+                    for anchor in (1, 2, 3):
+                        dx = -1 if anchor & 1 else 1
+                        dy = -1 if anchor & 2 else 1
+                        put(
+                            base + 0x3000 * anchor + 11 * w + h,
+                            original,
+                            ui.tile(dx << w, dy << h),
+                        )
         for part in range(1, 5):
             for radius in range(1, 17):
-                pen = TTGlyphPen(None)
-                d = 16 * radius
-                ui.corner(radius, part - 1).draw(
-                    TransformPen(
-                        pen,
-                        (
-                            1,
-                            0,
-                            0,
-                            1,
-                            d if part in (2, 3) else 0,
-                            -d if part in (3, 4) else 0,
-                        ),
-                    ),
-                    None,
-                )
                 put(
                     base + 128 + (part - 1) * 16 + radius - 1,
                     original + part,
-                    pen.glyph(),
+                    joined_corner(ui, radius, part),
                 )
         for r in range(17):
             selector = f"edges.{r}"
             anchors = [0, r, 64 + r, 64]
             fields = []
             for x, y, part in cells:
-                if not r and (x != 1 or y != 1):
+                if (not r and x != 1) or (x == 1 and y != 1):
                     continue
+                # The central strip spans the full height. Side strips
+                # meet it from inside, never moving the outside contour.
+                left, right = anchors[x : x + 2]
+                top, bottom = anchors[y : y + 2]
+                if x == 1:
+                    top, bottom = 0, 64
+                elif not part:
+                    if x == 0:
+                        right += 1
+                    else:
+                        left += 1
                 addr = base if not part else base + 128 + (part - 1) * 16 + r - 1
                 fields.extend(
                     [
-                        anchors[x],
-                        anchors[y],
-                        anchors[x + 1],
-                        anchors[y + 1],
+                        left,
+                        top,
+                        right,
+                        bottom,
                         addr >> 14,
                         (addr >> 7) & 127,
                         addr & 127,
-                        int(bool(part)),
+                        # Fixed corner, anchored right and/or bottom.
+                        (1 + 2 * (x == 2) + 4 * (y == 2)) if part else 0,
                     ]
                 )
             mapping[selector] = [out[n] for n in fields]
@@ -197,3 +224,7 @@ def tiles(a, out, add, cells, ui, colors):
     for i in range(WASH):
         for k in (1, 4):
             put(0xF6200 + 16 * i + k, 0xE920 + i, ui.tile(1 << k, BAND))
+        # Translucent pieces must meet without overlapping. The compositor
+        # can pick a width close to a whole number of device pixels.
+        for width in range(1, 64):
+            put(0xFE000 + 64 * i + width, 0xE920 + i, ui.tile(width, BAND))

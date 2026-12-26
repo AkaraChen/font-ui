@@ -3,22 +3,28 @@ import { advance, measure } from './port.mjs'
 const cp = String.fromCodePoint
 const edges = new Map()
 
-// Each solid region is a sum of power-of-two advances along either axis.
-// The font supplies corners directly, including their attachment edges.
-function split(span, place, max, step = 2) {
+// A pair of independently rasterized edges can leave a partly covered
+// pixel. Lap only opaque pieces, stopping exactly at the outside edge.
+function split(span, place, max, anchored = false) {
   if (!Number.isInteger(span) || span > 8192) throw Error('Invalid tile extent')
   for (let at = 0; at < span; ) {
-    const power = Math.min(max, step * Math.floor(Math.log2(span - at) / step))
-    place(at, power)
+    const remaining = span - at
+    // Even an exact power of two needs a near and a far origin if it
+    // borders independently positioned corners. Each lap needs 2+ units.
+    const limit = anchored && !at && span > 2 ? span - 1 : remaining
+    const power = Math.min(max, Math.floor(Math.log2(limit)))
+    const far = anchored && at > 0 && 2 ** power === remaining
+    place(far ? span : at, power, far)
     at += 2 ** power
+    if (at < span) at--
   }
 }
 
-export function compose(dense) {
+export function compose(density = 1) {
   // GPU text rasterization can draw oversized colour glyphs after
   // atlas glyphs in the same run. Keep even the page background in
   // small pieces so it never covers later text, icons or chart strokes.
-  const power = dense ? 4 : 6
+  const power = density > 3 ? 4 : 6
   let text = ''
   function glyph(g, left, top) {
     const x = Math.round((left + 8) * 16),
@@ -39,9 +45,15 @@ export function compose(dense) {
     }
   }
   function solid(base, x, y, w, h) {
-    split(w, (dx, j) => split(h, (dy, k) => glyph(cp(base + j * 11 + k), x + dx, y + dy), power), power)
+    split(w, (dx, j, right) => {
+      split(h, (dy, k, bottom) => {
+        const anchor = (right ? 1 : 0) + (bottom ? 2 : 0)
+        glyph(cp(base + 0x3000 * anchor + j * 11 + k), x + dx, y + dy)
+      }, power, y + h < 8184)
+    }, power, x + w < 8184)
   }
   function surface(ink, radius, x, y, w, h) {
+    radius = Math.min(radius, Math.floor(Math.min(w, h) / 2))
     const selector = cp(0xe580 + radius, 0xe700 + ink)
     if (!edges.has(selector))
       edges.set(selector, measure('\ue800' + selector + '\ue801' + '\ue813'.repeat(256), 74))
@@ -54,28 +66,38 @@ export function compose(dense) {
         b = edge(fields[i + 3], h)
       if (l >= r || t >= b) continue
       const base = fields[i + 4] * 16384 + fields[i + 5] * 128 + fields[i + 6]
-      if (fields[i + 7]) glyph(cp(base), x + l, y + t)
+      const corner = fields[i + 7]
+      if (corner) glyph(cp(base), x + (corner & 2 ? r : l), y + (corner & 4 ? b : t))
       else solid(base, x + l, y + t, r - l, b - t)
     }
   }
   function bar(g, x, y, h) {
     const base = 0xf6000 + 16 * (g.codePointAt(0) - 0xe900)
-    split(h, (dy, k) => glyph(cp(base + k), x, y + dy), power, 1)
+    split(h, (dy, k) => glyph(cp(base + k), x, y + dy), power)
   }
+  // Lapping a translucent wash would change the colour. At each join
+  // pick a width that reaches the next snapped origin with minimal error.
+  // Leave the last edge free, so the band still fits the requested span.
   function band(g, x, y, w) {
-    const base = 0xf6200 + 16 * (g.codePointAt(0) - 0xe920)
-    for (let dx = 0; dx < w; ) {
-      const span = w - dx
-      if (power >= 6 && span >= 64) {
-        glyph(g, x + dx, y)
-        dx += 64
-      } else if (span >= 16) {
-        glyph(cp(base + 4), x + dx, y)
-        dx += 16
-      } else {
-        glyph(cp(base + 1), x + dx, y)
-        dx += 2
+    const base = 0xfe000 + 64 * (g.codePointAt(0) - 0xe920)
+    const limit = 2 ** power
+    while (w > 0) {
+      const left = Math.round(x * density)
+      let width = w
+      if (w > limit) {
+        let best = Infinity
+        for (let k = limit; k >= limit / 4; k--) {
+          const error = Math.abs(Math.round((x + k) * density) - left - k * density)
+          if (error < best) {
+            best = error
+            width = k
+          }
+          if (!best) break
+        }
       }
+      glyph(width === 64 ? g : cp(base + width), left / density, y)
+      x += width
+      w -= width
     }
   }
   function rule(g, x, y, w) {
