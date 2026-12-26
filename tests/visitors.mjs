@@ -90,7 +90,7 @@ function inspect(stdout, code, days) {
       assert.ok(Math.abs(row[color] - expected) <= 0.501, row.date + ' ' + color)
     }
   }
-  return { period, sums, labels, samples, top, base, left, width,
+  return { period, sums, labels, samples, top, base, left, plotWidth: width,
     box: [corners[2].x - 14, corners[2].y - 14, corners[0].x + 14, corners[0].y + 14] }
 }
 
@@ -163,6 +163,12 @@ try {
   await check('desktop', '', 90)
   const loaded = requests.length
   await page.context().setOffline(true)
+  // The segmented control's background is passive, including its 2px gaps.
+  const [first, second] = cases[0].buttons.slice(-3)
+  assert.ok(first.x + first.width < second.x)
+  await page.mouse.click((first.x + first.width + second.x) / 2, first.y + first.height / 2)
+  assert.equal(await page.evaluate(() => window.calls.length), checked)
+  assert.deepEqual(await page.evaluate(() => window.hits), [])
   await button('t').click()
   await check('month', 't', 30)
   await button('w').click()
@@ -216,7 +222,7 @@ try {
   await check('edited', '', 90, edited)
   await button('w').click()
   const changed = await check('edited-week', 'w', 7, edited)
-  const { left, width, top, base, samples } = cases.at(-1)
+  const { left, plotWidth, top, base, samples } = cases.at(-1)
   const day = samples[2]
   assert.equal(day.date, 'Dec 27')
   const previous = cases.find(c => c.name === 'week').samples
@@ -225,7 +231,7 @@ try {
   // Changing one value also changes the tangents at adjacent knots, so
   // interpolation can affect up to two intervals on either side.
   let pixels = 0, central = 0
-  for (let x = left; x < left + width; x++) {
+  for (let x = left; x < left + plotWidth; x++) {
     for (let y = top; y < base; y++) {
       const offset = (y * original.width + x) * 4
       if (Math.abs(original.data[offset] - changed.data[offset]) < 8) continue
