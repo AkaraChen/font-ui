@@ -28,7 +28,7 @@ from lex import (
 )
 from machine import bank, rename
 
-PTR = bank("p", 64)
+PTR = bank("p", 256)
 ENV = ["nil", *PTR]
 PREC = {"equal": 0, "unequal": 0, "concat": 1, "add": 2, "sub": 2, "mul": 3}
 OP = list(PREC)
@@ -97,14 +97,20 @@ def runtime(m):
     values = list(dict.fromkeys([*DATA, *TOKENS, *CHAR, "close"]))
     bus = ["bus." + x for x in values]
     m.hide(bus)
-    reverse = a.context(
-        [([b, "?"], [(1, a.change({"?": v}))]) for b, v in zip(bus, values)], visible=["?", *bus]
-    )
+    # Factor transfers through a row and column. Only O(sqrt(n))
+    # substitutions are needed for n distinct payloads.
+    width = 24
+    rows = bank("payload", (len(values) + width - 1) // width)
+    column = [a.change(dict(zip(rows, values[i::width]))) for i in range(width)]
+    transfers = [
+        [(1, a.change({"?": rows[i // width]})), (1, column[i % width])] for i in range(len(values))
+    ]
+    reverse = a.context([([b, "?"], ops) for b, ops in zip(bus, transfers)], visible=["?", *bus])
     copy = [(["H", bus], [(1, reverse)])]
     for i in range(0, len(bus), 24):
         group = bus[i : i + 24]
         read = a.context(
-            [(["H", "?", b], [(1, a.change({"?": v}))]) for b, v in zip(group, values[i : i + 24])],
+            [(["H", "?", b], ops) for b, ops in zip(group, transfers[i : i + 24])],
             visible=["H", "?", *bus],
         )
         copy.append((["H", "?", group], [(0, read)]))
@@ -159,10 +165,12 @@ def runtime(m):
         [([tag, stored, stored, stored], [(1, mark), (2, delay), (3, delay)])], visible=tag + stored
     )
 
+    retire = const(tag, "retired")
+
     def indirect(write):
         rules = []
         for p, t in zip(PTR, tag):
-            action = a.change({t: "retired"}) if write else triple
+            action = retire if write else triple
             select = proj([(["H", t], [(1, action)])])
             rules.append((["H", p], [(0, select)]))
         return proj(
@@ -209,7 +217,6 @@ def runtime(m):
     )
     # Commit a new record before resuming the continuation. Hidden data is
     # always appended before the live stack, so traversal order is stable.
-    r(["save", PTR, DATA, DATA, DATA], [(2, address), (3, store), (4, store), (5, store)])
     r(
         ["replace", PTR, DATA, DATA, DATA],
         [(2, address), (3, store), (4, store), (5, store)],
@@ -218,7 +225,6 @@ def runtime(m):
     r(["new", DATA, DATA, DATA], ["allocated", "?", 2, 3, 4], after=[alloc, copy, drop])
     # Keep the new reference for the caller on a separate stack.
     refs, getref = register("result", PTR)
-    r(["allocated", PTR, DATA, DATA, DATA], [(2, refs), "save", 2, 3, 4, 5, "result"])
     cont = [
         "got",
         "let",
@@ -231,7 +237,11 @@ def runtime(m):
         "secondValue",
         "ignore",
     ]
-    r(["result", cont], [2, "?"], after=getref)
+    r(
+        ["allocated", PTR, DATA, DATA, DATA, cont],
+        [(2, refs), (2, address), (3, store), (4, store), (5, store), 6, "?"],
+        after=getref,
+    )
     # Stack values are returned to continuations without moving the data.
     for k in cont:
         r(["done", VAL, k], [k, 2])
@@ -295,8 +305,12 @@ def runtime(m):
         r(["found", ENV, VAL, n, PTR, "load", n], ["got", 3])
         r(["found", ENV, VAL, n, PTR, "set", VAL, n], ["update", 2, 5, 7, n])
     r(["found", ENV, VAL, NAMES, PTR], ["find", 2])
-    for p in PTR:
-        r(["update", ENV, p, VAL, NAMES], ["replace", p, 2, 4, 5, "stmt"])
+    target, get_target = register("target", PTR)
+    r(
+        ["update", ENV, PTR, VAL, NAMES],
+        ["replace", "?", 2, (3, target), 4, 5, "stmt"],
+        after=get_target,
+    )
 
     # Expression parsing. Only completed operands enter the operator stack.
     look(["expr"], ["atom"])

@@ -24,6 +24,7 @@ class Machine:
         self.hidden = set()
         self.start = ["H", "stmt", "main"]
         self.heads = []
+        self.maps = []
 
     def hide(self, *items):
         self.hidden.update(v for item in items for v in seq(item))
@@ -57,10 +58,18 @@ class Machine:
                     for item in cells[i]
                 ]
                 self.stack.update(out)
-                if out != [v]:
-                    mapping[v] = out
-            if mapping:
-                actions.append((i + 1, self.a.change(mapping)))
+                mapping[v] = out
+            if any(out != [v] for v, out in mapping.items()):
+                # The parent lookup has already tested this input class.
+                # Pack nonconflicting maps into one shared substitution.
+                for j, existing in enumerate(self.maps):
+                    if all(v not in existing or existing[v] == out for v, out in mapping.items()):
+                        existing.update(mapping)
+                        break
+                else:
+                    j = len(self.maps)
+                    self.maps.append(mapping)
+                actions.append((i + 1, -1 - j))
         actions.extend((0, k) for k in after)
         self.rules.append((["H", *lhs], actions))
         self.heads.extend(seq(lhs[0]))
@@ -68,10 +77,12 @@ class Machine:
     def run(self, passes=96):
         a = self.a
         self.stack.update(self.start)
-        visible = sorted(self.stack - self.hidden)
+        visible = sorted(self.stack - self.hidden | {"stopped"})
         # Dispatch on the first state before testing its stack patterns.
         groups = {}
+        changes = [a.change(mapping) for mapping in self.maps]
         for inp, act in self.rules:
+            act = [(i, k if k >= 0 else changes[-1 - k]) for i, k in act]
             groups.setdefault(tuple(seq(inp[1])), []).append((inp, act))
         # For local rewrites, dispatch directly at the state glyph. A rule
         # can fail there without scanning past the entire heap every time.
@@ -79,23 +90,30 @@ class Machine:
         pure = []
         dispatch = []
         batch = []
+        # A nonmatching state cannot change on a later tick. Freeze it
+        # once, retaining the stack for diagnostics, instead of retrying
+        # it until the shaper consumes its entire operation budget.
+        stop = a.change({g: ["stopped", g] for g in self.heads})
+
+        def flush():
+            states = [v[0][1] for v in batch]
+            batch.append((["H", states], [(1, stop)]))
+            dispatch.append((["H", states], [(0, a.context(batch, visible=visible))]))
+            batch.clear()
+
         for states, rules in groups.items():
             if all(i > 0 for _, ops in rules for i, _ in ops):
                 local.extend((inp[1:], [(i - 1, k) for i, k in ops]) for inp, ops in rules)
                 pure.extend(states)
             else:
                 if batch and len(batch) + len(rules) > 8:
-                    dispatch.append(
-                        (["H", [v[0][1] for v in batch]], [(0, a.context(batch, visible=visible))])
-                    )
-                    batch = []
+                    flush()
                 batch.extend(rules)
         if batch:
-            dispatch.append(
-                (["H", [v[0][1] for v in batch]], [(0, a.context(batch, visible=visible))])
-            )
+            flush()
+        local.append(([pure], [(0, stop)]))
         dispatch.insert(0, (["H", pure], [(1, a.context(local, visible=visible))]))
         tick = a.context(dispatch, visible=visible)
         a.context(
-            [(["H", sorted(set(self.heads))], [(0, tick)] * 32)], visible=visible, repeat=passes
+            [(["H", sorted(set(self.heads))], [(0, tick)] * 128)], visible=visible, repeat=passes
         )

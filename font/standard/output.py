@@ -50,8 +50,8 @@ def output(m, proj, copy, drop, register):
     # Following the links once builds a stack of visits in source order.
     r(["children", "nil"], [])
     r(["children", PTR], ["read", 2, "list"])
-    for parent in ENV:
-        r(["list", VAL, FIELDS, parent], ["children", parent, "attr", 2, 3])
+    parent, get_parent = register("parent", ENV)
+    r(["list", VAL, FIELDS, ENV], ["children", "?", "attr", 2, 3, (4, parent)], after=get_parent)
     r(["attr", PTR, "child"], ["tree", 2])
     for name in ["gap", "padding", "radius"]:
         r(["attr", NUM, name], [bit[name], (2, number)])

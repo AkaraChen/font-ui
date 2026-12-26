@@ -9,13 +9,13 @@ from ot import seq
 
 CHARS = "".join(map(chr, range(32, 127))) + "\n\r\t\v\f"
 KEYS = ascii_letters + digits
-NAMES = bank("id", 16)
-FUN = bank("fn", 8)
+NAMES = bank("id", 32)
+FUN = bank("fn", 16)
 END = bank("end", len(FUN))
 IF = bank("if", 16)
 ELSE = bank("else", len(IF))
 FI = bank("fi", len(IF))
-LIT = bank("str", 24)
+LIT = bank("str", 96)
 CHAR = bank("char", 95)
 KEY = ["chr" + str(ord(c)) for c in KEYS]
 NUM = bank("num", 128)

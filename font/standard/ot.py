@@ -89,11 +89,46 @@ class Assembler:
         part = offsets(6 + 2 * len(keys), tables)
         self.lookup(4, [words(1, 6 + len(part), len(keys)) + part + self.cover(keys)], repeat=1)
 
+    def exact(self, rules):
+        # ChainContext format 1 groups exact tests by first glyph. Keep
+        # priority within each group and the original action order.
+        groups = {}
+        for inputs, actions, *context in rules:
+            back, ahead = context or ([], [])
+            first, *rest = inputs
+            groups.setdefault(first, []).append(
+                words(
+                    len(back),
+                    *map(self.gid, back),
+                    len(inputs),
+                    *map(self.gid, rest),
+                    len(ahead),
+                    *map(self.gid, ahead),
+                    len(actions),
+                    *(n for pair in actions for n in pair),
+                )
+            )
+        keys = sorted(groups, key=self.gid)
+        rows = [words(len(groups[k])) + offsets(2 + 2 * len(groups[k]), groups[k]) for k in keys]
+        body = offsets(6 + 2 * len(rows), rows)
+        return words(1, 6 + len(body), len(keys)) + body + self.cover(keys)
+
     def context(self, rules, **opts):
         # Format 3. Sequence indices refer to the current (edited) sequence.
         tables = []
-        for inputs, actions, *context in rules:
+        exact = []
+        for rule in rules:
+            inputs, actions, *context = rule
             back, ahead = context or ([], [])
+            if all(isinstance(t, str) for t in [*inputs, *back, *ahead]):
+                exact.append(rule)
+                if len(exact) >= 512:
+                    tables.append(self.exact(exact))
+                    exact = []
+                continue
+            if exact:
+                tables.append(self.exact(exact))
+                exact = []
             sets = list(map(self.cover, [*back, *inputs, *ahead]))
             pos = iter(accumulate(map(len, sets), initial=10 + 2 * len(sets) + 4 * len(actions)))
             head = []
@@ -102,6 +137,8 @@ class Assembler:
             tables.append(
                 words(3, *head, len(actions), *(v for a in actions for v in a)) + b"".join(sets)
             )
+        if exact:
+            tables.append(self.exact(exact))
         return self.lookup(6, tables, **opts)
 
     def install(self, font):

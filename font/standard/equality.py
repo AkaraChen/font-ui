@@ -30,10 +30,10 @@ def equality(m, register, text, read_text):
     r(["stringLeft", VAL, PTR], ["other", 2, 3])
     r(["stringLeft", VAL, STRING], ["strings", 2, 3])
     r(["stringLeft", VAL, VAL], ["different"])
-    for p in PTR:
-        r(["other", VAL, p], ["read", p, "otherType", p, 2])
-    r(["otherType", ropes, DATA, DATA, PTR], ["strings", 5])
-    r(["otherType", DATA, DATA, DATA, PTR, VAL], ["different"])
+    other, get_other = register("otherPtr", PTR)
+    r(["other", VAL, PTR], ["read", "?", "otherType", 2, 3, (3, other)], after=get_other)
+    r(["otherType", ropes, DATA, DATA, VAL, PTR], ["strings", 5, 6])
+    r(["otherType", DATA, DATA, DATA, VAL, PTR], ["different"])
 
     left, read_left = register("left", [*CHAR, "close"])
     r(

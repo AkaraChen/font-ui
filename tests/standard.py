@@ -164,6 +164,8 @@ def matrix():
 
     def case(name, source, events, expected=None):
         value = shape(wire(source.encode(), events, 8192))
+        if name == "third-duplicate":
+            assert "duplicate" in [g for _,g,_ in value["glyphs"]]
         if expected is not None:
             assert value["complete"] and value["output"] == expected, (
                 name,
@@ -172,7 +174,11 @@ def matrix():
             )
         else:
             assert not value["complete"], name
-        if name.startswith("toggle"):
+        if name.startswith("toggle") or name in (
+            "repeat-renderer",
+            "third-instance",
+            "third-duplicate",
+        ):
             dump(name + ".json", value)
         cases.append(
             {
@@ -272,6 +278,27 @@ def matrix():
                 marks[marks.index(4) + 1] = space + 1
             expected.extend(marks)
         case(name, source, "ABA", [*expected, 5, 0])
+    # Repeating a renderer retains its registration. Creating a third
+    # instance must allocate an independent binding and action.
+    repeated = text.replace("a(), b()", "a(), b(), a()")
+    third = text.replace(
+        "return function()\n  return Column",
+        'local c = Counter("C", "Likes", 2)\nreturn function()\n  return Column',
+    ).replace("a(), b()", "a(), b(), c()")
+    for name, src, events, items in [
+        (
+            "repeat-renderer",
+            repeated,
+            "",
+            [("A", "Stars", 0), ("B", "Votes", 0), ("A", "Stars", 0)],
+        ),
+        ("third-instance", third, "CABCC", [("A", "Stars", 1), b, ("C", "Likes", 6)]),
+    ]:
+        expected = [1, 2, 1, 6, 20, 7, 12]
+        for item in items:
+            expected.extend(row(*item))
+        case(name, src, events, [*expected, 5, 0])
+    case("third-duplicate", third.replace('"C"', '"B"'), "")
     ports = {}
     for brush, modifier in [(1, 10), (1, 2), (2, 10)]:
         records = []
