@@ -60,7 +60,10 @@ static void serialize(hb_font_t *font, hb_buffer_t *buffer) {
   hb_codepoint_t first;
   bool controls = n && hb_font_get_nominal_glyph(font, 0xe100, &first) &&
                   first == info[0].codepoint;
-  add("{\"controls\":%s,\"glyphs\":[", controls ? "true" : "false");
+  bool frame = n && hb_font_get_nominal_glyph(font, 0xe300, &first) &&
+               first == info[0].codepoint;
+  add("{\"controls\":%s,\"frame\":%s,\"glyphs\":[", controls ? "true" : "false",
+      frame ? "true" : "false");
   auto *draw = drawing();
   for (unsigned i = 0; i < n; ++i) {
     auto gid = info[i].codepoint;

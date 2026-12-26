@@ -1,24 +1,57 @@
 # 从字体的 Wasm 表执行 Lua 5.5.1
 
-**每个模式用同一份含 Wasm 表的通用字体执行翻倍组件和官方原版 `all.lua`。** 使用独立 HarfBuzz，未启用裁剪选项。普通版与原始 ltests 版分别有 13 条 testC 跳过与 1 条格式化跳过，另有使用生产格式化器的 ltests 构建。复核时看三份逐项清单，历史失败和修正见文末。[浏览器实验](#浏览器内的翻倍组件)加载普通版的同一份 TTF，完整套件由独立进程运行。原有[纯 GSUB 路径](direct.md)仍单独保留。
+**每个模式用同一份含 Wasm 表的通用字体执行翻倍组件和官方原版 `all.lua`。** 使用独立 HarfBuzz，未启用裁剪选项。普通版与原始 ltests 版分别有 13 条 testC 跳过与 1 条格式化跳过，另有使用生产格式化器的 ltests 构建。复核时看三份逐项清单，历史失败和修正见文末。[浏览器实验](#浏览器内的-dashboard)加载普通版的同一份 TTF，完整套件由独立进程运行。原有[纯 GSUB 路径](direct.md)仍单独保留。
 
-## 浏览器内的翻倍组件
+## 浏览器内的 Dashboard
 
-完成下一节至 `bash shaper/build.sh --wide` 的步骤后，保留原始 TTF 与独立排版器。使用同一 Emscripten 7.0.5、Node.js 24 和 npm。
+完成下文[分段执行](#复现当前的分段执行)至 `bash shaper/build.sh --wide` 的步骤后，保留原始 TTF 与独立排版器。使用同一 Emscripten 7.0.5、Node.js 24 和 npm。
 
 ```sh
 bash shaper/browser/build.sh
 npm ci
 npx playwright install chromium
 node tests/shaper-browser.mjs
+node tests/dashboard.mjs
 python3 -m http.server 8195 --bind 127.0.0.1 --directory dist/browser
 ```
 
-打开 [本机预览](http://127.0.0.1:8195/)。上、下、上得到 Value 4 和 Value 6。将 `* 2` 改为 `* 3`，把 `Value ` 改为 `Triple `，点「运行源码」后重复操作得到 Triple 9 和 Triple 9。关闭 Wasm 表后同一输入应明确失败，重新打开恢复历史。只发布 `dist/browser/` 的静态文件。运行时无需上传编辑内容，也没有远程求值接口。
+打开 [本机概览](http://127.0.0.1:8195/)。在 1280 像素宽的窗口点击第一张卡，再按 Tab 和空格切换第二张。用标题左边的按钮折叠侧栏，卡片从两列变成四列。右边的日历按钮统一切换月份。窄屏默认隐藏侧栏，可展开图标栏。侧栏内其他栏目仅用于呈现导航层级，本轮没有子页面、图表和明细表。
 
-- [构建](../shaper/browser/build.sh)直接复制 wide/complete/experiment.ttf。已验证版本的 SHA-256 为 `b389cd244c383f2704fc4667471c8ab7e7c9ca304b0ddacebcc1851c191434f1`。引擎单独编译为 engine.wasm，包含 HarfBuzz 和 WAMR。只有 TTF 内含 Lua。此页面需要专用的浏览器内排版器，普通 CSS 字体加载不会调用它。
+### 换页面和数据
+
+修改 [dashboard.lua](../shaper/browser/site/dashboard.lua) 的 metrics 数组即可改数量、排序和文案。直接改浏览器底部的源码再运行，或替换 dist/browser/dashboard.lua 后刷新。运行新程序会清空事件。在同一程序内调整窗口大小和切换侧栏会保留事件。也可以替换为以下完整程序。
+
+```lua
+local count = 0
+local increment = Action("X", function() count = count + 1 end)
+return function(view)
+  return Column { padding = 16, gap = 12,
+    Text("Window " .. view.width, "title"),
+    Row { onClick = increment, label = "Increment", border = "border",
+      padding = 16, radius = 12, Text("Count " .. count, "large") },
+  }
+end
+```
+
+- [打包器](../shaper/ui.py)只读取基础字体、Geist 和[共享布局库](../shaper/layout.lua)，生成 COLR 色层、图标、不同字号与字重、矩形和圆角字形。字体的 `LUI ` 表保存度量索引和库源码，`Wasm` 表包含 Lua 5.5.1 与[排版入口](../shaper/shape.c)。应用源码单独加载。
+- 最后一行 `--@1280x820:ABs` 表示宽、高与三个原始事件。字体执行程序，Action 将单个英文字母或数字绑定到闭包。字体按序重放，再渲染一次。不同组件必须有唯一键，命中目标不能嵌套。示例用 36 个大写字母和数字作为卡片键。
+- Row 水平排布，grow 分配剩余宽度，stretch 撑满行高。Column 纵排，Space() 吸收剩余空间。Grid 按最小列宽、列间距和列数上限排版，balance 在保持行数的条件下减少末行空位。每行取最高子项高度。Text 读取字体推进量，按单词或单字换行。
+- 头字形 U+E300 没有轮廓，其偏移给出整帧宽度和负高度。每像素 16 个坐标单位，后续字形均为零推进、绝对偏移。簇零为被动内容，其余簇是事件键的字符码。同一目标的轮廓成组输出，组前用同一空字形的 X 偏移逐字节携带辅助名称。宿主仅从字形取色、显示轮廓、按簇聚焦和转交事件。间隙没有命中框。
+- 当前输入为 ASCII，含末行最多 131071 字节。布局尺寸使用非负整数，视口上限 32768 像素，圆角上限 16 像素，输出上限 32768 个字形。UI 每次排版完成一帧，分段选项用于独立套件。替换字体时须同时更新其内的库与字形映射。
+- [概览回归](../tests/dashboard.mjs)从实页截图的边框定位同排点击，检查两方向的间隙、键盘与触摸、暂扣真实响应、回调失败和换程序。断网运行改为五张卡的页面，并从字形名独立读取可见数值。每个 Worker 请求均按原文用独立 HarfBuzz 重排，逐一核对 GID、簇、推进量与偏移。输出在 `test-results/shaper/dashboard/`。
+
+```sh
+{ cat shaper/browser/site/dashboard.lua; printf -- '--@1280x820:ABs'; } |
+  dist/shaper/shape-deep-16384 dist/browser/experiment.ttf wasm
+```
+
+## 浏览器内的翻倍组件
+
+打开 [翻倍示例](http://127.0.0.1:8195/counter.html)。上、下、上得到 Value 4 和 Value 6。将 `* 2` 改为 `* 3`，把 `Value ` 改为 `Triple `，点「运行源码」后重复操作得到 Triple 9 和 Triple 9。关闭 Wasm 表后同一输入应明确失败，重新打开恢复历史。只发布 `dist/browser/` 的静态文件。运行时无需上传编辑内容，也没有远程求值接口。
+
+- [构建](../shaper/browser/build.sh)直接复制 wide/complete/experiment.ttf。两种浏览器回归都核对下载的字体与套件普通版逐字节相同。引擎单独编译为 engine.wasm，包含 HarfBuzz 和 WAMR。只有 TTF 内含 Lua。此页面需要专用的浏览器内排版器，普通 CSS 字体加载不会调用它。
 - [页面](../shaper/browser/site/app.mjs)把原文与行地址注释送入[独立 Worker](../shaper/browser/site/worker.mjs)。[排版入口](../shaper/browser/display.cc)以原 TTF 新建 face，将完整 UTF-8 输入交给 `hb_shape_full`，只允许 wasm。HarfBuzz 从表内加载并调用 shape。禁表对照仅将该 face 的 Wasm 表读取替换成空表，仍调用同一个 API。每次排版后释放 face，避免程序之间共用虚拟机状态。
-- 输出按字形位置和 COLR 色层提取轮廓。SVG 直接绘制这些曲线，同一纵向偏移上的轮廓共用命中和键盘焦点。页面按行发出 A、B、C。宽度改变时重送相同输入。在等待排版时，点击与键盘输入只按顺序记录行地址。每次成功返回后，将下一条地址追加到刚确认的历史。失败时丢弃该次失败操作和后续排队输入，恢复到上一次成功的状态。切换程序前移除旧按钮。当前协议只支持水平前进、纵向偏移的单列按钮。ASCII 与长度限制见下文。
+- 输出按字形位置和 COLR 色层提取轮廓。SVG 直接绘制这些曲线，同一纵向偏移上的轮廓共用命中和键盘焦点。页面按行发出 A、B、C。宽度改变时重送相同输入。在等待排版时，点击与键盘输入只按顺序记录行地址。每次成功返回后，将下一条地址追加到刚确认的历史。失败时丢弃该次失败操作和后续排队输入，恢复到上一次成功的状态。切换程序前移除旧按钮。翻倍示例沿用单列协议。ASCII 与长度限制见下文。
 - [构建副本](../shaper/browser/port.py)使用 WAMR 32 位 C 解释器和 Emscripten 的 WASI 类型声明。WebAssembly 对间接调用做签名校验，通用寄存器桥在浏览器触发签名不匹配。[调用桥](../shaper/browser/dispatch.h)按 HarfBuzz 导入区分空返回值和 i32 返回值。另关闭 Linux 的大页对齐，避免 Emscripten 拒绝分段 munmap 导致连续两次排版后内存耗尽。保留软件边界检查和指令计量。外层 Worker 初始 192 MiB，上限 384 MiB。单次请求含加载限时 15 秒，超时终止 Worker。此页不挂载官方测试文件或导入系统命令。
 - [浏览器回归](../tests/shaper-browser.mjs)按响应字节比对套件 TTF，加载后断网。从截图蓝色区域取偏心点，覆盖改源码、改宽度、点间隙、Tab、空格、回车、禁表和错误恢复。截取实际 Worker 输入、输出，再启动独立 Linux HarfBuzz 逐项核对 GID、簇、推进量与偏移。另由测试端暂扣一次真实 Worker 响应，检查快速连点、重排期间的键盘输入、回调失败恢复和换程序。每批的 `*-trace.json` 记录响应放行前的命中、放行后完整请求序列及返回字形，编号 `.glyphs` 文件为独立排版结果。输出在 `test-results/shaper/browser/`，可指定 `PREVIEW` 为带末尾斜杠的静态预览地址。
 
@@ -99,7 +132,7 @@ sha256sum "$f" "$s/complete/linked.wasm" dist/complete/suite/all.lua
 2. [字体构建](../shaper/build.sh) 取和原生组件编译器相同的校验后源码树，把 Lua 5.5.1 核心、标准库和 [shape 入口](../shaper/shape.c) 静态链接在一个模块中。[子命令入口](../shaper/cli.c) 直接编入同一发行版的 lua.c，每次调用创建独立的 Lua 状态。internal 另用同版 ltests.c、ltests.h、调试分配器和 luai_openlibs 注册 T。编译过程不读取应用。Emscripten 的默认 _initialize 导出会导致 HarfBuzz 拒绝模块。[链接适配](../shaper/adapt.py) 去掉自动入口导出，在模块内提供冻结的时钟，未适配的文件描述符接口返回 ENOSYS。保留的 11 个导入均为 HarfBuzz 的缓冲区、字体、表和调试接口，见每个构建的 imports.log。
 3. [打包](../shaper/pack.py) 复用 LuaUI 的 COLR 和字形，在私用区增加行内字形映射，把模块原样装入大小写敏感的 `Wasm` 表。对照字体只删除该表并更新校验。检查脚本逐表核对其余内容。Lua 许可证见[上游 lua.h](https://www.lua.org/source/5.5/lua.h.html)，发布字体应附带源码包中 lua.h 末尾的版权许可及字体的 OFL。
 4. [宿主](../shaper/host.cc) 读取标准输入，只传入字体、原始 UTF-8 缓冲区以及可选文件表。只指定一个 shaper，直接调用 `hb_shape_full`。没有链接 Lua，没有取出字节码另行运行。HarfBuzz 自行寻找字体表、加载模块、调用 shape 并收回字形。可用 `nm -C dist/shaper/shape` 检查客户端依赖。
-5. 字体模块使用 `luaL_loadfilex` 和内存文件加载原始输入。Lua 自己处理首行 # 和 BOM 规则，当前输入通道只接受 ASCII。根程序返回渲染函数时，模块解析最后的 `--ABC` 式注释作为行地址，每次调用对应的 onClick 后重新调用根函数。状态、回调、标签和行顺序均由字体里的 Lua 执行。模块选择端帽、填充、文案，按字体度量在缓冲区内纵排。当前支持单个 Column 的 1–3 行，每行 1–15 个可打印 ASCII 字符，排除双引号和反斜线。输入上限 131071 字节，早期构建的 print 日志保留前 8191 字节，分段构建持续输出。浏览器实验按同一协议发送原文和事件。
+5. 字体模块使用 `luaL_loadfilex` 和内存文件加载原始输入。Lua 自己处理首行 # 和 BOM 规则，当前输入通道只接受 ASCII。根程序返回渲染函数时，模块解析最后的 `--ABC` 式注释作为行地址，每次调用对应的 onClick 后重新调用根函数。状态、回调、标签和行顺序均由字体里的 Lua 执行。模块选择端帽、填充、文案，按字体度量在缓冲区内纵排。旧协议支持单个 Column 的 1–3 行，每行 1–15 个可打印 ASCII 字符，排除双引号和反斜线。输入上限 131071 字节，早期构建的 print 日志保留前 8191 字节，分段构建持续输出。浏览器实验按同一协议发送原文和事件。
 6. [只读夹具](../shaper/files.py) 从校验后的官方测试包逐字节打包除 all.lua 外的 33 个 Lua 文件。宿主可挂载虚拟 FSys 表，不修改字体。模块内的 fopen 读取这些字节。[内存文件](../shaper/virtual.c) 支持临时文件、二进制读写、定位、删除和重定向。所有文件限于本次排版。宿主不提供 shell、网络、文件写入或本机动态库。
 7. [命令通道](../shaper/command.c) 支持串行管道、单双引号、env、echo、lua、输入输出重定向和错误流合并。参数上限 128，环境从空表开始，禁用嵌套命令。支持的命令由字体执行，未知命令退出 127。子状态共用同一模块和 C 静态存储，internal 的内存账本按命令保存恢复。没有完整进程隔离，ltests 的静态警告配置可能跨调用保留。没有宿主子进程。
 8. [模块表](../shaper/modules.c) 提供基于 stdio 的行输入和 5 个静态链接的官方 C 模块。`.so` 路径读取的是注册键，dlopen/dlsym 在字体内解析白名单，lib22.c 与 lib2.c 的同名入口分开链接。直接验证真实 C 函数调用，不能证明原生共享库装载或卸载行为。
