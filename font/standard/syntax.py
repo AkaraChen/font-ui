@@ -75,6 +75,7 @@ def syntax(m, look, take, remove, ops):
         "subscript",
         "stmtIndex",
         "stmtParen",
+        "methodTable",
         "tableField",
         "tableKey",
         "returns",
@@ -219,6 +220,10 @@ def syntax(m, look, take, remove, ops):
     r(["checkName", [*closing, *names, "semi"]], ["syntax.error.statement"])
     look(["methodName", names], ["methodArgs"], [take])
     look(["methodArgs", "lp"], ["checkArgs"], [take])
+    r(["methodArgs", strings], ["checkedCall"], [take])
+    look(["methodArgs", "lb"], ["fieldList", "methodTable"], [take])
+    r(["tailLiteral", TOKENS, "methodTable", "callStatement"], ["callSuffix", 2])
+    r(["tailLiteral", TOKENS, "methodTable"], ["tailExpr", 2])
     r(["methodArgs", closing], ["syntax.error.arguments"])
     look(["checkExpr"], ["operand"])
     r(["operand", ["not", "length", "sub", "bitXor"]], ["checkExpr"], [take])

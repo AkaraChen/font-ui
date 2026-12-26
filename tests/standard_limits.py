@@ -29,7 +29,7 @@ def measure(font, output):
         ("strings:404", excerpt("strings", 404, 404), [0, 65536]),
         ("nextvar", ALL.with_name("nextvar.lua").read_bytes(), [0, 16384]),
         ("dashboard-data", b"".join(script.splitlines(keepends=True)[:50]), [0, 8192]),
-        ("dashboard", script, [0, 8192]),
+        ("dashboard", script, [0, 8192, 16384, 32768]),
     ]:
         for n in pads:
             data = wire(src, "", n) if n else src

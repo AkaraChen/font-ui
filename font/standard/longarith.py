@@ -269,6 +269,20 @@ def fixed_floor(m, bus, fetch, promote):
     """
     r = m.rule
     numbers = [*PTR, *SIGNED]
+    # Integral floats already have a common scale of one. In particular
+    # a power followed by floor division need not allocate two products.
+    nonzero = [x for x in SIGNED if x != Z]
+    r(
+        ["decimalLeftOp", "decimalValue", Z, SIGNED, nonzero, "floorDiv"],
+        ["floorDiv", "?", 4, "asFloat", (5, bus)],
+        after=fetch,
+    )
+    r(["decimalOp", "decimalValue", Z, nonzero, SIGNED, "floorDiv"], ["floorDiv", 4, 5, "asFloat"])
+    r(
+        ["floorBoth", "decimalValue", Z, SIGNED, Z, nonzero],
+        ["floorDiv", "?", 4, "asFloat", (6, bus)],
+        after=fetch,
+    )
     # In a mixed expression the integral operand has no fractional part.
     r(
         ["decimalLeftOp", "decimalValue", SIGNED, SIGNED, SIGNED, "floorDiv"],

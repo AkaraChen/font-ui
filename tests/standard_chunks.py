@@ -265,6 +265,79 @@ def matrix():
     )
     check("shift-inverted", "assert(3 >> -4 == 12)", 0, status=FAILED)
     check("parallel-rebind", "local a,b=1,2 a,b=b,a assert(a==2 and b==1)", 1)
+    check(
+        "plain-method-string",
+        'local t={c="!"} function t:f(x) return x..self.c end assert(t:f"ok"=="ok!")',
+        1,
+    )
+    check(
+        "plain-method-table",
+        "local t={c=7} function t:f(x) return x[1]+self.c end assert(t:f{1}==8)",
+        1,
+    )
+    check(
+        "plain-method-statement",
+        "local t={n=1} function t:f(x) self.n=self.n+x[1] end t:f{2} assert(t.n==3)",
+        1,
+    )
+    check("plain-method-builtin", 'assert(("open"):find"en"==3)', 1)
+    check(
+        "plain-method-invalid",
+        "if false then local t={} t:m{3,4+} end",
+        0,
+        "syntax.error.operand",
+        REJECTED,
+    )
+    check(
+        "loop-addresses",
+        "local n=0 " + "for i=1,2 do n=n+i end " * 32 + "assert(n==96)",
+        1,
+        fuel=8192,
+    )
+    check(
+        "function-addresses",
+        "local f; "
+        + "".join(f"f=function() return {i} end;" for i in range(64))
+        + "assert(f()==63)",
+        1,
+        fuel=8192,
+    )
+    check(
+        "literal-addresses",
+        "local s; " + "".join(f's="{i + 100}";' for i in range(319)) + 'assert(s=="418")',
+        1,
+        fuel=8192,
+    )
+    check(
+        "condition-addresses",
+        "local n=0 " + "if n==0 then n=1 else n=n+1 end " * 32 + "assert(n==32)",
+        1,
+    )
+    check("repeat-addresses", "local n=0 " + "repeat n=n+1 until true; " * 12 + "assert(n==12)", 1)
+    check("while-addresses", "local n=0 " + "while n<2 do n=n+1 end; " * 8 + "assert(n==2)", 1)
+    for name, src, count in [
+        ("decimal-boundary", 'assert(tonumber("1279")==1279 and tonumber("1280")==1280)', 1),
+        (
+            "signed-decimal-wide",
+            'assert(tonumber("-129012")<0 and tonumber("  +54321  ")==54321)',
+            1,
+        ),
+        (
+            "decimal-trailing",
+            'assert(tonumber("  50003  b")==nil and tonumber("  50003b")==nil)',
+            1,
+        ),
+        (
+            "radix-trailing",
+            'assert(tonumber("  50003  b",10)==nil and tonumber("  50003b",10)==nil)',
+            1,
+        ),
+        ("radix-sign", 'assert(tonumber("-0x"..string.rep("f",16))==1)', 1),
+        ("radix-nil", 'assert(tonumber("  999",nil)==999 and not pcall(tonumber,{} ,2))', 1),
+        ("radix-wrong", 'assert(tonumber("ffffFFFF",16)==-1)', 0),
+        ("decimal-limit-wrong", 'assert(tonumber("-9223372036854775808")==math.maxinteger)', 0),
+    ]:
+        check(name, src, count, status=RETURNED if count else FAILED, fuel=8192)
     check("numeral-prefix", 'assert(tonumber("00xF")==nil and tonumber("0xF")==15)', 1)
     check("numeric-bases", 'assert(tonumber("25",6)==17 and tonumber("z",36)==35)', 1)
     check("wrong-radix", 'assert(tonumber("25",6)==25)', 0, status=FAILED)
@@ -550,6 +623,16 @@ assert(not a[6])""",
 
     check("mathcases-0", "assert(-3%5==2) assert(3%-5==-2) assert(-3%-5==-3)", 3)
     check("mathcases-1", "assert(3//2==1) assert(-3//2==-2) assert(3//-2==-2) assert(-3//-2==1)", 4)
+    for name, src, count in [
+        ("power-reversed", "assert(0xfff==2^12-1 and 2^12-1==0xfff)", 1),
+        ("power-types", 'assert(math.type(2^12)=="float" and math.type(3^2)=="float")', 1),
+        ("power-format", 'assert(tostring(2^12)=="4096.0" and math.tointeger(2^13)==8192)', 1),
+        ("power-limits", "assert(2^62==math.mininteger//-2 and 4096^0==1)", 1),
+        ("power-signed", "assert(3^7==2187 and (-3)^7==-2187)", 1),
+        ("power-mixed", "assert(2.0^12==4096 and 2^12.0==4096)", 1),
+        ("power-wrong-type", 'assert(math.type(2^12-1)=="integer")', 0),
+    ]:
+        check(name, src, count, status=RETURNED if count else FAILED, fuel=8192)
     check("mathcases-2", "assert(2^3^2==512) assert(-2^2==-4) assert((-2)^2==4)", 3)
     check(
         "mathcases-3",
@@ -631,6 +714,56 @@ assert(not a[6])""",
             "string-meta",
             'local x=getmetatable(""); assert(x==getmetatable("abc") and x.__index==string)',
             1,
+        ),
+        (
+            "primitive-meta",
+            "local mt={__metatable=7} debug.setmetatable(true,mt) assert(getmetatable(false)==7 and debug.getmetatable(false)==mt)",
+            1,
+        ),
+        (
+            "primitive-meta-table",
+            "debug.setmetatable(true,{__index={x=6}}) local b=false assert(b.x==6)",
+            1,
+        ),
+        (
+            "primitive-meta-heap",
+            "local m={__index=function(x,y) return x+y end} debug.setmetatable(3,m) assert((10.0)[3]==13)",
+            1,
+        ),
+        (
+            "primitive-meta-clear",
+            'local m=getmetatable("") debug.setmetatable("",nil) assert(not getmetatable("ab")) debug.setmetatable("a",m) assert(getmetatable("x")==m)',
+            2,
+        ),
+        (
+            "primitive-meta-functions",
+            "local m={} debug.setmetatable(print,m) assert(getmetatable(function() end)==m)",
+            1,
+        ),
+        (
+            "primitive-meta-order",
+            "debug.setmetatable(false,{__add=function() return 7 end}) debug.setmetatable(3,{__add=function() return 9 end}) assert(false+2==7 and 2+true==9)",
+            1,
+        ),
+        (
+            "primitive-meta-arithmetic",
+            "debug.setmetatable(0,{__add=function() return 55 end}) assert(1+2.0==3 and 2.0+1==3 and 2.0+1.0==3) assert(nil+2.0==55 and 1.0+nil==55)",
+            2,
+        ),
+        (
+            "primitive-meta-invalid",
+            'assert(not pcall(debug.setmetatable,3,"x")) assert(not pcall(debug.setmetatable,3,1.2))',
+            2,
+        ),
+        (
+            "primitive-meta-wrong",
+            "local m={} debug.setmetatable(false,m) assert(getmetatable(0)==m)",
+            0,
+        ),
+        (
+            "primitive-meta-cleared-wrong",
+            "local m={} debug.setmetatable(false,m) debug.setmetatable(true,nil) assert(getmetatable(false)==m)",
+            0,
         ),
         ("parallel-fields", "local a,b={x=4},{y=6}; a.x,b.y=b.y,a.x assert(a.x==6 and b.y==4)", 1),
         (

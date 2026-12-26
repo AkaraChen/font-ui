@@ -58,6 +58,12 @@ def tables(m, look, take, register, get_target, target, promote, argc):
     r(["named", NAMES, PTR], ["indexed", 2, 3], [take], after=[hooks])
     r(["post", "ls", PTR], ["expr", "index", 3], [take])
     r(["post", "rs", VAL, "index", PTR], ["indexed", 3, 5], [take], after=[hooks])
+    # Preserve the receiver itself, including false and nil. Dot access
+    # on an unindexable value stops before consuming the field name.
+    r(["post", "ls", VAL], ["expr", "basicKey", 3], [take])
+    r(["post", "rs", VAL, "basicKey", VAL], ["basicIndex", 3, 5], [take])
+    r(["post", "dot", VAL], ["call", argc[1], 3, "debug.getmetatable", "basicDot", 3])
+    r(["basicName", NAMES, PTR, VAL], ["basicIndex", 2, 4], [take])
     look(["indexed", keys, PTR, "lvalue"], ["destination", 2, 3])
     # Preserve both table identities and both keys before evaluating
     # either initializer. Writes commit from right to left.

@@ -8,7 +8,7 @@ from arithmetic import VALUES
 from lex import BYTES, SIGNED, TOKENS
 from lex import INTEGERS as U
 from machine import rename
-from runtime import COUNT, DATA, PTR, STRING, VAL
+from runtime import COUNT, DATA, PTR, SPECIAL, STRING, VAL
 
 
 def conversions(m, register):
@@ -35,9 +35,18 @@ def conversions(m, register):
     letters = BYTES[65:91] + BYTES[97:123]
     symbols = digits + letters
     digit = rename(symbols, U[:36] + U[10:36])
+    r(["call", COUNT[2], "nil", VAL, "tonumber"], ["call", COUNT[1], 4, "tonumber"])
     r(
-        ["call", COUNT[2], bases, [*STRING, *PTR], "tonumber"],
-        ["print", "?", text["close"], "baseInitial", 3, (4, bus)],
+        ["call", COUNT[2], bases, PTR, "tonumber"],
+        ["call", COUNT[1], "?", "type", "baseSource", 3, 4, (4, bus)],
+        after=get,
+    )
+    r(["got", "kind.string", "baseSource", bases, PTR], ["baseText", 4, 5])
+    r(["got", VAL, "baseSource", bases, PTR], ["raise", "nil"])
+    r(["call", COUNT[2], bases, STRING, "tonumber"], ["baseText", 3, 4])
+    r(
+        ["baseText", bases, [*STRING, *PTR]],
+        ["print", "?", text["close"], "baseInitial", 2, (3, bus)],
         after=get,
     )
     r(["call", COUNT[2], SIGNED, VAL, "tonumber"], ["raise", "nil"])
@@ -46,25 +55,45 @@ def conversions(m, register):
     for byte, sign in zip([43, 45], signs):
         r(["baseSign", BYTES[byte]], ["baseFirst", "?", sign], after=fetch)
     r(["baseSign", [*BYTES, "close"]], ["baseFirst", 2, "positive"])
-    r(["baseFirst", symbols], ["baseDigit", 2, zero])
-    r(["baseFirst", [*BYTES, "close"], signs, bases], ["badNumeric", 2])
+    # Accumulate non-decimal and explicit-base input modulo 2^64.
+    # A limb times a base fits in two sextets. First split the product,
+    # then add the incoming carry and advance. Keep all limbs on the
+    # stack so long numerals do not allocate a number per digit.
+    from words32 import D, Z
+
+    full = [D] * 11
+    queue, read = register("bitResult", D)
+    carries = U[:36]
     for n, base in enumerate(bases, 2):
         valid = [g for g, v in digit.items() if U.index(v) < n]
-        r(
-            ["baseDigit", valid, U, signs, base],
-            ["mul", base, "?", "baseProduct", (2, digit), (3, bus), 4, base],
-            after=get,
-        )
-    r(["got", U, "baseProduct", U], ["add", 2, 4, "baseValue"])
-    r(["got", U, "baseValue"], ["baseDigit", "?", 2], after=fetch)
-    for sign, mapping in zip(signs, [pos, neg]):
-        r(["baseDigit", end, U, sign, bases], ["numberEnd", 2, "got", (3, mapping)])
-    r(["baseDigit", BYTES, U, signs, bases], ["badNumeric", 2])
+        r(["baseFirst", valid, signs, base], ["baseRead", base, (2, digit), *[Z] * 10, 3])
+        r(["baseByte", valid, base], ["radix", base, (2, digit)])
+        product = {d: [D[i * n % 64], D[i * n // 64]] for i, d in enumerate(D)}
+        r(["radix", base, carries, D], ["carryDigit", base, 3, (4, product)])
+    r(["baseFirst", [*BYTES, "close"], signs, bases], ["badNumeric", 2])
+    inc = dict(zip(carries, U[1:]))
+    for c, carry in enumerate(carries):
+        low = {d: queue[D[(i + c) % 64]] for i, d in enumerate(D)}
+        for part, next_carry in [(D[: 64 - c], 5), (D[64 - c :], (5, inc))]:
+            if part:
+                r(["carryDigit", bases, carry, part, carries], ["radix", 2, (4, low), next_carry])
+    r(["radix", bases, carries, signs], ["radixReady", 2, 3, *["?"] * 11, 4], after=read * 11)
+    r(["radixReady", bases, carries, *full], ["baseRead", 2, *range(4, 15)])
+    r(["baseRead", bases, *full], ["baseByte", "?", 2, *range(3, 14)], after=fetch)
+    mask = {d: D[i % 16] for i, d in enumerate(D)}
+    r(
+        ["baseByte", end, bases, *full, signs],
+        ["numberEnd", 2, "packLong", *range(4, 14), (14, mask), "baseEnd", 15],
+    )
+    r(["baseByte", BYTES, bases, *full, signs], ["badNumeric", 2])
+    r(["got", nums, "baseEnd", "positive"], ["got", 2])
+    r(["got", nums, "baseEnd", "minus"], ["got", 2, "negText"])
+    r(["call", COUNT[0], "tonumber"], ["raise", "nil"])
     r(["call", COUNT[1], STRING, "math.tointeger"], ["numberText", 3, "toInteger"])
     r(["mathDecimal", "table", DATA, DATA, "math.tointeger"], ["got", "nil"])
     r(["got", "nil", "toInteger"], ["got", "nil"])
     r(["got", nums, "toInteger"], ["call", COUNT[1], 2, "math.tointeger"])
-    r(["call", COUNT[1], SIGNED, "tonumber"], ["got", 3])
+    r(["call", COUNT[1], [*SIGNED, *SPECIAL], "tonumber"], ["got", 3])
     r(["call", COUNT[1], STRING, "tonumber"], ["numberText", 3, "toNumber"])
     r(["call", COUNT[1], PTR, "tonumber"], ["read", 3, "numericType", 3])
     r(
@@ -132,6 +161,26 @@ def conversions(m, register):
                 ],
                 after=fetch,
             )
+    # Once an integer outgrows the immediate alphabet, feed the unread
+    # text stream into the same signed accumulator as source numerals.
+    limbs = list(range(2, 13))
+    r(
+        ["wholeDigit", digits, U[128:]],
+        ["expandBits", "?", "decimalDigits", (2, digit), "decimalText", (3, bus)],
+        after=get,
+    )
+    r(
+        ["checkDecimal", *[Z] * 10, D[8], "decimalText", "minus"],
+        ["appendDigits", *limbs, "decimalText", "minus"],
+    )
+    r(["appendDigits", *full, "decimalText"], ["textDigit", "?", *limbs], after=fetch)
+    r(
+        ["textDigit", digits, *full],
+        ["mulTen", (2, digit), *range(3, 14), "decimalStep", "decimalText"],
+    )
+    r(["textDigit", end, *full, "positive"], ["numberEnd", 2, "packLong", *range(3, 14)])
+    r(["textDigit", end, *full, "minus"], ["numberEnd", 2, "bits", *range(3, 14), "negativeBits"])
+    r(["textDigit", BYTES, *full, signs], ["badNumeric", 2])
     r(["decimalDigit3", digits[0]], ["decimalDigit3", "?"], after=fetch)
     r(["wholeDigit", dot], ["afterPoint", "?"], after=fetch)
     r(["afterPoint", digits], ["needsFraction", 2])
@@ -172,6 +221,9 @@ def conversions(m, register):
         r([marker, [*BYTES, "close"], *tail], ["badNumeric", 2])
     for tail in [
         ["got", SIGNED],
+        ["bits", *full, "negativeBits"],
+        ["packLong", *full, "baseEnd", signs],
+        ["packLong", *full],
         ["new", "decimalValue", SIGNED, SIGNED, "got"],
         ["scale", U, U, U, powers],
     ]:

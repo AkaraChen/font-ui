@@ -118,7 +118,7 @@ class Machine:
                 local.extend((inp[1:], [(i - 1, k) for i, k in ops]) for inp, ops in rules)
                 pure.extend(states)
             else:
-                if batch and len(batch) + len(rules) > 8:
+                if batch and len(batch) + len(rules) > 16:
                     flush()
                 batch.extend(rules)
         if batch:

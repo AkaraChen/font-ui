@@ -10,19 +10,20 @@ from ot import seq
 CHARS = "".join(map(chr, range(32, 127))) + "\n\r\t\v\f" + "".join(map(chr, range(128, 256)))
 KEYS = ascii_letters + digits
 NAMES = bank("id", 96)
-FUN = bank("fn", 32)
+FUN = bank("fn", 64)
 END = bank("end", len(FUN))
-IF = bank("if", 24)
-REPEAT = bank("repeat", 8)
+IF_COUNT = 32
+IF = bank("if", IF_COUNT + 8)
+REPEAT = bank("repeat", 12)
 UNTIL = bank("until", len(REPEAT))
 ELSE = bank("else", len(IF))
 FI = bank("fi", len(IF))
 WHILE = bank("while", 8)
-FOR = bank("for", 8)
+FOR = bank("for", 32)
 LOOP = WHILE + FOR
 BODY = bank("do", len(LOOP))
 NEXT = bank("nextLoop", len(LOOP))
-LIT = bank("str", 192)
+LIT = bank("str", 320)
 CHAR = bank("char", 95)
 BYTES = [*bank("control", 32), *CHAR, *bank("upperByte", 129)]
 SINGLE = bank("chr", 256)
@@ -771,9 +772,9 @@ def lex(a):
     number(a, "function", FUN)
     # An elseif is a nested if in the previous else scope. Delay its
     # extra closing end until the original inner arm has been paired.
-    number(a, "if", IF[:16])
-    number(a, "elseif", IF[16:])
-    change({i: ["else", i] for i in IF[16:]})
+    number(a, "if", IF[:IF_COUNT])
+    number(a, "elseif", IF[IF_COUNT:])
+    change({i: ["else", i] for i in IF[IF_COUNT:]})
     number(a, "repeat", REPEAT)
     fixed = bank("repeatHead", len(REPEAT))
     fix_repeat = a.change(rename(REPEAT, fixed))
@@ -789,22 +790,58 @@ def lex(a):
     # Resolved delimiters disappear from the next pass's projection.
     paired = bank("paired", len(FUN) + len(IF))
     mark = a.change(rename(FUN + IF, paired))
-    pairs = [([f, "end"], [(0, mark), (1, sub("end", e))]) for f, e in zip(FUN, END)]
+
+    # Resolve each closing delimiter in two substitutions. Choosing its
+    # row and column separately avoids a separate lookup per destination.
+    def targets(item, labels):
+        return dict(zip(labels, numbered_actions(a, item, labels)))
+
+    assign_end = targets("end", END + FI[:IF_COUNT] + NEXT)
+    assign_extra = dict(
+        zip(
+            FI[IF_COUNT:],
+            numbered_actions(a, "end", [[f, "end"] for f in FI[IF_COUNT:]]),
+        )
+    )
+    assign_else = targets("else", ELSE)
+    assign_do = targets("do", BODY)
+
+    def place(pos, ops):
+        return [(pos, k) for k in ops]
+
+    pairs = [([f, "end"], [(0, mark), *place(1, assign_end[e])]) for f, e in zip(FUN, END)]
     for i, e, f in zip(IF, ELSE, FI):
         begin = (0, mark)
-        finish = sub("end", [f, "end"] if i in IF[16:] else f)
-        pairs.append(([i, "then", "end"], [begin, (1, sub("then", "pairedThen")), (2, finish)]))
+        finish = assign_extra[f] if i in IF[IF_COUNT:] else assign_end[f]
+        pairs.append(
+            (
+                [i, "then", "end"],
+                [begin, (1, sub("then", "pairedThen")), *place(2, finish)],
+            )
+        )
         pairs.append(
             (
                 [i, "then", "else", "end"],
-                [begin, (1, sub("then", "thenElse")), (2, sub("else", e)), (3, finish)],
+                [
+                    begin,
+                    (1, sub("then", "thenElse")),
+                    *place(2, assign_else[e]),
+                    *place(3, finish),
+                ],
             )
         )
     resolved = bank("loop", len(LOOP))
     mark_loop = a.change(rename(LOOP, resolved))
     for head, body, end in zip(LOOP, BODY, NEXT):
         pairs.append(
-            ([head, "do", "end"], [(0, mark_loop), (1, sub("do", body)), (2, sub("end", end))])
+            (
+                [head, "do", "end"],
+                [
+                    (0, mark_loop),
+                    *place(1, assign_do[body]),
+                    *place(2, assign_end[end]),
+                ],
+            )
         )
     pairs.append((["do", "end"], [(0, sub("do", "blockDo")), (1, sub("end", "endDo"))]))
     a.context(
@@ -835,7 +872,7 @@ def lex(a):
     change(rename(TOKENS, SOURCE) | {"boot": ["init", PC]})
 
 
-def number(a, item, labels):
+def numbered_actions(a, item, labels):
     # Select a row then a column on the same glyph. Only the result
     # of the second substitution survives as a label. This shares both
     # selectors instead of allocating a unique lookup per destination.
@@ -843,10 +880,17 @@ def number(a, item, labels):
     rows = bank("labelRow", (len(labels) + width - 1) // width)
     choose = [a.change({item: row}) for row in rows]
     col = [a.change(dict(zip(rows, labels[j::width]))) for j in range(min(width, len(labels)))]
-    actions = [[(0, choose[i // width]), (0, col[i % width])] for i in range(len(labels))]
+    return [(choose[i // width], col[i % width]) for i in range(len(labels))]
+
+
+def number(a, item, labels):
+    actions = [[(0, row), (0, col)] for row, col in numbered_actions(a, item, labels)]
     rules = [([item], ops, [prev], []) for prev, ops in zip(labels, actions[1:])]
+    # Once full, the previous visible glyph is either the final label
+    # or an unnumbered item. Do not restart at label zero on overflow.
+    full = [labels[-1], item]
     a.context(
-        [*rules, ([item], [], [labels[-1]], []), ([item], actions[0])],
+        [*rules, ([item], [], [full], []), ([item], actions[0])],
         visible=[item, *labels],
         repeat=1,
     )

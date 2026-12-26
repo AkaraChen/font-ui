@@ -169,6 +169,7 @@ def inventory(workers):
         "font_sha256": sha(FONT),
         "harfbuzz": hb.version_string(),
         "files": len(results),
+        "whole_file_syntax": Counter(row["whole"].get("syntax", "no-glyphs") for row in results),
         "whole_file_outcomes": Counter(row["whole"]["status"] for row in results),
         "whole_file_execution": Counter(row["execution"] for row in results),
         "physical_lines": sum(row["lines"] for row in results),

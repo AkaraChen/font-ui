@@ -51,6 +51,7 @@ def wide(m, look, take, register, promote):
         ["read", "?", "wideRight", 3, 4, (6, ptr)],
         after=get_ptr,
     )
+    r(["wideRight", "decimalValue", Z, PTR], ["read", 4, "wideRight"])
     r(["wideRight", "wideNumber", PTR, PTR, PTR, PTR], ["unpackWord", 3, 4, "wideLeft", 5, 6])
     r(["wideRight", DATA, DATA, DATA, PTR, PTR], ["different"])
     r(

@@ -98,6 +98,28 @@ def wire(src, events, pad=0):
     return src + ("\u0100" + events + "\u01b0" * pad).encode()
 
 
+def label_limits():
+    # Exceed each bank by more than one item. The old numbering skipped
+    # the first overflow, then silently aliased the first label again.
+    for kind, statement, capacity in [
+        ("fn", b"f=function() return 1 end; ", 64),
+        ("str", b'f="aa"; ', 320),
+        ("if", b"if false then end; ", 32),
+        ("repeat", b"repeat until true; ", 12),
+        ("for", b"for i=1,0 do end; ", 32),
+        ("while", b"while false do end; ", 8),
+    ]:
+        src = b"local f; " + statement * (capacity + 4) + b"assert(true)"
+        result = shape(wire(src, "", 32768), lua_bytes=len(src))
+        prefix = "src." + kind
+        indices = [
+            name.removeprefix(prefix) for _, name, _ in result["glyphs"] if name.startswith(prefix)
+        ]
+        assert [int(i) for i in indices if i.isdecimal()] == list(range(capacity)), kind
+        assert result["status"] == "incomplete" and result["assertions_passed"] == 0, kind
+        dump("limit-" + kind + ".json", dict(result, source=src.decode(), padding=32768))
+
+
 def matrix():
     tt = TTFont(BytesIO(FONT))
     tables = sorted(tt.reader.keys())
@@ -402,6 +424,7 @@ return function() return Text(tostring(n)) end""",
     pair("toggle-changed", modified, a, ("B", "Votes", 10), "ABAB")
     assert cases[-1]["trace"] == ["compare.equal.false", "if0.false.else"] * 4
     dump("cases.json", cases)
+    label_limits()
 
     # No separator, fuel, flags, source changes or prior tokenization here.
     suite = ALL.read_bytes()
@@ -420,6 +443,7 @@ return function() return Text(tostring(n)) end""",
         ),
         ("mismatch", mismatch, other, ["compare.unequal.true", "if0.true.then"]),
     ]:
+        assert result["syntax"] == "syntax.valid"
         assert result["trace"] == decision and result["status"] == "incomplete"
         names = [g for _, g, _ in result["glyphs"]]
         before = names[: names.index("cursor")]

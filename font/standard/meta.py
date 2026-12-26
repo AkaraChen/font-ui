@@ -1,7 +1,7 @@
 """Metatable storage belongs to the table identity, not to an alias."""
 
 from lex import BUILTINS, CONSTANTS, INTEGERS, SIGNED
-from runtime import COUNT, DATA, ENV, FALSY, NAMES, PTR, VAL
+from runtime import COUNT, DATA, ENV, FALSY, NAMES, PTR, SPECIAL, STRING, VAL
 
 
 def meta(m, register, promote, remove, pop, env, getenv, getcaller):
@@ -21,7 +21,6 @@ def meta(m, register, promote, remove, pop, env, getenv, getcaller):
     m.hide("withMeta")
     r(["installMeta", ENV, PTR], ["withMeta", "writeIndex", 2, "metaSlot", 3, "got", 3])
     access(m, register, promote)
-    r(["call", COUNT[1], [*SIGNED, *CONSTANTS], "getmetatable"], ["got", "nil"])
     r(["got", "nil", "visibleMeta"], ["got", "nil"])
     r(["got", PTR, "visibleMeta"], ["indexed", "__metatable", 2, "getProtected", 2])
     r(["got", "nil", "getProtected", PTR], ["got", 4])
@@ -85,7 +84,10 @@ def access(m, register, promote):
     present = [g for g in VAL if g != "nil"]
     r(["metaRead", keys, PTR, "lvalue"], ["indexed", 2, 3, "lvalue"])
     r(["metaRead", keys, PTR, "secondDestination"], ["indexed", 2, 3, "secondDestination"])
-    move(["metaRead", keys, PTR], ["indexed", 2, 3, "getMissing", 2, 3])
+    move(["metaRead", keys, PTR], ["read", 3, "readTarget", 2, 3])
+    r(["readTarget", "table", ENV, DATA, keys, PTR], ["seekEntry", 3, 5, "getMissing", 5, 6])
+    r(["readTarget", DATA, DATA, DATA, keys, PTR], ["basicIndex", 5, 6])
+    move(["basicIndex", keys, VAL], ["call", COUNT[1], 3, "debug.getmetatable", "getMeta", 2, 3])
     r(["got", present, "getMissing", keys, PTR], ["got", 2])
     move(["metaWrite", VAL, keys, PTR], ["indexed", 3, 4, "setMissing", 3, 4, 2])
     move(["got", present, "setMissing", keys, PTR, VAL], ["writeIndex", 6, 4, 5])
@@ -107,6 +109,11 @@ def access(m, register, promote):
         )
         r(["got", BUILTINS, mode + "Hook", VAL], [mode + "Invoke", 2, 4])
     r(["got", "nil", ["getMeta", "getHook"], keys, PTR], ["got", "nil"])
+    r(["got", "nil", ["getMeta", "getHook"], keys, VAL], ["raise", "nil"])
+    move(
+        ["indexHook", "table", ENV, DATA, "get", PTR, keys, [v for v in VAL if v not in PTR]],
+        ["metaRead", 7, 6],
+    )
     move(["got", "nil", ["setMeta", "setHook"], keys, PTR, VAL], ["writeIndex", 6, 4, 5])
     # Only table-to-table delegation is a pure walk. Keep one checkpoint
     # per walk, doubling the distance to the next checkpoint (Brent).
@@ -146,7 +153,7 @@ def access(m, register, promote):
     r(["setLink", PTR, INTEGERS, INTEGERS], [])
     r(["raise", VAL, "stmt"], ["raise", 2])
     callables = [*PTR, *BUILTINS]
-    move(["getInvoke", callables, VAL, PTR], ["call", COUNT[2], 3, 4, 2, "firstHook"])
+    move(["getInvoke", callables, VAL, VAL], ["call", COUNT[2], 3, 4, 2, "firstHook"])
     move(["setInvoke", callables, VAL, PTR, VAL], ["call", COUNT[3], 5, 3, 4, 2, "ignoreHook"])
     r(["got", VAL, "firstHook"], ["got", 2])
     r(["got", VAL, "ignoreHook"], [])
@@ -188,8 +195,13 @@ def operators(m, register, promote, args):
     # Avoid heap reads for numeric operands or programs without metatables.
     candidates = [*ops, "gt", "ge"]
     enter = m.a.change({op: ["hookBinary", op] for op in candidates})
+    primitives = [*CONSTANTS, *BUILTINS, "mainThread"]
+    receivers = [*PTR, *primitives]
     route = m.projection(
-        [(["H", candidates, PTR], [(1, enter)]), (["H", candidates, VAL, PTR], [(1, enter)])]
+        [
+            (["H", candidates, receivers], [(1, enter)]),
+            (["H", candidates, VAL, receivers], [(1, enter)]),
+        ]
     )
     enabled = m.projection([(["H", "withMeta"], [(0, route)])])
     for op, other in (("gt", "lt"), ("ge", "le")):
@@ -205,16 +217,47 @@ def operators(m, register, promote, args):
     r(["eqRight", "table", ENV, DATA, eq, PTR, PTR], ["leftTable", 5, 6, 7])
     for step in ("eqLeft", "eqRight"):
         r([step, DATA, DATA, DATA, eq, PTR, PTR], ["different", 5])
+    # The same operation may see an integer in a single glyph or a
+    # heap-backed number. Check both kinds before looking up a handler.
+    immediate = [*SIGNED, *SPECIAL]
+    numeric = ["decimalValue", "scientific", "ratio", "wideNumber", "longBits", "longFraction"]
+    nonnumeric = ["thread", "asleep", "dead", "busy", "closure"]
+    move(["hookBinary", ops, PTR, immediate], ["read", 3, "rightKind", 2, 3, 4])
+    r(["rightKind", numeric, DATA, DATA], ["noMethod"])
+    r(["rightKind", DATA, DATA, DATA], ["leftNumber"])
     move(["hookBinary", ops, VAL, PTR], ["read", 4, "tryLeft", 2, 3, 4])
-    r(["hookBinary", ops, PTR, VAL], ["rightSide", 2, 3, 4])
+    # Same-type numeric arithmetic keeps its primitive semantics. When
+    # another operand requires dispatch, try the left type first.
+    direct = [*primitives, *SIGNED, *SPECIAL]
+    move(
+        ["hookBinary", ops, VAL, direct],
+        ["call", COUNT[1], 4, "debug.getmetatable", "leftMeta", 2, 3, 4],
+    )
+    r(["hookBinary", ops, VAL, VAL], ["rightSide", 2, 3, 4])
     r(["tryLeft", "table", ENV, DATA], ["leftTable"])
+    r(["tryLeft", numeric, DATA, DATA, ops, [*immediate, *STRING], PTR], ["noMethod", 5, 6, 7])
+    move(["tryLeft", numeric, DATA, DATA, ops, PTR, PTR], ["read", 6, "rightKind", 5, 6, 7])
+    r(["tryLeft", numeric, DATA, DATA], ["leftNumber"])
+    r(["leftNumber", ops, VAL, VAL], ["library", "kind.number", "leftMeta", 2, 3, 4])
+    move(
+        ["tryLeft", nonnumeric, DATA, DATA, ops, VAL, PTR],
+        ["call", COUNT[1], 7, "debug.getmetatable", "leftMeta", 5, 6, 7],
+    )
     r(["tryLeft", DATA, DATA, DATA], ["rightSide"])
     move(["leftTable", ops, VAL, PTR], ["indexed", "metaSlot", 4, "leftMeta", 2, 3, 4])
     move(["rightSide", ops, PTR, VAL], ["read", 3, "tryRight", 2, 3, 4])
+    move(
+        ["rightSide", ops, direct, VAL],
+        ["call", COUNT[1], 3, "debug.getmetatable", "rightMeta", 2, 3, 4],
+    )
     r(["rightSide", ops, VAL, VAL], ["noMethod", 2, 3, 4])
     move(
         ["tryRight", "table", ENV, DATA, ops, PTR, VAL],
         ["indexed", "metaSlot", 6, "rightMeta", 5, 6, 7],
+    )
+    move(
+        ["tryRight", [*numeric, *nonnumeric], DATA, DATA, ops, PTR, VAL],
+        ["call", COUNT[1], 6, "debug.getmetatable", "rightMeta", 5, 6, 7],
     )
     r(["tryRight", DATA, DATA, DATA], ["noMethod"])
     for side, fallback in (("left", "rightSide"), ("right", "noMethod")):
@@ -233,7 +276,21 @@ def operators(m, register, promote, args):
     r(["got", VAL, "hookValue", ops], ["got", 2])
 
     suffix = [
-        t for t in TOKENS if t not in ("power", "widePart", "lp", "ls", "dot", "colon", *METHODS)
+        t
+        for t in TOKENS
+        if t
+        not in (
+            "power",
+            "widePart",
+            "decimalPart",
+            "scaleUp",
+            "scaleDown",
+            "lp",
+            "ls",
+            "dot",
+            "colon",
+            *METHODS,
+        )
     ]
     for op, name in [("lengthOf", "__len"), ("neg", "__unm"), ("complement", "__bnot")]:
         field = SPELL[name]
@@ -242,8 +299,17 @@ def operators(m, register, promote, args):
             ["unaryReceiver", "table", ENV, DATA, field, PTR],
             ["indexed", "metaSlot", 6, "unaryMeta", field, 6],
         )
+        if op == "lengthOf":
+            r(
+                ["post", suffix, direct, op],
+                ["call", COUNT[1], 3, "debug.getmetatable", "unaryMeta", field, 3],
+            )
+            r(
+                ["unaryReceiver", [*numeric, *nonnumeric], DATA, DATA, field, PTR],
+                ["call", COUNT[1], 6, "debug.getmetatable", "unaryMeta", field, 6],
+            )
         r(["got", PTR, "unaryMeta", field], ["indexed", field, 2, "unaryMethod", field])
-        move(["got", methods, "unaryMethod", field, PTR], ["call", COUNT[2], 5, 5, 2, "firstHook"])
+        move(["got", methods, "unaryMethod", field, VAL], ["call", COUNT[2], 5, 5, 2, "firstHook"])
         if op == "lengthOf":
             r(
                 ["got", "nil", ["unaryMeta", "unaryMethod"], field, PTR],

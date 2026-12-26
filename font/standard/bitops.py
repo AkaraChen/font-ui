@@ -39,6 +39,7 @@ def bitops(m, register, promote):
     )
     r(["sameValue", "compareLow", numbers, numbers], ["compare", 3, 4])
     r(["different", "compareLow", numbers, numbers], ["different"])
+    r(["compareBits", "decimalValue", Z, PTR], ["read", 4, "compareBits"])
     r(["compareBits", DATA, DATA, DATA, numbers, numbers], ["different"])
     r(["expandBits", PTR], ["read", 2, "wordKind"])
     r(["wordKind", "longBits", numbers, numbers], ["expandHalf", 3, "upperRead", 4])

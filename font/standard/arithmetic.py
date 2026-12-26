@@ -291,16 +291,28 @@ def numbers(m, take, register, look, promote):
         ["new", "decimalValue", "?", 2, (4, value), "got"],
         after=get_value,
     )
+    # A ratio such as 4/3 can be added directly to an integral float
+    # by using its signed whole part in the common numerator.
+    r(
+        ["addRight", "ratio", SIGNED, UINT, PTR],
+        ["read", "?", "addLeft", "ratio", 3, 4, (5, ptr)],
+        after=get_ptr,
+    )
+    r(
+        ["addLeft", "decimalValue", ZERO, SIGNED, "ratio", SIGNED, UINT],
+        [(4, value), "decimalOp", "ratio", 6, 7, "?", "add"],
+        after=get_value,
+    )
     # Preserve the numeric subtype through mixed sums with an integral float.
     for op in ("add", "sub", "mul", "divide", "mod", "floorDiv", "power"):
         r([op, SIGNED, PTR], ["read", "?", "decimalLeftOp", 2, (3, ptr), op], after=get_ptr)
         r(
-            ["decimalLeftOp", "decimalValue", ZERO, SIGNED, SIGNED, op],
+            ["decimalLeftOp", "decimalValue", ZERO, [*SIGNED, *PTR], SIGNED, op],
             [op, "?", 4, (5, value), "asFloat"],
             after=get_value,
         )
         r([op, PTR, SIGNED], ["read", 2, "decimalOp", 3, op])
-        r(["decimalOp", "decimalValue", ZERO, SIGNED, SIGNED, op], [op, 4, 5, "asFloat"])
+        r(["decimalOp", "decimalValue", ZERO, [*SIGNED, *PTR], SIGNED, op], [op, 4, 5, "asFloat"])
     # Fractions carry their own sign. When an integer crosses zero
     # borrow a unit to keep both limbs of a decimal pointing the same way.
     for state in ("decimalOp", "decimalLeftOp"):
@@ -346,7 +358,24 @@ def numbers(m, take, register, look, promote):
         ["new", "decimalValue", "?", 2, (4, value), "got"],
         after=get_value,
     )
-    r(["got", PTR, "asFloat"], ["got", 2])
+    from runtime import DATA
+
+    # Carry an exact integral float outside the immediate range in a
+    # decimal record with a wide whole part. Do not lose its Lua subtype.
+    r(["got", PTR, "asFloat"], ["read", 2, "floatResult", 2])
+    r(
+        ["floatResult", ["wideNumber", "longBits"], DATA, DATA, PTR],
+        ["new", "decimalValue", ZERO, 5, "got"],
+    )
+    r(["floatResult", DATA, DATA, DATA, PTR], ["got", 5])
+    r(["negNumber", "decimalValue", ZERO, PTR], ["read", 4, "negNumber", "asFloat"])
+    r(
+        ["mathDecimal", "decimalValue", ZERO, PTR, ["math.floor", "math.ceil", "math.tointeger"]],
+        ["got", 4],
+    )
+    r(["numberType", "decimalValue", ZERO, PTR], ["got", "kind.float"])
+    r(["fractionPart", "decimalValue", ZERO, PTR], ["fractionText", ZERO])
+    r(["printed", "decimalValue", ZERO, PTR, PTR], ["print", 4, "read", 5, "fractionPart"])
     r(["got", SIGNED, "asFloat"], ["new", "decimalValue", ZERO, 2, "got"])
     r(["call", COUNT[1], SIGNED, "math.abs"], ["got", (3, absolute)])
     r(["call", COUNT[1], SIGNED, ["math.ceil", "math.floor", "math.tointeger"]], ["got", 3])
@@ -477,14 +506,38 @@ def numbers(m, take, register, look, promote):
     r(["remainderSign", UINT, "minus"], ["got", (2, inverse)])
     r(["remainderSign", UINT, "positive"], ["got", 2])
 
-    r(["power", negative, SIGNED], ["power", (2, inverse), 3, "reciprocal"])
+    # Exponentiation returns a float. Use exact integer intermediates
+    # while all significant bits fit. Powers of two require only a shift
+    # and are exact all the way up to the signed magnitude limit.
+    numbers = [*SIGNED, *PTR]
+    r(["power", negative, SIGNED], ["integerPower", (2, inverse), 3, "reciprocal"])
     r(["got", SIGNED, "reciprocal"], ["divide", 2, UINT[1]])
-    r(["power", ZERO, SIGNED], ["got", UINT[1]])
-    r(["power", UINT[1:], SIGNED], ["powerStep", UINT[1], 2, 3])
-    r(["powerStep", SIGNED, ZERO, SIGNED], ["got", 2])
+    r(["power", UINT, SIGNED], ["integerPower", 2, 3, "asFloat"])
     r(
-        ["powerStep", SIGNED, UINT[1:], SIGNED],
+        [
+            "decimalLeftOp",
+            ["wideNumber", "longBits", "ratio", "scientific", "longFraction"],
+            DATA,
+            DATA,
+            ZERO,
+            "power",
+        ],
+        ["new", "decimalValue", ZERO, UINT[1], "got"],
+    )
+    r(["integerPower", ZERO, SIGNED], ["got", UINT[1]])
+    for e in range(1, 11):
+        exponents = UINT[1 : 62 // e + 1]
+        r(
+            ["integerPower", exponents, UINT[1 << e]],
+            ["shl", (2, {x: UINT[k * e] for k, x in enumerate(exponents, 1)}), UINT[1]],
+        )
+    for exponent in range(1, 54):
+        exact = [g for n, g in VALUES.items() if abs(n) ** exponent <= (1 << 53)]
+        r(["integerPower", UINT[exponent], exact], ["powerStep", UINT[1], 2, 3])
+    r(["powerStep", numbers, ZERO, SIGNED], ["got", 2])
+    r(
+        ["powerStep", numbers, UINT[1:], SIGNED],
         ["mul", "?", 2, "againPower", (3, dec), 4, (4, save)],
         after=fetch,
     )
-    r(["got", SIGNED, "againPower"], ["powerStep", 2])
+    r(["got", numbers, "againPower"], ["powerStep", 2])

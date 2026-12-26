@@ -4,8 +4,8 @@ The registry is separate from lexical bindings. Its pointers are stable
 across calls, even if a local variable hides the global library name.
 """
 
-from lex import LIBRARIES, MEMBERS, METHODS, NUM, SIGNED, SPELL, TOKENS
-from runtime import COUNT, DATA, ENV, KEY_STRINGS, PTR, STRING, VAL
+from lex import LIBRARIES, MEMBERS, METHODS, NUM, SPELL, TOKENS
+from runtime import COUNT, ENV, KEY_STRINGS, PTR, STRING, VAL
 
 
 def modules(m, register):
@@ -27,18 +27,30 @@ def modules(m, register):
     r(["different", "testedModule", text, list(names)], ["requireFrom", 3])
     r(["requireFrom", text], ["unsupported.module", 2])
 
-    # The string metatable belongs to the type, independently of any
-    # specific string. Its __index field refers to the same module.
-    meta = "stringMetatable"
-    r(["call", COUNT[1], STRING, "getmetatable"], ["library", meta, "visibleMeta"])
-    r(["call", COUNT[1], STRING, "debug.getmetatable"], ["library", meta])
-    r(["call", COUNT[1], [*SIGNED, "true", "false", "nil"], "debug.getmetatable"], ["got", "nil"])
+    # Ordinary tables own individual metatables. For all other Lua
+    # types, including heap-backed numbers and ropes, the type selects
+    # one state-local slot. A cleared slot must differ from one that has
+    # never been initialized (notably for the default string metatable).
+    meta = "kind.string"
+    basic = [meta, "kind.number", "kind.boolean", "kind.nil", "kind.function", "kind.thread"]
     for fn, suffix in [("getmetatable", ["visibleMeta"]), ("debug.getmetatable", [])]:
-        r(["call", COUNT[1], PTR, fn], ["read", 3, "metaReceiver", 3, *suffix])
-    r(["metaReceiver", "table", ENV, DATA, PTR], ["indexed", "metaSlot", 5])
-    ropes = ["string", "pair", "repetition", "identityString", "delimited"]
-    r(["metaReceiver", ropes, DATA, DATA, PTR], ["library", meta])
-    r(["metaReceiver", DATA, DATA, DATA, PTR], ["got", "nil"])
+        r(["call", COUNT[1], VAL, fn], ["call", COUNT[1], 3, "type", "getTypeMeta", 3, *suffix])
+    r(["got", "kind.table", "getTypeMeta", PTR], ["indexed", "metaSlot", 4])
+    r(["got", basic, "getTypeMeta", VAL], ["library", 2])
+    r(
+        ["call", COUNT[2], PTR, VAL, "debug.setmetatable"],
+        ["call", COUNT[1], 3, "type", "checkTypeMeta", 3, 4],
+    )
+    r(["got", "kind.table", "checkTypeMeta", PTR, VAL], ["setTypeMeta", 4, 5])
+    r(["got", basic, "checkTypeMeta", PTR, VAL], ["raise", "nil"])
+    r(["call", COUNT[2], "nil", VAL, "debug.setmetatable"], ["setTypeMeta", "nil", 4])
+    r(["call", COUNT[2], VAL, VAL, "debug.setmetatable"], ["raise", "nil"])
+    r(
+        ["setTypeMeta", ENV, VAL],
+        ["call", COUNT[1], "?", "type", "saveTypeMeta", 2, 3, (3, ref)],
+        after=fetch,
+    )
+    r(["got", "kind.table", "saveTypeMeta", ENV, PTR], ["installMeta", 4, 5])
     # Arithmetic consumes the evaluated operands, in reverse order.
     # Invoke a user-installed handler using the normal closure call path.
     bitops = {
@@ -64,13 +76,13 @@ def modules(m, register):
         r(["got", PTR, "metaOperator", SPELL[method]], ["indexed", SPELL[method], 2, "bitMethod"])
     r(["got", PTR, "bitMethod", VAL, VAL], ["call", COUNT[2], (2, ref), 4, 5, "?"], after=fetch)
     r(["got", "nil", "bitMethod", VAL, VAL], ["raise", "nil"])
-    r(["call", COUNT[2], ENV, PTR, "debug.setmetatable"], ["installMeta", 3, 4])
     r(["got", PTR, "initStringMeta"], ["new", 2, "__index", "nil", "moduleList", meta])
 
-    slots = [*names, meta]
-    stored = {p: "library." + p for p in PTR}
+    slots = [*names, *basic]
+    stored = {p: "library." + p for p in ENV}
     m.hide(list(stored.values()))
     send = m.a.change({v: [v, ref[p]] for p, v in stored.items()})
+    m.hide("oldMetaSlot")
     for slot in slots:
         tag = "slot." + slot
         m.hide(tag)
@@ -79,8 +91,19 @@ def modules(m, register):
         )
         read = m.projection([(["H", tag], [(1, address)])])
         r(["library", slot], ["cached", "?", slot], after=[read, *fetch])
+        if slot in basic:
+            # Retire the previous tag before installing another association.
+            # Its old pointer is then unreachable by the slot projection.
+            retire = m.projection([(["H", tag], [(1, m.a.change({tag: "oldMetaSlot"}))])])
+            r(
+                ["got", slot, "saveTypeMeta", ENV, VAL],
+                ["withMeta", tag, (4, stored), "got", 5],
+                before=[retire],
+            )
         if slot == meta:
             r(["cached", "?", slot], ["library", SPELL["string"], "initStringMeta"])
+        elif slot in basic:
+            r(["cached", "?", slot], ["got", "nil"])
         else:
             fields = []
             for fn in MEMBERS:
@@ -102,7 +125,7 @@ def modules(m, register):
                 fields.extend(["utf8Pattern", SPELL["charpattern"]])
             r(["cached", "?", slot], ["moduleList", "nil", *fields, slot])
         r(["moduleReady", PTR, slot], [tag, (2, stored), "got", 2])
-    r(["cached", PTR, slots], ["got", 2])
+    r(["cached", ENV, slots], ["got", 2])
     # Build the chain with the same (value,key,next) layout as a Lua
     # constructor, so iteration and subsequent mutations need no special case.
     for name in MEMBERS:

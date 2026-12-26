@@ -195,7 +195,12 @@ def runtime(m):
     take = at_cursor([(1, place_cursor), (0, const([PC], []))])
 
     def jump(labels):
-        return [proj([(["H", "src." + t], [(1, place_cursor)])]) for t in labels]
+        # A filter exposes just the chosen label to a common jump rule.
+        # The same subtable is reusable for functions and every loop.
+        return [
+            a.context([(["H", SOURCE], [(1, place_cursor)])], visible=["H", "src." + t])
+            for t in labels
+        ]
 
     skip = jump(END)
     enter = jump(FUN)
@@ -244,10 +249,11 @@ def runtime(m):
     ]
     reverse = a.context([([b, "?"], ops) for b, ops in zip(bus, transfers)], visible=["?", *bus])
     copy = [(["H", bus], [(1, reverse)])]
-    for i in range(0, len(bus), 48):
-        group = bus[i : i + 48]
+    transfer_size = 96
+    for i in range(0, len(bus), transfer_size):
+        group = bus[i : i + transfer_size]
         read = a.context(
-            [(["H", "?", b], ops) for b, ops in zip(group, transfers[i : i + 48])],
+            [(["H", "?", b], ops) for b, ops in zip(group, transfers[i : i + transfer_size])],
             visible=["H", "?", *bus],
         )
         copy.append((["H", "?", group], [(0, read)]))
@@ -356,10 +362,11 @@ def runtime(m):
         (["H", p], [(0, a.context([(["H", tag], [(1, choose)])], visible=["H", t]))])
         for p, t in zip(PTR, tag)
     ]
+    address_group = 16
     indirect = proj(
         [
-            (["H", PTR[i : i + 8]], [(0, proj(selectors[i : i + 8], PTR))])
-            for i in range(0, len(PTR), 8)
+            (["H", PTR[i : i + address_group]], [(0, proj(selectors[i : i + address_group], PTR))])
+            for i in range(0, len(PTR), address_group)
         ]
     )
     fields = a.context(
@@ -394,7 +401,7 @@ def runtime(m):
         "classify",
         "otherType",
         "array",
-        "metaReceiver",
+        "readTarget",
         "rangeBound",
         "wideShift",
         "wideChar",
@@ -444,6 +451,7 @@ def runtime(m):
         "fractionOther",
         "ratioRight",
         "floatingBase",
+        "floatResult",
         "encodeNumber",
         "concatSize",
         "insertSize",
@@ -460,6 +468,7 @@ def runtime(m):
         "indexHook",
         "tryLeft",
         "tryRight",
+        "rightKind",
         "eqLeft",
         "eqRight",
         "unaryReceiver",
@@ -799,14 +808,18 @@ def runtime(m):
 
     meta(m, register, promote, remove, pop, env, getenv, getcaller)
     r(["got", VAL, "globalLoaded"], ["got", 2])
-    look(["got", PTR, "methodReceiver", PTR], ["openMethod", 2, 4])
+    callable_values = [*BUILTINS, *PTR]
+    look(["got", callable_values, "methodReceiver", PTR], ["openMethod", 2, 4])
+    r(["got", PTR, "bareMethod", VAL, callable_values], ["call", COUNT[2], 2, 4, 5])
     r(
-        ["openMethod", "lp", PTR, PTR],
+        ["openMethod", "lp", callable_values, PTR],
         ["arguments", COUNT[1], "?", 3, (4, target)],
         [take],
         get_target,
     )
     patterns(m, register, promote, *register("text", [*BYTES, "close"]))
+    r(["got", "nil", "basicDot", VAL], ["unsupported.index", 4])
+    look(["got", PTR, "basicDot", VAL], ["basicName", 2, 4], [take])
     look(["got", VAL], ["post", 2])
     r(["post", STRING, [*BUILTINS, *PTR]], ["call", COUNT[1], 2, 3], [take])
     receiver, read_receiver = register("subject", [*STRING, *PTR])
@@ -817,6 +830,20 @@ def runtime(m):
         [take],
         read_receiver,
     )
+    for stage, names, owner, method in [
+        ("openMethod", callable_values, PTR, 3),
+        ("methodCall", list(METHODS), [*STRING, *PTR], (3, METHODS)),
+    ]:
+        for token, prefix in [
+            (STRING, ["call", COUNT[2], 2]),
+            ("lb", ["fields", "nil", "table", NUM[0], "bareMethod"]),
+        ]:
+            r(
+                [stage, token, names, owner],
+                [*prefix, "?", method, (4, receiver)],
+                [take],
+                read_receiver,
+            )
     look(["post", "colon", PTR], ["namedMethod", 3], [take])
     r(["namedMethod", NAMES, PTR], ["metaRead", 2, 3, "methodReceiver", 3], [take])
     r(["post", "lp", VAL], ["arguments", COUNT[0], 3], [take])

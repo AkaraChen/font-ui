@@ -26,6 +26,7 @@ def equality(m, register, text, read_text, promote):
     # zero fractional part. String pointers keep the byte comparison path.
     for v in [*SIGNED, *CONSTANTS, *BUILTINS, *PTR]:
         r(["compare", v, v], ["sameValue"])
+    r(["classify", "decimalValue", zero, PTR, PTR, [*PTR, *SIGNED]], ["compare", 4, 6])
     # Compare ratios by cross-multiplication, under the integer bound.
     r(
         ["classify", "ratio", SIGNED, SIGNED, PTR, PTR],
