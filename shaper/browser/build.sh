@@ -4,6 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")/../../dist/shaper"
 src=../../shaper/browser
 out=../browser
+rm -f "$out"/{viewer,typeset,style}.css
 mkdir -p engine/src "$out"/licenses
 # Same source and memory/stack settings as the native comparison. Select
 # WAMR's portable 32-bit C path and use Emscripten's own WASI declarations.

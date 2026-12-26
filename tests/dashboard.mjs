@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { PNG } from 'pngjs'
-import { launch, suite, compare } from './shaper-driver.mjs'
+import { launch, suite, compare, action, settle, command, focus, idleCommand } from './shaper-driver.mjs'
 
 const out = 'test-results/shaper/dashboard/'
 mkdirSync(out, { recursive: true })
@@ -41,26 +41,21 @@ function replay(call, name) {
 async function check(name, events, columns, expected, code = source, disable = false) {
   const { width, height } = page.viewportSize()
   const input = code + `--@${width}x${height}:${events}`
-  await page.waitForFunction(input => window.calls.at(-1)?.input === input &&
-    !document.getElementById('enabled').disabled, input, { timeout: 8000 })
+  const state = await settle(page, input)
   const calls = await page.evaluate(start => window.calls.slice(start), checked)
   checked += calls.length
   assert.ok(calls.length)
   const call = calls.at(-1)
   assert.equal(call.disable, disable)
-  assert.equal(await page.textContent('#raw'), input)
-  assert.equal(await page.textContent('#events'), '--' + events)
+  assert.equal(state.tape, events)
   const decoded = calls.map((item, i) => replay(item, item === call ? name : name + '-' + i)).at(-1)
-  const boxes = await page.locator('#output [role=button]').evaluateAll(groups => groups.map(g => {
-    const { x, y, width, height } = g.getBoundingClientRect()
-    return { key: g.dataset.row, label: g.getAttribute('aria-label'), x, y, width, height }
-  }))
+  const boxes = state.boxes
   assert.deepEqual(decoded.values, expected)
   if (disable) {
     assert.equal(boxes.length, 0)
-    assert.match(await page.textContent('#notice'), /Wasm 表已关闭.*排版失败/)
+    assert.match(state.error, /Wasm disabled/)
   } else {
-    assert.equal(await page.textContent('#notice'), '')
+    assert.equal(state.error, '')
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width)
     const cards = boxes.slice(2, -3)
     assert.deepEqual(boxes.slice(-3).map(b => b.key), ['n', 't', 'w'])
@@ -108,7 +103,9 @@ async function borders() {
 
 async function gap(x, y) {
   const count = await page.evaluate(() => window.calls.length)
+  const n = await page.evaluate(() => window.responses)
   await page.mouse.click(x, y)
+  await page.waitForFunction(n => window.responses > n, n)
   assert.equal(await page.evaluate(() => window.calls.length), count)
   assert.deepEqual(await page.evaluate(() => window.hits), [])
   gaps.push({ x, y, ...page.viewportSize(), count })
@@ -119,7 +116,7 @@ async function click({ x, y }) {
 }
 
 async function hold(action) {
-  await page.evaluate(() => { window.hold = true })
+  await page.evaluate(() => { window.ui.postMessage({ type: 'hold' }) })
   await action()
   await page.waitForFunction(() => window.release)
 }
@@ -157,28 +154,28 @@ try {
   await check('enter', 'ABCDDC', 4, mixed)
   await page.setViewportSize({ width: 1280, height: 820 })
   const expanded = await check('expanded', 'ABCDDC', 2, mixed)
-  assert.equal(await page.evaluate(() => document.activeElement.dataset.row), 'C')
+  assert.equal(await page.evaluate(() => window.state.focus), 'C')
   const [top, , bottom] = expanded.boxes.slice(2)
   await gap(top.x + 80, (top.y + top.height + bottom.y) / 2)
-  await page.locator('[data-row=s]').click()
+  await action(page, 's')
   await check('folded', 'ABCDDCs', 4, mixed)
   await page.keyboard.press('Enter')
   await check('reopened', 'ABCDDCss', 2, mixed)
   await page.setViewportSize({ width: 390, height: 844 })
   await check('phone', 'ABCDDCss', 1, mixed)
-  await page.locator('[data-row=C]').tap()
+  await action(page, 'C', true)
   const phone = await check('phone-C', 'ABCDDCssC', 1, [...previous.slice(0, 3), current[3]])
-  await page.locator('[data-row=m]').click()
+  await action(page, 'm')
   await check('rail', 'ABCDDCssCm', 1, phone.values)
   await page.setViewportSize({ width: 320, height: 844 })
   await check('small', 'ABCDDCssCm', 1, phone.values)
-  await page.locator('[data-row=p]').click()
+  await action(page, 'p')
   await check('all', 'ABCDDCssCmp', 1, previous)
-  await page.locator('[data-row=p]').click()
+  await action(page, 'p')
   await check('current', 'ABCDDCssCmpp', 1, current)
 
   // Keep the worker busy across two resizes and keyboard input.
-  await page.focus('[data-row=A]')
+  await focus(page, 'A')
   await hold(() => page.setViewportSize({ width: 960, height: 820 }))
   await page.setViewportSize(desktop)
   await page.keyboard.press('Space')
@@ -189,13 +186,12 @@ try {
   assert.deepEqual(burst.inputs, ['960x820:ABCDDCssCmpp', '1440x820:ABCDDCssCmppA', '1440x820:ABCDDCssCmppAB'])
   assert.deepEqual(burst.hits.map(h => h.row), ['A', 'B'])
 
-  await page.locator('main > details > summary').click()
-  await page.uncheck('#enabled')
+  await idleCommand(page, 'wasm')
   await check('no-table', 'ABCDDCssCmppAB', 0, [], source, true)
-  await page.check('#enabled')
+  await idleCommand(page, 'wasm')
   await check('restored', 'ABCDDCssCmppAB', 4, mixed)
 
-  await page.click('#reset')
+  await idleCommand(page, 'reset')
   await check('reset', '', 4, current)
   await hold(() => click(points[0]))
   await click(points[1])
@@ -210,29 +206,27 @@ table.insert(metrics, 1, table.remove(metrics, 4))
 metrics[2][1] = "Subscription revenue across all regions"
 table.insert(metrics, {"Orders", {"823", "+6%", "More orders"}, {"776", "-2%", "Fewer orders"}})
 local function Metric`)
-  await page.fill('#source', edited)
-  await hold(() => page.click('#apply'))
+  await hold(() => command(page, 'apply', edited))
   await click(points[0])
-  assert.equal(await page.locator('#output [role=button]').count(), 0)
+  assert.equal(await page.evaluate(() => window.state.boxes.length), 0)
   await release()
   const changed = await check('edited', '', 3, ['4.5%', ...current.slice(0, 3), '823'], edited)
   assert.ok(changed.titles.B.startsWith('Subscription revenue across all\nregions\n'))
   assert.deepEqual(changed.hits, [])
-  await page.locator('[data-row=E]').click()
+  await action(page, 'E')
   await check('edited-E', 'E', 3, ['4.5%', ...current.slice(0, 3), '776'], edited)
 
   const failing = source.replace('previous = not previous', 'assert(key ~= "B") previous = not previous')
-  await page.fill('#source', failing)
-  await page.click('#apply')
+  await command(page, 'apply', failing)
   await check('before-error', '', 4, current, failing)
   await hold(() => click(points[0]))
   await click(points[1])
   await click(points[0])
   await release()
-  await page.waitForSelector('#restore')
-  assert.equal(await page.textContent('#events'), '--A')
-  assert.equal(await page.locator('#output [role=button]').count(), 0)
-  await page.click('#restore')
+  await page.waitForFunction(() => window.state.error && !window.state.busy)
+  assert.equal(await page.evaluate(() => '--' + window.state.tape), '--A')
+  assert.equal(await page.evaluate(() => window.state.boxes.length), 0)
+  await idleCommand(page, 'restore')
   const recovered = await check('recovered', 'A', 4, [previous[0], ...current.slice(1)], failing)
   assert.deepEqual(recovered.inputs, ['1440x820:A', '1440x820:AB', '1440x820:A'])
   assert.deepEqual(recovered.hits.map(h => h.row), ['A', 'B', 'A'])

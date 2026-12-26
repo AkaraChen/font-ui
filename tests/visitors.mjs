@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { PNG } from 'pngjs'
-import { launch, suite, compare } from './shaper-driver.mjs'
+import { launch, suite, compare, coordinator, action, settle, command } from './shaper-driver.mjs'
 
 const out = 'test-results/shaper/visitors/'
 mkdirSync(out, { recursive: true })
@@ -97,10 +97,9 @@ function inspect(stdout, code, days) {
 async function check(name, tape, expected, code = source) {
   const { width, height } = page.viewportSize()
   const input = code + `--@${width}x${height}:${tape}`
-  await page.waitForFunction(s => window.calls.at(-1)?.input === s &&
-    !document.querySelector('#enabled').disabled, input, { timeout: 15000 })
-  assert.equal(await page.textContent('#notice'), '')
-  assert.equal(await page.textContent('#raw'), input)
+  const state = await settle(page, input)
+  assert.equal(state.error, '')
+  assert.equal(state.tape, tape)
   const calls = await page.evaluate(start => window.calls.slice(start), checked)
   checked += calls.length
   const hits = await page.evaluate(() => window.hits.splice(0))
@@ -116,7 +115,7 @@ async function check(name, tape, expected, code = source) {
     writeFileSync(prefix + '.glyphs', native.stdout)
     plot = inspect(native.stdout, code, windows[i])
   }
-  const bounds = await page.locator('#output .typeset').evaluate(frame => {
+  const bounds = await page.evaluate(() => {
     const { glyphs, metrics } = window.calls.at(-1)
     const [marker, , , width, height] = glyphs[0]
     const clipped = glyphs.some(([gid, , , dx, dy]) => {
@@ -124,13 +123,12 @@ async function check(name, tape, expected, code = source) {
       const [, bx, by, w, h] = metrics[gid]
       return dx + bx < 0 || dy + by > 0 || dx + bx + w > width || dy + by + h < height
     })
-    return { clipped, rendered: frame.querySelectorAll('span').length,
-      scrollWidth: document.documentElement.scrollWidth,
-      buttons: [...frame.querySelectorAll('[data-row]')].map(g => {
-        const { x, y, width, height } = g.getBoundingClientRect()
-        return { key: g.dataset.row, label: g.getAttribute('aria-label'), x, y: y + scrollY, width, height }
-      }) }
+    return { clipped, scrollWidth: document.documentElement.scrollWidth, buttons: window.state.boxes }
   })
+  bounds.rendered = await coordinator(page).evaluate(() => self.draws.length)
+  if (name.startsWith('key-')) {
+    bounds.rendered -= await page.evaluate(() => window.cursor.glyphs.length - 1)
+  }
   assert.equal(bounds.scrollWidth, width)
   assert.equal(bounds.clipped, false)
   const glyphs = calls.at(-1).glyphs
@@ -142,7 +140,7 @@ async function check(name, tape, expected, code = source) {
   assert.ok(cards[0].label.includes(tape.includes('A') ? '$1,111.11' : '$1,250.00'))
   const active = bounds.buttons.slice(-3).filter(b => b.label.includes('selected'))
   assert.deepEqual(active.map(b => b.label), [`Last ${days} days, selected, ${plot.period}`])
-  const png = await page.locator('#output').screenshot({ path: out + name + '.png' })
+  const png = await page.locator('canvas').screenshot({ path: out + name + '.png' })
   const item = { name, width, height, hits, inputs, days, ...plot, ...bounds,
     glyphs: calls.at(-1).glyphs.length, ms: calls.at(-1).ms }
   cases.push(item)
@@ -150,7 +148,7 @@ async function check(name, tape, expected, code = source) {
   return PNG.sync.read(png)
 }
 
-const button = key => page.locator('[data-row=' + key + ']')
+const button = key => ({ click: () => action(page, key), tap: () => action(page, key, true) })
 async function resize(width, height = 820) {
   await page.setViewportSize({ width, height })
 }
@@ -166,7 +164,9 @@ try {
   // The segmented control's background is passive, including its 2px gaps.
   const [first, second] = cases[0].buttons.slice(-3)
   assert.ok(first.x + first.width < second.x)
+  const before = await page.evaluate(() => window.responses)
   await page.mouse.click((first.x + first.width + second.x) / 2, first.y + first.height / 2)
+  await page.waitForFunction(n => window.responses > n, before)
   assert.equal(await page.evaluate(() => window.calls.length), checked)
   assert.deepEqual(await page.evaluate(() => window.hits), [])
   await button('t').click()
@@ -180,10 +180,10 @@ try {
     await page.keyboard.press(key)
     await page.keyboard.press(days === 30 ? 'Space' : 'Enter')
     await check('key-' + tape, tape, days)
-    assert.equal(await page.evaluate(() => document.activeElement.dataset.row), tape.at(-1))
+    assert.equal(await page.evaluate(() => window.state.focus), tape.at(-1))
   }
 
-  await page.evaluate(() => { window.hold = true })
+  await page.evaluate(() => { window.ui.postMessage({ type: 'hold' }) })
   await button('t').click()
   await page.waitForFunction(() => window.release)
   for (const key of 'wnt') await button(key).click()
@@ -215,10 +215,8 @@ try {
 
   await resize(desktop.width)
   await check('wide', tape, 30)
-  await page.locator('main > details > summary').click()
   const edited = source.replace('{"Dec 27", 137, 110}', '{"Dec 27", 137, 445}')
-  await page.fill('#source', edited)
-  await page.click('#apply')
+  await command(page, 'apply', edited)
   await check('edited', '', 90, edited)
   await button('w').click()
   const changed = await check('edited-week', 'w', 7, edited)

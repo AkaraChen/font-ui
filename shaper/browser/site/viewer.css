@@ -1,9 +1,0 @@
-body { margin: 0; font: 14px/1.6 system-ui, sans-serif; color: #242424 }
-details { padding: 14px 18px; border-top: 1px solid #e5e5e5; overflow-wrap: anywhere }
-summary, button { cursor: pointer }
-a { color: inherit }
-pre { max-height: 320px; overflow: auto }
-textarea { width: 100%; box-sizing: border-box; padding: 12px; font-size: 14px }
-button { margin: 6px 6px 6px 0; padding: 5px 8px }
-#notice:not(:empty), #restore { margin: 18px }
-#notice.error { color: #a1371e }

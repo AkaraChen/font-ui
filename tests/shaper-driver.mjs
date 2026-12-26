@@ -18,54 +18,136 @@ export async function launch(viewport, options = {}) {
   page.on('pageerror', error => errors.push(error.message))
   page.on('console', message => { if (message.type() === 'error') errors.push(message.text()) })
 
-  // Observe the raw boundary, independently of the page's debug readout.
+  // Pause only startup, so the real coordinator can be instrumented before
+  // its nested worker sees the first request. Neither module is substituted.
+  let ready
+  const started = new Promise(resolve => { ready = resolve })
+  await page.exposeFunction('instrumented', () => started)
+  page.on('worker', async worker => {
+    if (!worker.url().endsWith('/worker.mjs')) return
+    await worker.evaluate(() => {
+      self.draws = []
+      self.ops = {}
+      const proto = OffscreenCanvasRenderingContext2D.prototype
+      for (const key of Object.getOwnPropertyNames(proto)) {
+        const original = Object.getOwnPropertyDescriptor(proto, key).value
+        if (typeof original !== 'function' || key === 'constructor') continue
+        proto[key] = function (...args) {
+          self.ops[key] = 1 + (self.ops[key] || 0)
+          if (key === 'clearRect') self.draws = []
+          if (key === 'fillText') self.draws.push([args[0].codePointAt(0), args[1], args[2], this.font])
+          return original.apply(this, args)
+        }
+      }
+      self.FontFace = new Proxy(FontFace, {
+        construct(ctor, args) {
+          self.displayBytes = args[1]
+          return Reflect.construct(ctor, args)
+        }
+      })
+      self.Worker = class extends Worker {
+        postMessage(data, ...args) {
+          this.call = { ...data, started: performance.now() }
+          super.postMessage(data, ...args)
+        }
+        set onmessage(listener) {
+          super.onmessage = event => {
+            const { result, display, ms } = event.data
+            if (display) self.shaperBytes = display
+            const call = { ...this.call, glyphs: result?.glyphs ?? [], metrics: result?.metrics,
+              upem: result?.upem, ms, received: performance.now() }
+            self.postMessage({ probe: call })
+            if (!self.hold) return listener.call(this, event)
+            self.hold = false
+            self.resume = () => listener.call(this, event)
+            self.postMessage({ held: true })
+          }
+        }
+      }
+      self.addEventListener('message', ({ data }) => {
+        if (data.type === 'barrier') self.postMessage({ drained: true })
+        if (data.type === 'hold') self.hold = true
+        if (data.type === 'release') self.resume()
+      })
+    })
+    ready()
+  })
   await page.addInitScript(() => {
     window.calls = []
     window.hits = []
-    // Keep references, without altering the buffer or the FontFace.
-    window.FontFace = new Proxy(FontFace, {
-      construct(ctor, args) {
-        window.displayBytes = args[1]
-        return Reflect.construct(ctor, args)
-      }
-    })
-    for (const type of ['click', 'keydown']) {
-      document.addEventListener(type, event => {
-        const row = event.target.closest('[data-row]')?.dataset.row
-        if (row && (type === 'click' || ['Enter', ' '].includes(event.key))) {
-          window.hits.push(type === 'click'
-            ? { row, action: type, x: event.clientX, y: event.clientY }
-            : { row, action: event.code })
-        }
-      }, true)
-    }
+    window.responses = 0
     window.Worker = class extends Worker {
-      // Delay delivery to the application, never substitute a response.
-      set onmessage(listener) {
-        super.onmessage = event => {
-          if (!window.hold) return listener.call(this, event)
-          window.hold = false
-          window.release = () => listener.call(this, event)
-        }
-      }
-
-      postMessage(data, ...args) {
-        const call = { ...data }
-        call.started = performance.now()
-        window.calls.push(call)
+      constructor(...args) {
+        super(...args)
+        window.ui = this
         this.addEventListener('message', ({ data }) => {
-          call.glyphs = data.result?.glyphs ?? []
-          call.metrics = data.result?.metrics
-          call.upem = data.result?.upem
-          call.received = performance.now()
-          if (data.display) window.shaperBytes = data.display
-          call.ms = data.ms
-        }, { once: true })
+          if (data.drained) window.drained = true
+          else if (data.probe) {
+            if (data.probe.input.endsWith('--@24x1:')) window.cursor = data.probe
+            else window.calls.push(data.probe)
+          } else if (data.held) {
+            window.release = () => {
+              this.postMessage({ type: 'release' })
+              delete window.release
+            }
+          } else {
+            window.state = data
+            window.responses++
+            if (data.action) window.hits.push({ row: data.action, ...data.event })
+          }
+        })
+      }
+      async postMessage(data, ...args) {
+        if (data.type === 'start') await window.instrumented()
         super.postMessage(data, ...args)
       }
     }
   })
   return { server, url, browser, page, requests, errors }
+}
+
+export function coordinator(page) {
+  return page.workers().find(worker => worker.url().endsWith('/worker.mjs'))
+}
+
+export async function settle(page, input) {
+  await page.waitForFunction(s => !window.state?.busy && window.calls.at(-1)?.input === s,
+    input, { timeout: 15000 })
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+  return page.evaluate(() => window.state)
+}
+
+export async function command(page, type, program) {
+  await page.evaluate(({ type, program }) => {
+    window.ui.postMessage({ type, program })
+  }, { type, program })
+}
+
+export async function action(page, key, tap = false) {
+  const { x, y } = await page.evaluate(key => {
+    const { x, y, width, height } = window.state.boxes.find(b => b.key === key)
+    if (y < scrollY || y + height > scrollY + innerHeight) scrollTo(0, y - innerHeight / 2)
+    return { x: x + width / 2, y: y + height / 2 - scrollY }
+  }, key)
+  if (tap) await page.touchscreen.tap(x, y)
+  else await page.mouse.click(x, y)
+}
+
+export async function focus(page, key) {
+  const n = await page.evaluate(key => {
+    const b = window.state.boxes
+    const index = b.findIndex(box => box.key === key)
+    if (index === -1) throw Error(key)
+    return (index - b.findIndex(box => box.key === window.state.focus) + b.length) % b.length
+  }, key)
+  for (let i = 0; i < n; i++) await page.keyboard.press('Tab')
+  await page.waitForFunction(k => window.state.focus === k, key)
+}
+
+export async function idleCommand(page, type, program) {
+  const count = await page.evaluate(() => window.calls.length)
+  await command(page, type, program)
+  await page.waitForFunction(n => !window.state.busy && window.calls.length > n, count)
 }
 
 export function compare(call) {

@@ -4,9 +4,9 @@
 
 ## Dashboard 概览
 
-[构建并打开 Dashboard](docs/wasm-shaper.md#浏览器内的-dashboard)。在四张指标卡下方切换 Total Visitors 的 90、30、7 天，核对日期和 Desktop、Mobile 合计。把窗口调到 1280 像素，点击一张卡，再用左上角的侧栏按钮在两列与四列之间切换。手机上默认单列。底部可编辑 [Lua 组件和数据](shaper/browser/site/dashboard.lua)、下载字体或关闭 Wasm 表。
+[构建并打开 Dashboard](docs/wasm-shaper.md#浏览器内的-dashboard)。在四张指标卡下方切换 Total Visitors 的 90、30、7 天，核对日期和 Desktop、Mobile 合计。把窗口调到 1280 像素，点击一张卡，再用左上角的侧栏按钮在两列与四列之间切换。手机上默认单列。复制修改后的 [Lua 组件和数据](shaper/browser/site/dashboard.lua)，在页面粘贴即可运行。按 E 恢复示例。
 
-此预览单独使用 `dist/browser/`。字体内的 Lua 5.5.1 负责嵌套布局和事件处理。Dashboard 和翻倍示例共用一种显示方式。Worker 内的 HarfBuzz 用 TTF 排版，浏览器通过 FontFace 加载同一份字节，直接显示私用区文字。页内可分别停用显示字体和 Wasm 表。原表单仍由 `npm start` 提供。
+此预览单独使用 `dist/browser/`。字体内的 Lua 5.5.1 负责嵌套布局和事件处理。Dashboard 和翻倍示例共用一种显示方式。Worker 内的 HarfBuzz 用 TTF 排版，交互 Worker 通过 FontFace 加载同一份字节，调用 fillText 显示私用区文字。Web 入口只提供一个输出面、视口和输入。框架可在没有 DOM 和 CSS 的 Worker 里独立运行。按 F 或 W 分别停用显示字体或 Wasm 表。原表单仍由 `npm start` 提供。
 
 ## Lua 函数组件
 
