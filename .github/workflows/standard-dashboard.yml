@@ -5,7 +5,9 @@ permissions:
 jobs:
   dashboard:
     runs-on: ubuntu-24.04
-    timeout-minutes: 12
+    # The combined evaluator took 10m41s before completing even the
+    # throttled download. Include the two subsequent page reloads.
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
         with:

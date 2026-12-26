@@ -12,7 +12,7 @@ assert.ok(url?.endsWith('/'))
 const dir = process.env.SHOTS || 'test-results/paint'
 mkdirSync(dir, { recursive: true })
 const browser = await webkit.launch({ executablePath: process.env.WK })
-const report = { version: browser.version(), fullPage: 'not assessed', captures: [] }
+const report = { version: browser.version(), fullPage: 'not assessed', captures: [], cardProgress: [] }
 async function open() {
   const page = await browser.newPage({ viewport: { width: 393, height: 852 }, deviceScaleFactor: 2 })
   page.setDefaultTimeout(300000)
@@ -42,6 +42,34 @@ async function capture(page, label) {
   report.captures.push(file)
   return png
 }
+// A Range can cause WebKit to shape the entire module again for every
+// byte. Apply the stall timeout to *progress*, not to the sum of those
+// reads. Keep the latest byte and module counts if a runner stalls.
+async function waitForCard(page) {
+  let position = -1
+  let lastSave = 0
+  for (;;) {
+    const handle = await page.waitForFunction(previous => {
+      if (seen.length || document.querySelector('.retry')) return { done: true }
+      const current = stages.at(-1)
+      const count = current?.[1].match(/(\d+) \/ \d+ modules/)
+      if (!count) return false
+      const bytes = current[1].match(/Reading record · (\d+) bytes/)
+      const offset = Number(count[1]) * 4096 + Number(bytes?.[1] || 0)
+      return offset > previous && { offset, stage: current }
+    }, position)
+    const progress = await handle.jsonValue()
+    await handle.dispose()
+    if (progress.done) return
+    position = progress.offset
+    if (progress.stage[0] - lastSave >= 30000) {
+      lastSave = progress.stage[0]
+      report.cardProgress.push(progress.stage)
+      console.log('WebKit card', ...progress.stage)
+      writeFileSync(dir + '/webkit.json', JSON.stringify(report, null, 2))
+    }
+  }
+}
 try {
   const full = await open()
   await full.goto(url, { waitUntil: 'domcontentloaded' })
@@ -62,7 +90,7 @@ try {
   const page = await open()
   await page.route('**/app.txt*', route => route.fulfill({ contentType: 'text/plain', body: bundle.join('\x1e') }))
   await page.goto(url, { waitUntil: 'domcontentloaded' })
-  await page.waitForFunction(() => seen.length || !!document.querySelector('.retry'))
+  await waitForCard(page)
   report.initial = await check(page)
   assert.ok(await page.evaluate(() => seen[0]?.runs?.some(r => r.text === '$1,250.00')))
   const before = await capture(page, 'revenue')
