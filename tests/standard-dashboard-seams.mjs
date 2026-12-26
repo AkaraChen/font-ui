@@ -3,7 +3,9 @@ import { mkdirSync, writeFileSync } from 'node:fs'
 import { chromium } from 'playwright'
 import { PNG } from 'pngjs'
 import { instrument, audit } from './standard-dashboard-audit.mjs'
+import { dashboardSite } from './standard-dashboard-site.mjs'
 
+const url = await dashboardSite(process.argv[2])
 const viewport = { width: 813, height: 763 }
 const out = process.env.SHOTS || 'test-results/paint/seams'
 mkdirSync(out, { recursive: true })
@@ -91,7 +93,7 @@ async function exercise(channel) {
       // old backing scale in place. Check the actual PNG width every time.
       const page = await browser.newPage({ viewport, deviceScaleFactor: dpr, isMobile: true, hasTouch: true })
       await instrument(page)
-      await page.goto(process.argv[2] || 'http://127.0.0.1:8192/')
+      await page.goto(url)
       await page.waitForFunction(() => seen.at(-1)?.targets?.length, null, { timeout: 120000 })
       await page.context().setOffline(true)
       const file = out + '/' + channel + '-' + dpr

@@ -107,7 +107,7 @@ python3 tests/standard-dashboard-native.py
 - `boundaries.json` 复现混用脚本、长表和分页的差别。`controls.json` 记录关字体、去 GSUB、去 GPOS、去 COLR 时的首格宽度与实际字体。去 GSUB 后已排好的显示串仍能显示，此时新输入不再生成合法记录。去 GPOS 后回读仍可用，字形失去二维定位。
 - [浏览器拦截](../tests/standard-dashboard-audit.mjs)在导航前安装。新会话以 `--jitless` 禁用 WebAssembly，拦截画布和离屏对象的创建与方法，并在创建 Worker 时直接失败。每个动画帧核对原节点与最近提交的文字。另按 [standard.md](standard.md) 跑旧计数器回归。可从基线 `a29c15b` 单独构建原 Dashboard，用该版本的测试重放 4191。
 
-保持上面的本地服务器运行，以下命令测试首载及恢复、独立绘制样例、桌面与移动缩放。先运行标准 Dashboard 的 Python 测试生成去表字体。在 macOS 上也可用 ENGINE=chrome 测试已安装的 Chrome。macOS 的 Chrome 与 Chromium 测试要求开启 GPU 栅格化。软件绘制只作对照。
+保持上面的本地服务器运行，以下命令测试首载及恢复、独立绘制样例、桌面与移动缩放。绘制、接缝和 WebKit 测试省略网址时，会从 dist/standard-dashboard 启动独立的本地 HTTP 服务，等系统分配端口并开始监听后再打开页面。传入网址可直接验证已部署的版本。先运行标准 Dashboard 的 Python 测试生成去表字体。在 macOS 上也可用 ENGINE=chrome 测试已安装的 Chrome。macOS 的 Chrome 与 Chromium 测试要求开启 GPU 栅格化。软件绘制只作对照。
 
 ```sh
 npx playwright install chromium firefox webkit

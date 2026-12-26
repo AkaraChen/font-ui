@@ -63,13 +63,9 @@ jobs:
           ENGINE=chromium,chrome,software,firefox node tests/standard-dashboard-paint.mjs
           ENGINE=chromium MOBILE=1 SHOTS=test-results/paint/mobile node tests/standard-dashboard-paint.mjs
       - name: Check fractional GPU coverage at five scales and after pinch zoom
-        run: |
-          python standard/dashboard/serve.py --port 8193 &
-          ENGINE=chromium,chrome node tests/standard-dashboard-seams.mjs http://127.0.0.1:8193/
+        run: ENGINE=chromium,chrome node tests/standard-dashboard-seams.mjs
       - name: Check WebKit startup and isolated revenue card on macOS
-        run: |
-          python standard/dashboard/serve.py &
-          node tests/standard-dashboard-webkit.mjs http://127.0.0.1:8192/
+        run: node tests/standard-dashboard-webkit.mjs
       - uses: actions/upload-artifact@v4
         if: always()
         with:
