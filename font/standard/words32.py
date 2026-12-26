@@ -94,20 +94,6 @@ def wide(m, look, take, register, promote):
             ],
         )
     bitops(m, register)
-    for op, delta in [("sub", -1), ("add", 1)]:
-        r([op, O, PTR], ["read", 3, "wideArithmetic", op])
-        r(["wideArithmetic", "wideNumber", PTR, PTR, op], ["unpackWord", 3, 4, op])
-        rest = D[1:] if delta < 0 else D[:-1]
-        for j in range(6):
-            r(
-                ["digits", *[Z if delta < 0 else D[-1]] * j, rest, *[D] * (5 - j), op],
-                [
-                    "packWord",
-                    *[D[-1] if delta < 0 else Z] * j,
-                    (j + 2, rename(rest, D[:-1] if delta < 0 else D[1:])),
-                    *range(3 + j, 8),
-                ],
-            )
 
 
 def utf8(m, text, read_text):

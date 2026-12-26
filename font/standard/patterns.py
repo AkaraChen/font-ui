@@ -14,6 +14,7 @@ from string import (
     whitespace,
 )
 
+from backrefs import DIAGNOSTICS, OPERATIONS, references
 from lex import BYTES, SIGNED, SINGLE
 from lex import INTEGERS as U
 from machine import rename
@@ -37,6 +38,10 @@ QUANT = ["rxOnce", "rxMaybe", "rxMany", "rxFew", "rxFence"]
 SPECIAL = ["rxAny", "rxEnd", *TESTS]
 CAPTURES = ["rxOpen", "rxClose", "rxPosition"]
 ERRORS = {
+    "noErrorObject": "<no error object>",
+    **DIAGNOSTICS,
+    "subInvalid": "invalid use of '%' in replacement string",
+    "subTableError": "invalid replacement value (a table)",
     "charRangeError": "value out of range",
     "repSizeError": "resulting string too large",
     "rxBracketError": "malformed pattern (missing ']')",
@@ -47,7 +52,7 @@ ERRORS = {
     "rxUnfinished": "unfinished capture",
 }
 GROUPS = ["rxSet", "rxComplement"]
-PATTERN_DATA = [*QUANT, *SPECIAL, *GROUPS, *CAPTURES]
+PATTERN_DATA = [*OPERATIONS, "rxAnchor", "rxFree", *QUANT, *SPECIAL, *GROUPS, *CAPTURES]
 
 
 def patterns(m, register, promote, text, read_text):
@@ -67,10 +72,16 @@ def patterns(m, register, promote, text, read_text):
     zero, one = U[:2]
     neg = SIGNED[: -len(U)]
     byte = rename(BYTES, SINGLE)
-    funcs = ["string.find", "string.match"]
+    funcs = ["string.find", "string.match", "string.gsub", "string.gmatch"]
     flags = ["rxAnchor", "rxFree"]
+    from substitute import iterator, substitute
+
+    iterator(m, bus, get, promote, flags)
+
+    substitute(m, bus, get, promote, text, read_text, flags)
     atoms = [*SINGLE, *SPECIAL, *PTR]
-    operations = [*atoms, *CAPTURES]
+    operations = [*atoms, *CAPTURES, *OPERATIONS]
+    references(m, bus, get, promote)
     r(["call", COUNT[2], S, S, "string.match"], ["rxStart", "string.match", one, 3, 4])
     r(["call", COUNT[3], SIGNED, S, S, "string.match"], ["rxStart", "string.match", 3, 4, 5])
     r(
@@ -116,12 +127,8 @@ def patterns(m, register, promote, text, read_text):
     r(["rxFrontier", "close"], ["rxInvalid", "rxFrontierError"])
     r(["rxFrontier", c("[")], ["rxOpenSet", "?", "rxGuard"], after=read_text)
     r(["rxFrontier", BYTES], ["drainHaystack", "rxInvalid", "rxFrontierError"])
-    r(["rxEscape", [c(x) for x in digits]], ["unsupported.pattern"])
     r(["rxEscape", "close"], ["rxInvalid", "rxPercentError"])
     r(["rxEscape", BYTES], ["rxScan", "rxOnce", (2, byte)])
-    r(["rxIn", c("(")], ["rxScan", "rxOnce", "rxOpen"])
-    r(["rxIn", c(")"), "rxOnce", "rxOpen"], ["rxScan", "rxOnce", "rxPosition"])
-    r(["rxIn", c(")")], ["rxScan", "rxOnce", "rxClose"])
     r(["rxIn", c("[")], ["rxOpenSet", "?"], after=read_text)
     r(["rxOpenSet", c("^")], ["rxElement", "?", "nil", "rxComplement"], after=read_text)
     r(["rxOpenSet", [*BYTES, "close"]], ["rxElement", 2, "nil", "rxSet"])
@@ -150,6 +157,7 @@ def patterns(m, register, promote, text, read_text):
     r(["rxSetDone", PTR], ["rxScan", "rxOnce", 2])
     r(["rxIn", BYTES], ["rxScan", "rxOnce", (2, byte)])
     r(["rxInvalid", list(ERRORS), QUANT, operations], ["rxInvalid", 2])
+    r(["rxInvalid", list(ERRORS), flags, "string.gsub", U, S, U, DATA], ["raise", 2])
     r(["rxInvalid", list(ERRORS), flags, funcs, U, S], ["raise", 2])
     r(
         ["rxBuild", ENV, QUANT, operations],
@@ -178,8 +186,8 @@ def patterns(m, register, promote, text, read_text):
         ["rxSkip", 2, 4, "?", zero, 5, 6, (7, bus), 8],
         after=get,
     )
-    r(["rxSkip", ENV, ENV, one, U], ["rxBegin", 2, 3, 5])
-    r(["rxSkip", "nil", ENV, U[2:], U, flags, funcs, S], ["got", "nil"])
+    r(["rxSkip", PTR, ENV, one, U], ["rxBegin", 2, 3, 5])
+    r(["rxSkip", "nil", ENV, U[1:], U, flags, funcs, S], ["got", "nil"])
     r(["rxSkip", PTR, ENV, U[2:], U[:-1]], ["read", 2, "rxSkipAt", 3, (4, dec), (5, inc)])
     r(["rxSkipAt", [*SINGLE, "nil"], SINGLE, ENV], ["rxSkip", 4])
 

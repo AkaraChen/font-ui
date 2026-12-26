@@ -43,35 +43,68 @@ def tables(m, look, take, register, get_target, target, promote, argc):
     # Finish call and index suffixes before reducing unary operators.
     r(["assign", ["ls", "dot"], NAMES], ["load", 3, "lvalue"])
     r(["post", ["ls", "dot"], PTR, "nestedTarget"], ["post", 2, 3, "lvalue"])
+    # Ordinary accesses can stay on the raw path until a metatable
+    # actually exists. Only the font inspects this per-state flag.
+    redirect = m.projection(
+        [
+            (
+                ["H", ["indexed", "writeIndex"]],
+                [(1, m.a.change({"indexed": "metaRead", "writeIndex": "metaWrite"}))],
+            )
+        ]
+    )
+    hooks = m.projection([(["H", "withMeta"], [(0, redirect)])])
     look(["post", "dot", PTR], ["named", 3], [take])
-    r(["named", NAMES, PTR], ["indexed", 2, 3], [take])
+    r(["named", NAMES, PTR], ["indexed", 2, 3], [take], after=[hooks])
     r(["post", "ls", PTR], ["expr", "index", 3], [take])
-    r(["post", "rs", VAL, "index", PTR], ["indexed", 3, 5], [take])
+    r(["post", "rs", VAL, "index", PTR], ["indexed", 3, 5], [take], after=[hooks])
     look(["indexed", keys, PTR, "lvalue"], ["destination", 2, 3])
     # Preserve both table identities and both keys before evaluating
     # either initializer. Writes commit from right to left.
     r(["destination", "comma", keys, PTR], ["expr", "secondDestination", 3, 4], [take])
     look(["indexed", keys, PTR, "secondDestination"], ["secondField", 2, 3])
-    r(["secondField", ["ls", "dot"], keys, PTR], ["indexed", 3, 4, "secondDestination"])
+    r(
+        ["secondField", ["ls", "dot"], keys, PTR],
+        ["indexed", 3, 4, "secondDestination"],
+        after=[hooks],
+    )
     r(["secondField", "eq", keys, PTR], ["expr", "rightFirst", 3, 4], [take])
     r(["post", "comma", VAL, "rightFirst"], ["expr", "rightLast", 3], [take])
     saved, fetch = register("target", VAL)
     r(
         ["post", terminators, VAL, "rightLast", VAL, keys, PTR, keys, PTR],
-        ["writeIndex", 3, (5, saved), 6, 7, "writeIndex", "?", 8, 9, "stmt"],
+        ["metaWrite", 3, (5, saved), 6, 7, "metaWrite", "?", 8, 9, "stmt"],
         after=fetch,
     )
-    r(["destination", ["lp", "lb", "colon", *STRING], keys, PTR], ["indexed", 3, 4, "ignore"])
+    r(
+        ["destination", ["lp", "lb", "colon", *STRING], keys, PTR],
+        ["indexed", 3, 4, "ignore"],
+        after=[hooks],
+    )
     r(["destination", "eq", keys, PTR], ["expr", "writeValue", 3, 4], [take])
-    r(["destination", ["ls", "dot"], keys, PTR], ["indexed", 3, 4, "nestedTarget"])
-    r(["post", terminators, VAL, "writeValue", keys, PTR], ["writeIndex", 3, 5, 6, "stmt"])
+    r(["destination", ["ls", "dot"], keys, PTR], ["indexed", 3, 4, "nestedTarget"], after=[hooks])
+    r(
+        ["post", terminators, VAL, "writeValue", keys, PTR],
+        ["writeIndex", 3, 5, 6, "stmt"],
+        after=[hooks],
+    )
     r(["indexed", keys, PTR], ["read", "?", "array", 2, (3, target)], after=get_target)
     r(["atom", "length"], ["expr", "lengthOf"], [take])
-    r(["post", TOKENS, PTR, "lengthOf"], ["read", 3, "sizeOf", 3])
+
+    for arity, name in [(2, "rawget"), (3, "rawset"), (2, "rawequal"), (1, "rawlen")]:
+        for n in range(arity + 1, len(argc)):
+            r(
+                ["call", argc[n], *([VAL] * n), name],
+                ["call", argc[arity], *range(3 + n - arity, 3 + n), name],
+            )
     r(["call", argc[2], VAL, PTR, "rawget"], ["indexed", 3, 4])
     r(["call", argc[3], VAL, VAL, PTR, "rawset"], ["writeIndex", 3, 4, 5, "got", 5])
     r(["call", argc[2], VAL, VAL, "rawequal"], ["equal", 3, 4])
+    r(["call", argc[0], "rawlen"], ["raise", "nil"])
+    r(["call", argc[1], STRING, "rawlen"], ["countBytes", 3])
     r(["call", argc[1], PTR, "rawlen"], ["read", 3, "sizeOf", 3])
+    r(["call", argc[1], VAL, "rawlen"], ["raise", "nil"])
+    # rawlen does not consult the __len handler.
     r(["sizeOf", "table", ENV, INT, PTR], ["tableLength", 4, 5])
     r(["tableLength", INT[0], PTR], ["got", INT[0]])
     r(

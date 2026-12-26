@@ -93,7 +93,8 @@ STRING = [
     "luaVersion",
     "utf8Pattern",
 ]
-VAL = [*PTR, *CONSTANTS, *STRING, *SIGNED, *BUILTINS, "mainThread"]
+SPECIAL = ["positiveInfinity", "negativeInfinity", "notANumber"]
+VAL = [*SPECIAL, *PTR, *CONSTANTS, *STRING, *SIGNED, *BUILTINS, "mainThread"]
 FALSY = ["false", "nil"]
 TRUTHY = [v for v in VAL if v not in FALSY]
 FIELDS = [*FIELDS, "child"]
@@ -112,6 +113,8 @@ DATA = [
     *FIELDS,
     "metaSlot",
     "globalRef",
+    "iterFirst",
+    "iterNext",
     "closure",
     "pair",
     "table",
@@ -348,7 +351,12 @@ def runtime(m):
     selected = bank("selected", len(tag))
     m.hide(selected)
     choose = ch(tag, selected)
-    selectors = [(["H", p], [(0, proj([(["H", t], [(1, choose)])]))]) for p, t in zip(PTR, tag)]
+    # All addresses perform the same substitution. The mark filtering
+    # set alone selects the visible cell, so they share a single subtable.
+    selectors = [
+        (["H", p], [(0, a.context([(["H", tag], [(1, choose)])], visible=["H", t]))])
+        for p, t in zip(PTR, tag)
+    ]
     indirect = proj(
         [
             (["H", PTR[i : i + 8]], [(0, proj(selectors[i : i + 8], PTR))])
@@ -416,6 +424,9 @@ def runtime(m):
         "fractionPart",
         "negNumber",
         "numberType",
+        "orderSpecial",
+        "modfValue",
+        "modFloat",
         "mathDecimal",
         "decimalOp",
         "decimalLeftOp",
@@ -430,7 +441,6 @@ def runtime(m):
         "extendNumber",
         "matchInteger",
         "fractionOther",
-        "wideArithmetic",
         "ratioRight",
         "floatingBase",
         "encodeNumber",
@@ -441,6 +451,17 @@ def runtime(m):
         "shrinkList",
         "partType",
         "unpack",
+        "iterState",
+        "subKind",
+        "rxCompareLeft",
+        "rxCompareRight",
+        "subCheckValue",
+        "indexHook",
+        "tryLeft",
+        "tryRight",
+        "eqLeft",
+        "eqRight",
+        "unaryReceiver",
         "rxOp",
         "rxMember",
         "rxNested",
@@ -503,6 +524,12 @@ def runtime(m):
         "freeze",
         "parkFrame",
         "delimiterUnit",
+        "newIterator",
+        "modfPart",
+        "subJoin",
+        "subJoined",
+        "subReturn",
+        "subWhole",
         "rxBuild",
         "rxGroup",
         "rxPushed",
@@ -542,6 +569,7 @@ def runtime(m):
     r(["statement", "jumpOut", "block", ENV], ["leave", "?", 4], [take], getenv)
     for branch, go in zip(JUMPS, jump(LABELS)):
         r(["statement", branch], ["stmt"], after=[remove, go])
+    r(["statement", "lp"], ["expr", "group", "ignore"], [take])
     r(["statement", "semi"], ["stmt"], [take])
     # Non-UI chunks can reach EOF without producing a display list.
     r(["statement", "eof", "main"], ["chunk.done"])
@@ -686,12 +714,40 @@ def runtime(m):
     from binary import integers
     from coercion import conversions
     from loops import loops
+    from meta import operators
     from words32 import wide
 
+    route = operators(m, register, promote, args)
+    from nonfinite import nonfinite
+
+    nonfinite(m, register)
     integers(m, register)
     conversions(m, register)
     wide(m, look, take, register, promote)
     numbers(m, take, register, look, promote)
+    r(
+        [
+            "numberType",
+            [
+                "table",
+                "closure",
+                "pair",
+                "string",
+                "identityString",
+                "delimited",
+                "repetition",
+                "thread",
+                "asleep",
+                "dead",
+                "busy",
+                "iterFirst",
+                "iterNext",
+            ],
+            DATA,
+            DATA,
+        ],
+        ["got", "nil"],
+    )
     loops(m, look, take, jump, remove, env, getenv, register, promote)
     from results import unpack, variadic
 
@@ -735,7 +791,7 @@ def runtime(m):
     )
     from meta import meta
 
-    meta(m, register)
+    meta(m, register, promote, remove, pop, env, getenv, getcaller)
     r(["got", VAL, "globalLoaded"], ["got", 2])
     look(["got", PTR, "methodReceiver", PTR], ["openMethod", 2, 4])
     r(
@@ -756,7 +812,7 @@ def runtime(m):
         read_receiver,
     )
     look(["post", "colon", PTR], ["namedMethod", 3], [take])
-    r(["namedMethod", NAMES, PTR], ["indexed", 2, 3, "methodReceiver", 3], [take])
+    r(["namedMethod", NAMES, PTR], ["metaRead", 2, 3, "methodReceiver", 3], [take])
     r(["post", "lp", VAL], ["arguments", COUNT[0], 3], [take])
     r(
         ["post", "lb", [*PTR, *[b for b in BUILTINS if b not in ("Column", "Row")]]],
@@ -780,12 +836,12 @@ def runtime(m):
             if PREC[t] < PREC[op] or (PREC[t] == PREC[op] and op not in ("concat", "power"))
         ]
         if lower:
-            r(["post", lower, VAL, op, VAL], [op, 3, 5])
+            r(["post", lower, VAL, op, VAL], [op, 3, 5], after=[route])
     logic(m, look, take, skip, remove)
     r(["post", OP, VAL], ["expr", 2, 3], [take])
     r(["post", TOKENS, VAL, OP, VAL], ["reduce", 3, 4, 5])
     for op in OP:
-        r(["reduce", VAL, op, VAL], [op, 2, 4])
+        r(["reduce", VAL, op, VAL], [op, 2, 4], after=[route])
     from results import results
 
     results(
@@ -844,9 +900,9 @@ def runtime(m):
     # Only a lexical function may consume arbitrary argument expressions.
     for i, c in enumerate(COUNT[1:], 1):
         r(["call", c, *([VAL] * i), PTR], [(3, args), "call", COUNT[i - 1], *range(4, 4 + i)])
-    r(["call", COUNT[0], PTR], ["read", 3, "invoke", "got"])
+    r(["call", COUNT[0], PTR], ["read", 3, "invoke", 3, "got"])
     for f, j in zip(FUN, enter):
-        r(["invoke", "closure", ENV, f], ["switch", "?", 3], after=[push, j, *getenv])
+        r(["invoke", "closure", ENV, f, PTR], ["switch", "?", 3], after=[push, j, *getenv])
     # Surplus arguments cannot be left for another call to consume.
     # Lua would discard them. Clear the scratch stack at the end of the
     # parameter list (the caller has already bound its own arguments).

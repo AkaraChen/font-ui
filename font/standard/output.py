@@ -155,6 +155,10 @@ def output(m, proj, copy, drop, register, promote):
     r(["fractionText", list(endings)], [(2, endings)])
     r(["print", SINGLE], [(2, rename(SINGLE, [text[c] for c in BYTES]))])
     r(["print", "emptyString"], [])
+    from runtime import SPECIAL
+
+    for v, spelling in zip(SPECIAL, ["inf", "-inf", "-nan"]):
+        r(["print", v], [char(c) for c in spelling])
     r(["print", [*TYPES, *SIGNED, *STYLES, *COLORS, *CONSTANTS, "luaVersion"]], ["format", 2])
     for items, spellings in [
         (SIGNED, map(str, range(1 - len(INTEGERS), len(INTEGERS)))),
@@ -179,7 +183,7 @@ def output(m, proj, copy, drop, register, promote):
     stored = {t: "src." + t for t in LIT} | {t: "spell." + t for t in lex.IDENTIFIERS}
     place_letter = a.change({src: [src, "letter"] for src in stored.values()})
     for lit, src in stored.items():
-        begin = proj([(["H", src], [(1, place_letter)])])
+        begin = a.context([(["H", list(stored.values())], [(1, place_letter)])], visible=["H", src])
         r(["print", lit], ["letters"], after=[begin])
     read = a.context(
         [

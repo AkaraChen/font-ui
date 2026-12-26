@@ -469,9 +469,12 @@ if __name__ == "__main__":
     ROOT.mkdir(parents=True, exist_ok=True)
     if opts.input:
         program = opts.input.read_bytes()
-        if opts.events is not None:
-            program = wire(program, opts.events, opts.pad)
-        result = shape(program, lua_bytes=len(program))
+        # Only the source payload uses the byte cmap. Events and padding
+        # are transport code points, even when the Lua input is non-ASCII.
+        source_size = len(program)
+        if opts.events is not None or opts.pad:
+            program = wire(program, opts.events or "", opts.pad)
+        result = shape(program, lua_bytes=source_size)
         print(json.dumps(result))
         raise SystemExit(
             {"frame": 0, "chunk-returned": 0, "assertion-failed": 1, "syntax-rejected": 3}.get(

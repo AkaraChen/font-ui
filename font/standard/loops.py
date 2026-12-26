@@ -103,6 +103,27 @@ def loops(m, look, take, jump, remove, env, getenv, register, promote):
     look(["got", "next", "loopFunction"], ["nextSequence"])
     look(["iterator", modes], ["openIterator", 2], [take])
     look(["iterator", "next"], ["nextSequence"], [take])
+    r(["iterator", "string.gmatch"], ["expr", "iterValue"])
+    r(["got", PTR, "loopFunction"], ["got", 2, "iterValue"])
+    r(["post", BODY, PTR, "iterValue"], ["call", COUNT[0], 3, "yieldFn", 3], [take])
+    r(["got", VAL, "yieldFn"], ["received", COUNT[1], 2, "yieldFn"])
+    r(["received", COUNT[0], "yieldFn", PTR], ["got", "nil", "yieldItem", INTEGERS[0], 4])
+    for n in range(1, len(COUNT)):
+        r(
+            ["received", COUNT[n], *([VAL] * n), "yieldFn", PTR, NAMES, NAMES, FOR],
+            [
+                "pairEnter",
+                "?",
+                1 + n if n > 1 else "nil",
+                2 + n,
+                4 + n,
+                5 + n,
+                6 + n,
+                7 + n,
+                "gmatchLoop",
+            ],
+            after=getenv,
+        )
     r(["nextSequence", "comma"], ["expr", "iteratorSource", "pairs"], [take])
     r(
         ["openIterator", "lb"],
@@ -187,7 +208,25 @@ def loops(m, look, take, jump, remove, env, getenv, register, promote):
         after=[*getenv, promote("?2"), *get_name, promote("?3"), *get_outer],
     )
 
+    modes = [*modes, "gmatchLoop"]
     for i, f in enumerate(FOR, len(WHILE)):
+        r(
+            [
+                "statement",
+                NEXT[i],
+                "block",
+                ENV,
+                "stepIndex",
+                VAL,
+                PTR,
+                NAMES,
+                NAMES,
+                f,
+                "gmatchLoop",
+            ],
+            ["resetLoop", "?", 4, "call", COUNT[0], 7, "yieldFn", 7, 8, 9, f],
+            after=[remove, resume[i], *getenv],
+        )
         for mode, pattern in [
             ("bounded", ["false", "bounded", SIGNED, SIGNED, SIGNED, NAMES]),
             ("yieldItem", ["nil", "yieldItem", INTEGERS, PTR, NAMES, NAMES]),

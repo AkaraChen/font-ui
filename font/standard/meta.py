@@ -1,10 +1,10 @@
 """Metatable storage belongs to the table identity, not to an alias."""
 
 from lex import BUILTINS, CONSTANTS, INTEGERS, SIGNED
-from runtime import COUNT, DATA, ENV, FALSY, PTR, VAL
+from runtime import COUNT, DATA, ENV, FALSY, NAMES, PTR, VAL
 
 
-def meta(m, register):
+def meta(m, register, promote, remove, pop, env, getenv, getcaller):
     r = m.rule
     pointer, fetch = register("target", PTR)
     # A private key cannot collide with any user key. Consult an old
@@ -18,7 +18,9 @@ def meta(m, register):
     r(["got", PTR, "maySet"], ["indexed", "__metatable", 2, "protect"])
     r(["got", "nil", "protect", ENV, PTR], ["installMeta", 4, 5])
     r(["got", VAL, "protect", ENV, PTR], ["raise", "nil"])
-    r(["installMeta", ENV, PTR], ["writeIndex", 2, "metaSlot", 3, "got", 3])
+    m.hide("withMeta")
+    r(["installMeta", ENV, PTR], ["withMeta", "writeIndex", 2, "metaSlot", 3, "got", 3])
+    access(m, register, promote)
     r(["call", COUNT[1], [*SIGNED, *CONSTANTS], "getmetatable"], ["got", "nil"])
     r(["got", "nil", "visibleMeta"], ["got", "nil"])
     r(["got", PTR, "visibleMeta"], ["indexed", "__metatable", 2, "getProtected", 2])
@@ -51,7 +53,174 @@ def meta(m, register):
         r(["call", c, *([VAL] * i), "pcall"], ["call", COUNT[i - 1], *range(3, i + 3), "protected"])
     r(["got", VAL, "protected"], ["received", COUNT[2], 2, "true"])
     r(["call", COUNT[0], "type"], ["raise", "nil"])
+    r(["call", COUNT[0], "error"], ["raise", "noErrorObject"])
+    r(["call", COUNT[2], INTEGERS[0], VAL, "error"], ["raise", 4])
+    r(["call", COUNT[1], "nil", "error"], ["raise", "noErrorObject"])
     r(["call", COUNT[1], VAL, "error"], ["raise", 3])
     r(["call", COUNT[1], FALSY, "assert", "protected"], ["raise", "nil", "protected"])
     r(["raise", VAL, "protected"], ["received", COUNT[2], 2, "false"])
+    # Unwind only known continuations. A stuck VM state cannot
+    # masquerade as an exception caught by pcall.
+    from lex import FOR, WHILE
+
+    r(["raise", VAL, ["ignore", "ret", "group", "negate", "firstHook", "ignoreHook"]], ["raise", 2])
+    r(["raise", VAL, "block", ENV], ["raise", 2])
+    r(["raise", VAL, "again", WHILE], ["raise", 2])
+    r(["raise", VAL, "advance", SIGNED, SIGNED, SIGNED, NAMES, FOR], ["raise", 2])
+    r(["raise", VAL, "got"], ["errorFrame", "?", 2], after=[remove, pop, *getenv])
+    r(["errorFrame", ENV, VAL], ["errorCaller", "?", 3], after=getcaller)
+    r(["errorCaller", ENV, VAL], [(2, env), "raise", 3])
     r(["raise", VAL], ["runtime.error.raised", 2])
+
+
+def access(m, register, promote):
+    """Resolve missing keys without changing rawget, rawset or next."""
+    from machine import reorder
+    from runtime import KEY_STRINGS
+
+    r = m.rule
+    bus, fetch = register("target", DATA)
+    move = reorder(m, bus, fetch, promote)
+    keys = [*VAL, *KEY_STRINGS]
+    present = [g for g in VAL if g != "nil"]
+    r(["metaRead", keys, PTR, "lvalue"], ["indexed", 2, 3, "lvalue"])
+    r(["metaRead", keys, PTR, "secondDestination"], ["indexed", 2, 3, "secondDestination"])
+    move(["metaRead", keys, PTR], ["indexed", 2, 3, "getMissing", 2, 3])
+    r(["got", present, "getMissing", keys, PTR], ["got", 2])
+    move(["metaWrite", VAL, keys, PTR], ["indexed", 3, 4, "setMissing", 3, 4, 2])
+    move(["got", present, "setMissing", keys, PTR, VAL], ["writeIndex", 6, 4, 5])
+    for mode, name in [("get", "__index"), ("set", "__newindex")]:
+        move(
+            ["got", "nil", mode + "Missing", keys, PTR],
+            ["indexed", "metaSlot", 5, mode + "Meta", 4, 5],
+        )
+        r(["got", PTR, mode + "Meta"], ["indexed", name, 2, mode + "Hook"])
+        r(["got", PTR, mode + "Hook"], ["read", 2, "indexHook", mode, 2])
+        r(
+            ["indexHook", "closure", DATA, DATA, mode, PTR, list(KEY_STRINGS)],
+            [mode + "Invoke", 6, (7, KEY_STRINGS)],
+        )
+        r(["indexHook", "closure", DATA, DATA, mode, PTR, VAL], [mode + "Invoke", 6, 7])
+        r(
+            ["got", BUILTINS, mode + "Hook", list(KEY_STRINGS)],
+            [mode + "Invoke", 2, (4, KEY_STRINGS)],
+        )
+        r(["got", BUILTINS, mode + "Hook", VAL], [mode + "Invoke", 2, 4])
+    r(["got", "nil", ["getMeta", "getHook"], keys, PTR], ["got", "nil"])
+    move(["got", "nil", ["setMeta", "setHook"], keys, PTR, VAL], ["writeIndex", 6, 4, 5])
+    move(["indexHook", "table", ENV, DATA, "get", PTR, keys, PTR], ["metaRead", 7, 6])
+    move(["indexHook", "table", ENV, DATA, "set", PTR, keys, PTR, VAL], ["metaWrite", 9, 7, 6])
+    callables = [*PTR, *BUILTINS]
+    move(["getInvoke", callables, VAL, PTR], ["call", COUNT[2], 3, 4, 2, "firstHook"])
+    move(["setInvoke", callables, VAL, PTR, VAL], ["call", COUNT[3], 5, 3, 4, 2, "ignoreHook"])
+    r(["got", VAL, "firstHook"], ["got", 2])
+    r(["got", VAL, "ignoreHook"], [])
+
+
+def operators(m, register, promote, args):
+    """Metamethods are looked up at reduction time, left operand first.
+    Raw comparisons used by the table implementation never enter here."""
+    from lex import METHODS, SPELL, TOKENS
+    from machine import reorder
+    from runtime import TRUTHY
+
+    r = m.rule
+    bus, fetch = register("target", DATA)
+    move = reorder(m, bus, fetch, promote)
+    handlers = {
+        "equal": "eq",
+        "unequal": "eq",
+        "lt": "lt",
+        "le": "le",
+        "concat": "concat",
+        "add": "add",
+        "sub": "sub",
+        "mul": "mul",
+        "power": "pow",
+        "divide": "div",
+        "floorDiv": "idiv",
+        "mod": "mod",
+        "bitAnd": "band",
+        "bitOr": "bor",
+        "bitXor": "bxor",
+        "shr": "shr",
+        "shl": "shl",
+    }
+    names = {op: SPELL["__" + k] for op, k in handlers.items()}
+    ops = list(names)
+    eq = ["equal", "unequal"]
+    methods = [*PTR, *BUILTINS]
+    # Avoid heap reads for numeric operands or programs without metatables.
+    candidates = [*ops, "gt", "ge"]
+    enter = m.a.change({op: ["hookBinary", op] for op in candidates})
+    route = m.projection(
+        [(["H", candidates, PTR], [(1, enter)]), (["H", candidates, VAL, PTR], [(1, enter)])]
+    )
+    enabled = m.projection([(["H", "withMeta"], [(0, route)])])
+    for op, other in (("gt", "lt"), ("ge", "le")):
+        move(["hookBinary", op, VAL, VAL], ["hookBinary", other, 4, 3])
+    # __eq applies only to distinct tables. Check identity before invoking
+    # either handler, and preserve the ordinary primitive and string path.
+    move(["hookBinary", eq, PTR, PTR], ["compare", 3, 4, "eqRaw", 2, 3, 4])
+    for op in eq:
+        r(["hookBinary", op, VAL, VAL], [op, 3, 4])
+    r(["sameValue", "eqRaw", eq, PTR, PTR], ["sameValue", 3])
+    move(["different", "eqRaw", eq, PTR, PTR], ["read", 5, "eqLeft", 3, 4, 5])
+    move(["eqLeft", "table", ENV, DATA, eq, PTR, PTR], ["read", 6, "eqRight", 5, 6, 7])
+    r(["eqRight", "table", ENV, DATA, eq, PTR, PTR], ["leftTable", 5, 6, 7])
+    for step in ("eqLeft", "eqRight"):
+        r([step, DATA, DATA, DATA, eq, PTR, PTR], ["different", 5])
+    move(["hookBinary", ops, VAL, PTR], ["read", 4, "tryLeft", 2, 3, 4])
+    r(["hookBinary", ops, PTR, VAL], ["rightSide", 2, 3, 4])
+    r(["tryLeft", "table", ENV, DATA], ["leftTable"])
+    r(["tryLeft", DATA, DATA, DATA], ["rightSide"])
+    move(["leftTable", ops, VAL, PTR], ["indexed", "metaSlot", 4, "leftMeta", 2, 3, 4])
+    move(["rightSide", ops, PTR, VAL], ["read", 3, "tryRight", 2, 3, 4])
+    r(["rightSide", ops, VAL, VAL], ["noMethod", 2, 3, 4])
+    move(
+        ["tryRight", "table", ENV, DATA, ops, PTR, VAL],
+        ["indexed", "metaSlot", 6, "rightMeta", 5, 6, 7],
+    )
+    r(["tryRight", DATA, DATA, DATA], ["noMethod"])
+    for side, fallback in (("left", "rightSide"), ("right", "noMethod")):
+        move(["got", PTR, side + "Meta", ops], ["indexed", (4, names), 2, side + "Method", 4])
+        r(["got", "nil", [side + "Meta", side + "Method"]], [fallback])
+        move(
+            ["got", methods, side + "Method", ops, VAL, VAL],
+            ["call", COUNT[2], 5, 6, 2, "hookValue", 4],
+        )
+    r(["noMethod", eq, VAL, VAL], ["different", 2])
+    r(["noMethod", ops, VAL, VAL], [2, 3, 4])
+    r(["got", TRUTHY, "hookValue", eq], ["sameValue", 4])
+    r(["got", FALSY, "hookValue", eq], ["different", 4])
+    r(["got", TRUTHY, "hookValue", ["lt", "le"]], ["got", "true"])
+    r(["got", FALSY, "hookValue", ["lt", "le"]], ["got", "false"])
+    r(["got", VAL, "hookValue", ops], ["got", 2])
+
+    suffix = [t for t in TOKENS if t not in ("power", "lp", "ls", "dot", "colon", *METHODS)]
+    for op, name in [("lengthOf", "__len"), ("neg", "__unm"), ("complement", "__bnot")]:
+        field = SPELL[name]
+        r(["post", suffix, PTR, op], ["read", 3, "unaryReceiver", field, 3])
+        r(
+            ["unaryReceiver", "table", ENV, DATA, field, PTR],
+            ["indexed", "metaSlot", 6, "unaryMeta", field, 6],
+        )
+        r(["got", PTR, "unaryMeta", field], ["indexed", field, 2, "unaryMethod", field])
+        move(["got", methods, "unaryMethod", field, PTR], ["call", COUNT[2], 5, 5, 2, "firstHook"])
+        if op == "lengthOf":
+            r(
+                ["got", "nil", ["unaryMeta", "unaryMethod"], field, PTR],
+                ["call", COUNT[1], 5, "rawlen"],
+            )
+            r(["unaryReceiver", DATA, DATA, DATA, field, PTR], ["sizeOf", 2, 3, 4, 6])
+        elif op == "neg":
+            r(["unaryReceiver", DATA, DATA, DATA, field, PTR], ["negNumber", 2, 3, 4])
+        else:
+            r(["unaryReceiver", DATA, DATA, DATA, field, PTR], ["expandBits", 6, "invertBits"])
+
+    # Arguments already live in reverse order on the caller's hidden
+    # stack. The table itself becomes the first formal of __call.
+    r(["invoke", "table", ENV, DATA, PTR, "got"], ["indexed", "metaSlot", 5, "callMeta", (5, args)])
+    r(["got", PTR, "callMeta"], ["indexed", SPELL["__call"], 2, "callMethod"])
+    r(["got", PTR, "callMethod"], ["call", COUNT[0], 2])
+    return enabled

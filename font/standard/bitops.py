@@ -105,6 +105,9 @@ def bitops(m, register):
     ops = ["bitAnd", "bitOr", "bitXor"]
     rhs, operand = register("bitOperand", D)
     output, result = register("bitResult", D)
+    from widealu import wide_alu
+
+    wide_alu(m, ptr, get, rhs, operand, output, result)
     for op in ops:
         for a, b in [(PTR, numbers), (SIGNED, PTR)]:
             r([op, a, b], ["expandBits", 2, "rhsBits", 3, op])

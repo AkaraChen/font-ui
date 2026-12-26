@@ -475,7 +475,6 @@ assert(not a[6])""",
         "while-break",
         "local n=0 while true do n=n+1 if n==3 then break end end assert(n==3)",
         1,
-        UNCHECKED,
     )
     check(
         "dead-function",
@@ -593,6 +592,185 @@ assert(not a[6])""",
     )
     check(
         "undeclared-write", "global none if false then Y=2 end", 0, "syntax.error.global", REJECTED
+    )
+    for name, src, count in [
+        ("reference-backtrack", 'assert(string.match("xx".."xx","(x+)x%1x")=="x")', 1),
+        ("reference-wrong", 'assert(string.match("abc","(.)b%1")=="a")', 0),
+        ("nested-reference", 'assert(string.match("ab ab","((a)b) %1")=="ab")', 1),
+        (
+            "iterator-identity",
+            'local f=string.gmatch("a b","%w+") local g=f assert(f()=="a" and g()=="b" and f()==nil)',
+            1,
+        ),
+        ("iterator-caret", 'local f=string.gmatch("^b","^.") assert(f()=="^b")', 1),
+        ("iterator-wrong", 'local f=string.gmatch("a b","%w+") assert(f()=="b")', 0),
+        (
+            "replace-control",
+            'local n=0 local function f(x) n=n+1 return n end local r,c=string.gsub("ab","(.)",f) assert(r=="12" and c==2 and n==2)',
+            1,
+        ),
+        ("replace-wrong", 'local a,b=string.gsub("abc","b","xyz") assert(a=="axyzc" and b==2)', 0),
+        ("replace-adjacent-wrong", 'assert(string.gsub("a b cd"," *","-")=="-a-b-c-d--")', 0),
+        ("replace-percent", 'assert(string.gsub("ab",".","%%")=="%%")', 1),
+        (
+            "replace-limit",
+            'local x,n=string.gsub("abc","(.)","%1%0",0) assert(x=="abc" and n==0)',
+            1,
+        ),
+    ]:
+        check(name, src, count, status=RETURNED if count else FAILED, fuel=8192)
+    check(
+        "meta-fallback-order",
+        "local a={} local b=setmetatable({},{__eq=function() return true end}) assert(b==a and a==b and not rawequal(a,b))",
+        1,
+        fuel=8192,
+    )
+    check(
+        "meta-self-call",
+        "local a=setmetatable({},{__call=function(self,x,y) return x-y,self end}) local v,u=a(12,5) assert(v==7 and a==u)",
+        1,
+        fuel=8192,
+    )
+    check(
+        "meta-parallel",
+        "local x={} local z=setmetatable({},{__newindex=x}) z.a,z.b=3,7 assert(x.a==3 and x.b==7 and not z.a)",
+        1,
+        fuel=8192,
+    )
+    check(
+        "meta-inherited-method",
+        "local x={} local t=setmetatable({},{__index={f=function(self) return self end}}) assert(t:f()==t)",
+        1,
+        fuel=8192,
+    )
+    check(
+        "meta-same-object",
+        "local a=setmetatable({},{__eq=function() return false end}) assert(a==a)",
+        1,
+        fuel=8192,
+    )
+    check(
+        "meta-raw-length",
+        'local t=setmetatable({},{__index=function(a,k) return 7 end,__len=function(t) return 12 end}) assert(#t==12 and rawlen(t)==0 and t["hello"]==7)',
+        1,
+        fuel=8192,
+    )
+    check(
+        "meta-eq-type",
+        'local a=setmetatable({},{__eq=function() return true end}) assert(a~="x".."y")',
+        1,
+        fuel=8192,
+    )
+    check(
+        "meta-add-once",
+        "local n=0 local a=setmetatable({},{__add=function(a,b) n=n+1 return 8 end}) assert(a+2==8 and n==1)",
+        1,
+        fuel=8192,
+    )
+    check(
+        "meta-wrong-equality",
+        "local t=setmetatable({},{__eq=function() return true end}) assert(t~={})",
+        0,
+        status=FAILED,
+    )
+    check(
+        "meta-wrong-raw",
+        "local t=setmetatable({},{__eq=function() return true end}) assert(rawequal(t,{}))",
+        0,
+        status=FAILED,
+    )
+    check(
+        "break-in-func",
+        "while true do local function f() if true then break end end break end",
+        0,
+        "syntax.error.break",
+        REJECTED,
+    )
+    check(
+        "unsigned-small",
+        "assert(math.ult(-2,-1) and not math.ult(-1,-1) and math.ult(0,-1))",
+        1,
+        fuel=8192,
+    )
+    check("wide-max-add", "assert(math.maxinteger+1==math.mininteger)", 1, fuel=8192)
+    check("wide-min-sub", "assert(math.mininteger-1==math.maxinteger)", 1, fuel=8192)
+    check("wide-min-order", "assert(math.mininteger<0 and 1>math.mininteger)", 1, fuel=8192)
+    check("wide-max-order", "assert(math.maxinteger>0 and 0<math.maxinteger)", 1, fuel=8192)
+    check("wide-inc", "assert(0x7fff+1==0x8000 and 0x7fff-1==0x7ffe)", 1, fuel=8192)
+    check("wide-carry", "assert(0x1ffff+0x20000==0x3ffff and 0x20000-0x1ffff==1)", 1, fuel=8192)
+    check("wide-cancel", "assert(0x1234-0x1235==-1)", 1, fuel=8192)
+    check("wide-negate", "assert(-1-0xfff==-0x1000)", 1, fuel=8192)
+    check("wide-max-wrap", "assert(math.maxinteger+math.maxinteger==-2)", 1, fuel=8192)
+    check("wide-min-wrap", "assert(math.mininteger+math.mininteger==0)", 1, fuel=8192)
+    check("unsigned-negative", "assert(not math.ult(-1,1))", 1, fuel=8192)
+    check("infinity", "assert(1/0==math.huge and -1/0==-math.huge and 0/0~=0/0)", 1, fuel=8192)
+    check(
+        "nonfinite-type",
+        'assert(math.type(0/0)=="float" and math.type(1/0)=="float")',
+        1,
+        fuel=8192,
+    )
+    check("infinity-order", 'assert(type(1/0)=="number" and 1/0>800 and not(-1/0>0))', 1, fuel=8192)
+    check(
+        "math-type-other",
+        'assert(math.type({})==nil and math.type("abc".."def")==nil)',
+        1,
+        fuel=8192,
+    )
+    check(
+        "raise-none",
+        'local a,b=pcall(function() error() end) assert(not a and b=="<no error object>")',
+        1,
+        fuel=8192,
+    )
+    check(
+        "raise-level",
+        'local a,b=pcall(function() local a=2 if a==2 then error("err",0) end end) assert(not a and b=="err")',
+        1,
+        fuel=8192,
+    )
+    check(
+        "raise-number",
+        "local x,y=pcall(function() error(45) end) assert(not x and y==45)",
+        1,
+        fuel=8192,
+    )
+    check(
+        "raise-nested",
+        "local a,b=pcall(function() local function g() error(4) end g() end) assert(not a and b==4)",
+        1,
+        fuel=8192,
+    )
+    check("unsigned-wrong", "assert(math.ult(-1,1))", 0, status=FAILED, fuel=8192)
+    check("nan-wrong", "local n=0/0 assert(n==n)", 0, status=FAILED)
+    check("wide-carry-wrong", "assert(0x1ffff+0x20000==0x40000)", 0, status=FAILED, fuel=8192)
+    check(
+        "pcall-wrong",
+        "local x,y=pcall(function() error(45) end) assert(not x and y==46)",
+        0,
+        status=FAILED,
+    )
+    check(
+        "chained-statement",
+        "local x=0 local function f() return function() x=x+3 end end f()() assert(x==3)",
+        1,
+    )
+    check(
+        "chained-statement-invalid", "if false then f()(,) end", 0, "syntax.error.operand", REJECTED
+    )
+    check("empty-paren", "if false then () end", 0, "syntax.error.operand", REJECTED)
+    check(
+        "generic-bindings",
+        "local p,a=pairs,assert global none for k,v in p({7}) do a(k==1 and v==7) end",
+        1,
+        fuel=8192,
+    )
+    check(
+        "generic-scope",
+        "local p,a=pairs,assert global none for k,v in p({7}) do a(k==1) end a(v)",
+        0,
+        "syntax.error.global",
+        REJECTED,
     )
     check("pattern-control", "assert(string.match('ab--ab','a.-b')=='ab--ab')", 0, status=FAILED)
     check("pattern-generated", "local p='%d'..'+' assert(string.match('ab63cd',p)=='63')", 1)

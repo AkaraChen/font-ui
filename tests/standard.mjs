@@ -4,6 +4,7 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
+import { observeFont } from './standard-font-response.mjs'
 import { chromium } from 'playwright'
 import { PNG } from 'pngjs'
 
@@ -87,6 +88,7 @@ function compare(name, trace) {
 }
 try {
   const workerReady = page.waitForEvent('worker')
+  const fontResponse = await observeFont(page, url + 'Standard.ttf', disk('Standard.ttf').length)
   await page.goto(url)
   const worker = await workerReady
   const initial = await settled(1)
@@ -100,7 +102,7 @@ try {
   for(const response of responses) {
     const file = response.url().slice(url.length) || 'index.html'
     assert.ok(files.includes(file),file)
-    const bytes = await response.body()
+    const bytes = file === 'Standard.ttf' ? await fontResponse() : await response.body()
     assert.equal(hash(bytes),hash(disk(file)),file)
     summary.assets[file] = { sha256:hash(bytes), bytes:bytes.length, status:response.status() }
   }

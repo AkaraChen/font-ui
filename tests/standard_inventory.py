@@ -120,13 +120,23 @@ def audit(file):
             else "not-classified"
         )
         observations.append(row)
+    whole = probe(file.name, data)
+    outcome = whole["status"]
+    if outcome == "chunk-returned":
+        if (whole.get("next") or [None])[0] != "src.eof":
+            outcome = "early-return"
+        elif whole.get("syntax") != "syntax.valid":
+            outcome = "unchecked-return"
+        else:
+            outcome = "validated-return"
     result = {
+        "execution": outcome,
         "file": file.name,
         "subject": SUBJECTS[file.stem],
         "external_sections": DEPENDENCIES.get(file.stem),
         "bytes": len(data),
         "lines": len(lines),
-        "whole": probe(file.name, data),
+        "whole": whole,
         "review_by_line": Counter(row["review"] for row in observations),
         "line_probes": Counter(
             row["isolated_probe"]["status"] for row in observations if "isolated_probe" in row
@@ -160,6 +170,7 @@ def inventory(workers):
         "harfbuzz": hb.version_string(),
         "files": len(results),
         "whole_file_outcomes": Counter(row["whole"]["status"] for row in results),
+        "whole_file_execution": Counter(row["execution"] for row in results),
         "physical_lines": sum(row["lines"] for row in results),
         "diagnostic_lines": sum(sum(row["line_probes"].values()) for row in results),
         "review_by_line": sum((r["review_by_line"] for r in results), Counter()),

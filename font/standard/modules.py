@@ -88,7 +88,16 @@ def modules(m, register):
                 if names[slot] == lib:
                     fields.extend([fn, SPELL[field]])
             if names[slot] == "math":
-                fields.extend(["minLimit", SPELL["mininteger"], "maxLimit", SPELL["maxinteger"]])
+                fields.extend(
+                    [
+                        "positiveInfinity",
+                        SPELL["huge"],
+                        "minLimit",
+                        SPELL["mininteger"],
+                        "maxLimit",
+                        SPELL["maxinteger"],
+                    ]
+                )
             if names[slot] == "utf8":
                 fields.extend(["utf8Pattern", SPELL["charpattern"]])
             r(["cached", "?", slot], ["moduleList", "nil", *fields, slot])
@@ -104,6 +113,10 @@ def modules(m, register):
     r(
         ["moduleList", ENV, "utf8Pattern", SPELL["charpattern"]],
         ["new", "utf8Pattern", SPELL["charpattern"], 2, "moduleList"],
+    )
+    r(
+        ["moduleList", ENV, "positiveInfinity", SPELL["huge"]],
+        ["new", "positiveInfinity", SPELL["huge"], 2, "moduleList"],
     )
     for token, value in [("minLimit", -(1 << 63)), ("maxLimit", (1 << 63) - 1)]:
         digits = [NUM[(value >> (6 * i)) & (15 if i == 10 else 63)] for i in range(11)]

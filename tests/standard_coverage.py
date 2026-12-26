@@ -15,7 +15,182 @@ from standard import FONT, ROOT, dump, sha, shape, wire
 # Legal inputs. An assertion count means the whole range must return with
 # exactly that many successful calls. Additional ranges deliberately cover
 # families that the current machine cannot finish. No driver rewriting.
+# Known gaps are exercised with the same verdict rules and output paths
+# as regressions. They never receive credit for an expected interruption.
+# Remove an item from this set as soon as the real assertions succeed.
+OPEN_RANGES = [
+    ("language", "closure", 164, 181, 1, "closures across break and do with a math call"),
+    ("language", "closure", 196, 223, 10, "different captures after forward and backward jumps"),
+    ("library", "closure", 239, 277, 20, "upvalue identity and joining"),
+    ("language", "math", 138, 139, 2, "multiplication wraparound", [(14, 14), (138, 139)]),
+    ("language", "math", 172, 182, 10, "floor division at integer bounds", [(14, 14), (172, 182)]),
+    ("library", "events", 471, 498, 14, "metatables of primitive types", [(6, 6), (471, 498)]),
+    ("language", "events", 502, 504, 2, "recursive delegation must raise"),
+    ("library", "pm", 125, 151, 11, "charset construction with 128 return values"),
+    ("library", "pm", 213, 221, 2, "runtime loading from a replacement"),
+    ("library", "pm", 262, 272, 4, "large repetitions and backtracking"),
+    ("library", "pm", 422, 449, 206, "identity and reuse after substitution"),
+]
 RANGES = [
+    ("language", "literals", 261, 279, 4, "distinct long-bracket levels and comment delimiters"),
+    ("language", "math", 20, 20, 1, "wrap below the signed lower bound", [(14, 14), (20, 20)]),
+    ("language", "math", 135, 137, 3, "signed ordering and wraparound", [(14, 14), (135, 137)]),
+    ("language", "math", 156, 157, 2, "floating floor division by zero"),
+    ("language", "math", 162, 164, 2, "zero divisor and mixed numeric subtypes"),
+    ("library", "math", 642, 655, 11, "nonfinite remainders", [(44, 46), (642, 655)]),
+    (
+        "library",
+        "math",
+        659,
+        665,
+        7,
+        "unsigned order including both limits",
+        [(14, 14), (659, 665)],
+    ),
+    # The helper loops through the entire argument tuple. The observable
+    # type at each position matters, including nil for non-numeric operands.
+    *(
+        (
+            "language",
+            "events",
+            n,
+            n,
+            8,
+            "operator capture and argument order",
+            [(33, 33), (71, 71), (120, 151), (n, n)],
+        )
+        for n in [*range(156, 184), *range(186, 190)]
+    ),
+    ("language", "math", 44, 49, 2, "NaN is unequal to itself"),
+    ("library", "math", 110, 113, 2, "signed fractional parts"),
+    ("library", "math", 118, 123, 3, "nonfinite components", [(44, 46), (118, 123)]),
+    ("library", "math", 130, 131, 2, "huge and scientific literals"),
+    ("language", "math", 291, 302, 9, "unordered NaN", [(14, 14), (291, 302)]),
+    ("library", "math", 742, 747, 6, "rounding and integer conversion of infinities"),
+    ("library", "math", 751, 751, 1, "NaN integer conversion"),
+    # Upvalues survive loop exits and multiple calls of the same closure.
+    *(
+        ("language", "closure", a, b, count, topic)
+        for a, b, count, topic in [
+            (56, 59, 1, "closures for different loop iterations"),
+            (61, 67, 1, "same function from separate calls"),
+            (71, 78, 3, "loop closure at break"),
+            (80, 112, 6, "paired upvalues and loop exits"),
+            (117, 147, 8, "upvalues after return, break and a protected error"),
+            (150, 160, 1, "three levels of capture"),
+            (186, 192, 1, "repeat condition captures"),
+            (229, 235, 1, "varargs and tail calls with closed values"),
+        ]
+    ),
+    # Reuse the original table declarations wherever a case mutates a
+    # metatable from an earlier block. Do not remove assertions in setup.
+    ("language", "events", 33, 59, 9, "read and write fallback functions", [(33, 50), (54, 59)]),
+    ("language", "events", 61, 67, 1, "write fallback table"),
+    ("language", "events", 70, 78, 19, "redirect to shared backing table", [(33, 33), (70, 78)]),
+    ("language", "events", 81, 90, 11, "recursive three-stage index lookup"),
+    ("language", "events", 93, 105, 6, "distinguish absent and present keys"),
+    (
+        "language",
+        "events",
+        108,
+        117,
+        2,
+        "callable table and varargs",
+        [(33, 33), (71, 71), (108, 117)],
+    ),
+    ("library", "events", 193, 195, 2, "raw length versus length handler"),
+    ("library", "events", 197, 198, 2, "rawlen argument errors"),
+    ("library", "events", 201, 201, 1, "raw length of a repetition"),
+    (
+        "language",
+        "events",
+        234,
+        235,
+        8,
+        "less-or-equal callback",
+        [(204, 204), (213, 227), (234, 235)],
+    ),
+    (
+        "language",
+        "events",
+        238,
+        243,
+        22,
+        "ordering and equality on wrappers",
+        [(204, 204), (213, 227), (238, 243)],
+    ),
+    ("language", "events", 251, 257, 2, "nil from an equality handler"),
+    ("language", "events", 287, 293, 7, "partial order", [(204, 204), (262, 285), (287, 293)]),
+    (
+        "language",
+        "events",
+        296,
+        314,
+        7,
+        "set equality and raw keys",
+        [(204, 204), (262, 270), (296, 314)],
+    ),
+    ("language", "events", 317, 325, 2, "delete and replace equality handler"),
+    (
+        "language",
+        "events",
+        357,
+        379,
+        17,
+        "concatenation and operand types",
+        [(204, 204), (357, 379)],
+    ),
+    ("language", "events", 406, 413, 10, "concatenation with numbers"),
+    ("language", "events", 417, 429, 2, "comparisons across different metatables"),
+    ("language", "events", 434, 450, 1, "nested table calls and varargs"),
+    ("library", "events", 464, 466, 1, "surplus rawset and rawget arguments"),
+    ("language", "events", 507, 517, 1, "parent receives newindex callback"),
+    ("library", "pm", 291, 292, 1, "replacement table using index handler"),
+    *(("library", "pm", n, n, 1, "frontier substitution") for n in range(362, 368)),
+    # Patterns are passed as values. Keep the official helpers, including
+    # nested replacement callbacks and their computed UTF-8 byte patterns.
+    *(
+        ("library", "pm", n, n, 1, "UTF-8 pattern construction", [(17, 20), (59, 69), (n, n)])
+        for n in (100, 101, 102)
+    ),
+    *(
+        ("library", "pm", n, n, 1, "backreferences in constructed patterns", [(110, 118), (n, n)])
+        for n in (120, 121, 122)
+    ),
+    ("library", "pm", 123, 123, 1, "unsatisfiable anchored backreference"),
+    ("library", "pm", 159, 160, 1, "UTF-8 capture groups", [(59, 69), (159, 160)]),
+    ("library", "pm", 169, 173, 2, "replacement limits in bytes", [(59, 69), (169, 173)]),
+    *(
+        ("library", "pm", a, b, count, topic)
+        for a, b, count, topic in [
+            (165, 168, 4, "replace, trim and collapse whitespace"),
+            (174, 174, 1, "position captures as text"),
+            (175, 176, 1, "numbered captures and whole match"),
+            (177, 181, 5, "default capture, NUL, empty subject and anchors"),
+            (186, 186, 1, "adjacent empty replacements"),
+            (188, 195, 1, "empty matches in iterator reconstruction"),
+            (199, 200, 1, "builtin replacement function"),
+            (202, 207, 1, "write globals from captures"),
+            (209, 211, 1, "substitutions inside replacement callback"),
+            (223, 229, 5, "callback span and no replacement"),
+            (232, 238, 3, "balanced groups in replacements"),
+            (241, 243, 1, "callback table state"),
+            (245, 247, 1, "record all words in a callback"),
+            (249, 252, 2, "stop callback at limit"),
+            (275, 280, 1, "recursive substitutions"),
+            (284, 289, 5, "table replacements by string and position"),
+            (296, 298, 7, "iterate empty captures"),
+            (300, 304, 1, "iterate words"),
+            (306, 310, 4, "iterator capture references"),
+            (312, 318, 4, "iterate pairs and convert captures"),
+            (321, 347, 4, "iterator start and end positions"),
+            (382, 386, 6, "frontier iterator"),
+        ]
+    ),
+    *(
+        ("library", "pm", n, last, 1, "replacement error message", [(11, 14), (n, last)])
+        for n, last in [(254, 255), (256, 256), (257, 257), (258, 258), (259, 259)]
+    ),
     # These continuous prefixes preserve declarations and repeated tests
     # already checked in isolation. Counts refer to assertion executions.
     ("library", "attrib", 4, 11, 4, "preloaded library identity", [(4, 8), (11, 11)]),
@@ -377,7 +552,7 @@ def observe():
         dump(f"chunks/{name}.json", d)
         record(name, origin, d, count, topic)
 
-    for category, file, first, last, count, topic, *context in RANGES:
+    for category, file, first, last, count, topic, *context in [*RANGES, *OPEN_RANGES]:
         spans = context[0] if context else [(first, last)]
         src = b"".join(excerpt(file, a, b) for a, b in spans)
         probe(file, first, {"category": category, "ranges": spans}, src, count, topic)
@@ -505,7 +680,9 @@ def observe():
             "total": sum(c.values()),
             **{k: c[k] for k in ("passed", "failed", "unsupported", "unrun")},
         }
+    open_cases = {f"{file}-{first}-probe" for _, file, first, *_ in OPEN_RANGES}
     ledger = {
+        "open_cases": sorted(open_cases),
         "version": "Lua 5.5.1",
         "font_sha256": sha(FONT),
         "harfbuzz": hb.version_string(),
@@ -516,9 +693,13 @@ def observe():
     }
     dump("coverage.json", ledger)
     print(json.dumps(totals))
-    # Enforce every reviewed case while retaining separate full-file
-    # diagnostics. Budget failures remain available even after a retry.
+    # Every supported case must stay green. Require review of an improved
+    # open case rather than silently leaving it out of the regression gate.
     for row in rows:
+        if row["name"] in open_cases:
+            print("GAP", row["name"], row["observed"]["status"], row["observed"]["next"])
+            assert "passed" != row["verdicts"][row["origin"]["category"]], row["name"]
+            continue
         for axis, verdict in row["verdicts"].items():
             assert verdict == "passed", (row["name"], axis, verdict)
     print(

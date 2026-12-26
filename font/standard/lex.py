@@ -86,6 +86,8 @@ BUILTINS = [
     "string.len",
     "string.find",
     "string.match",
+    "string.gsub",
+    "string.gmatch",
     "string.char",
     "string.byte",
     "string.pack",
@@ -100,6 +102,8 @@ BUILTINS = [
     "math.max",
     "math.abs",
     "math.fmod",
+    "math.modf",
+    "math.ult",
     "math.floor",
     "math.ceil",
     "utf8.char",
@@ -123,6 +127,7 @@ SPELL = {
         *LIBRARIES,
         *(s.split(".")[1] for s in MEMBERS),
         "maxinteger",
+        "huge",
         "mininteger",
         "none",
         "charpattern",
@@ -132,6 +137,20 @@ SPELL = {
         "__shl",
         "__shr",
         "__bnot",
+        "__call",
+        "__len",
+        "__eq",
+        "__le",
+        "__lt",
+        "__concat",
+        "__add",
+        "__sub",
+        "__mul",
+        "__div",
+        "__idiv",
+        "__pow",
+        "__mod",
+        "__unm",
     )
 }
 METHODS = {"method." + s: s for s in BUILTINS if s.startswith("string.")}
@@ -378,9 +397,10 @@ def lex(a):
         inside.append(escaped_line)
         quoted[escaped_line] = BYTES[10]
         quoted.update(rename(letters, CHAR + [BYTES[9], BYTES[11], BYTES[12]] + BYTES[128:]))
+    bracket_levels = range(5)
     # Bounded long brackets. While inside, quotes and comment starts
     # are ordinary bytes. Delimiters with different levels cannot close it.
-    for depth in range(3):
+    for depth in bracket_levels:
         stop = [raw["]"], *[raw["="]] * depth, raw["]"]]
         for comment in (True, False):
             tag = f"long{depth}.{int(comment)}"
@@ -403,7 +423,7 @@ def lex(a):
                     ["longTrim"] * len(chars) if comment else [BYTES[ord(c)] for c in CHARS],
                 )
             )
-    for depth in range(3):
+    for depth in bracket_levels:
         for comment in (True, False):
             head = ([raw["-"], raw["-"]] if comment else []) + [
                 raw["["],
@@ -420,7 +440,7 @@ def lex(a):
         [(["boot", "unterminated"], [(0, sub("boot", "syntax.error.string"))])],
         visible=["boot", "unterminated"],
     )
-    for n in range(3):
+    for n in bracket_levels:
         long_break = [f"long{n}.0.{i}" for i in [95, 96]]
         once([([long_break], [(0, sub(long_break, "longTrim"))], [f"long{n}.0"], [])])
     change(quoted)
@@ -599,7 +619,16 @@ def lex(a):
     )
     # Spelling cannot be observed without iteration or computed keys.
     # Discard the private copies in that case, before the two cursor walks.
-    dynamic = ["ls", "pairs", "next", "rawget", "rawset", "setmetatable"]
+    dynamic = [
+        "ls",
+        "pairs",
+        "next",
+        "rawget",
+        "rawset",
+        "setmetatable",
+        "string.gsub",
+        "method.string.gsub",
+    ]
     saved = SPELLINGS + PRESERVED
     once(
         [

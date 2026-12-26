@@ -74,6 +74,7 @@ def syntax(m, look, take, remove, ops):
         "iterExpr",
         "subscript",
         "stmtIndex",
+        "stmtParen",
         "tableField",
         "tableKey",
         "returns",
@@ -114,18 +115,27 @@ def syntax(m, look, take, remove, ops):
     r(["checkStmt", "ls"], ["syntax.error.statement"])
     r(["checkStmt", WHILE], ["checkExpr", "loopCondition"], [take])
     look(["checkStmt", FOR], ["forName"], [take])
-    look(["forName", names], ["forSep", (2, fixed)], [take])
+    look(["forName", names], ["forSep", (2, fixed), "inLoop"], [take])
     r(["forName", ["gt", "lt", "shr", "shl", "eq", "eof"]], ["syntax.error.for"])
     look(["forSep", "comma"], ["iterName"], [take])
-    look(["iterName", names], ["iterSep"], [take])
+    look(["iterName", names], ["iterSep", (2, mutable)], [take])
     look(["iterSep", "comma"], ["iterName"], [take])
     for state in ("forSep", "iterSep"):
         r([state, "in"], ["checkExpr", "iterExpr"], [take])
         r([state, ["eof", "do", "blockDo", *BODY]], ["syntax.error.for"])
     r(["forSep", "eq"], ["checkExpr", "fromExpr"], [take])
-    r(["checkStmt", "break", bindings, "inLoop"], ["validate", 3, 4], [take])
-    r(["checkStmt", "break", "inLoop"], ["validate", "inLoop"], [take])
-    r(["checkStmt", "break", "main"], ["syntax.error.break"])
+    # Do, if and local declarations do not hide an enclosing loop.
+    # A nested function, however, cannot break a loop in its caller.
+    in_loop = m.projection(
+        [
+            (
+                ["H", "syntax.error.break", ["inLoop", "inRepeat"]],
+                [(1, m.a.change({"syntax.error.break": "validate"}))],
+            )
+        ],
+        visible=["inFunc", "main"],
+    )
+    r(["checkStmt", "break"], ["syntax.error.break"], [take], [in_loop])
     look(["checkStmt", "global"], ["globalPolicy"], [take])
     r(["globalPolicy", "mul"], ["validate", "anyGlobals"], [take])
     r(["globalPolicy", "attrClose"], ["syntax.error.attribute"])
@@ -166,6 +176,9 @@ def syntax(m, look, take, remove, ops):
     r(["returnFinal", TOKENS], ["syntax.error.return"])
     r(["returnEnd", closing], ["checkStmt", 2])
     r(["returnEnd", names], ["syntax.error.return"])
+    r(["checkStmt", "lp"], ["checkExpr", "stmtParen"], [take])
+    look(["tailLiteral", "rp", "stmtParen"], ["checkName"], [take])
+    r(["tailLiteral", "eof", "stmtParen"], ["syntax.error.paren"])
     look(["checkStmt", names], ["checkTarget", 2], [take])
     invalid = m.a.change({"checkName": "syntax.error.const"})
     denied = m.a.change({"checkName": "syntax.error.global"})
@@ -180,12 +193,13 @@ def syntax(m, look, take, remove, ops):
         visible=policies,
     )
     for n in NAMES + list(SPELL.values()) + ["self", "n", "_VERSION", "_G", "_ENV", *BUILTINS]:
-        probe = m.projection(
+        probe = m.a.context(
             [
-                (["H", "checkName", fixed[n]], [(1, invalid)]),
-                (["H", ["checkName", "tailExpr"], [mutable[n], fixed[n]]], []),
+                (["H", "checkName", list(fixed.values())], [(1, invalid)]),
+                (["H", ["checkName", "tailExpr"], [*mutable.values(), *fixed.values()]], []),
                 (["H", ["checkName", "tailExpr"]], [(0, policy)]),
-            ]
+            ],
+            visible=["H", "checkName", "tailExpr", mutable[n], fixed[n]],
         )
         r(["checkTarget", ["eq", "comma"], n], ["checkName", 2], after=[probe])
         if n != "_ENV":
@@ -199,9 +213,9 @@ def syntax(m, look, take, remove, ops):
     r(["checkName", "ls"], ["checkExpr", "stmtIndex"], [take])
     look(["checkName", "colon"], ["methodName", "callStatement"], [take])
     look(["checkName", "lb"], ["fieldList", "callStatement"], [take])
-    r(["tailLiteral", TOKENS, "callStatement"], ["checkStmt", 2])
+    r(["tailLiteral", TOKENS, "callStatement"], ["callSuffix", 2])
     look(["checkName", "lp"], ["checkArgs", "callStatement"], [take])
-    r(["checkName", strings], ["validate"], [take])
+    look(["checkName", strings], ["callSuffix"], [take])
     r(["checkName", [*closing, *names, "semi"]], ["syntax.error.statement"])
     look(["methodName", names], ["methodArgs"], [take])
     look(["methodArgs", "lp"], ["checkArgs"], [take])
@@ -292,7 +306,11 @@ def syntax(m, look, take, remove, ops):
     look(["tailLiteral", "rs", "stmtIndex"], ["checkName"], [take])
     r(["checkArgs", "rp"], ["checkedCall"], [take])
     r(["checkArgs", TOKENS], ["operand", 2, "argument"])
-    r(["checkedCall", "callStatement"], ["validate"])
+    # Another argument list following a call belongs to the same
+    # statement. Only a terminator starts a new parenthesized expression.
+    look(["checkedCall", "callStatement"], ["callSuffix"])
+    r(["callSuffix", ["lp", "lb", "ls", "dot", "colon", *strings]], ["checkName", 2])
+    r(["callSuffix", TOKENS], ["checkStmt", 2])
     look(["checkedCall"], ["tailExpr"])
     r(["tailExpr", TOKENS], ["tailLiteral", 2])
     look(
@@ -313,8 +331,8 @@ def syntax(m, look, take, remove, ops):
     r(["tailLiteral", "comma", "toExpr"], ["checkExpr", "stepExpr"], [take])
     r(["tailLiteral", "comma", "iterExpr"], ["checkExpr", "iterExpr"], [take])
     r(
-        ["tailLiteral", BODY, ["stepExpr", "toExpr", "iterExpr"], list(fixed.values())],
-        ["validate", 4, "inLoop"],
+        ["tailLiteral", BODY, ["stepExpr", "toExpr", "iterExpr"]],
+        ["validate"],
         [take],
     )
     r(

@@ -137,3 +137,48 @@ class Machine:
         a.context(
             [(["H", sorted(set(self.heads))], [(0, tick)] * 128)], visible=visible, repeat=passes
         )
+
+
+def reorder(m, bus, fetch, promote):
+    """Compile stack permutations, moving only out-of-order operands.
+
+    Context actions preserve the order of the input slots. Keep an
+    ordered prefix of source operands. The remaining fields travel over
+    the register bus in source order. Their destinations must all occur
+    before the bus marks, as a second mark would block a reverse read.
+    """
+
+    def rule(lhs, rhs):
+        refs = {
+            i: (item if isinstance(item, int) else item[0])
+            for i, item in enumerate(rhs)
+            if not isinstance(item, str)
+        }
+        keep = set()
+        prev = 0
+        for k, i in sorted((k, i) for i, k in refs.items()):
+            if i < prev:
+                break
+            keep.add(i)
+            prev = i
+        todo = sorted((k, i) for i, k in refs.items() if i not in keep)
+        after = []
+        marks = {}
+        for j, (k, i) in enumerate(todo):
+            item = rhs[i]
+            mapping = (
+                bus
+                if isinstance(item, int)
+                else {src: bus[target] for src, target in item[1].items()}
+            )
+            marks.setdefault(k, []).append((k, mapping))
+            slot = "?" if not j else "?" + str(j + 1)
+            rhs[i] = slot
+            if j:
+                after.append(promote(slot))
+            after.extend(fetch)
+        for k in sorted(marks):
+            rhs.extend(marks[k])
+        m.rule(lhs, rhs, after=after)
+
+    return rule
