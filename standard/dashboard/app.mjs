@@ -29,15 +29,21 @@ function size() {
   const inset = Math.max(0, document.body.offsetHeight - canvas.offsetHeight)
   return { width: available, height: Math.max(1, innerHeight - inset), scale: devicePixelRatio }
 }
-let targets = [], revision = 0, viewport = size(), pendingReveal
-ui.onmessage = ({ data: { bitmap, width, height, reveal, error, targets:next, revision:id } }) => {
-  if (error) console.warn(error)
-  if (id !== revision) {
-    if (reveal?.y === 0) pendingReveal = reveal
-    return bitmap?.close()
+let targets = [], revision = 0, viewport = size(), deferred
+ui.onmessage = ({ data }) => {
+  if (data.error) console.warn(data.error)
+  // The worker serializes all inputs. A paste can invalidate presentation
+  // while an earlier navigation, focus change or resize is still in flight.
+  // Retain exactly the latest committed presentation until the new revision
+  // succeeds or rejects. An error never rolls the worker's state back.
+  if (data.bitmap) {
+    if (!data.reveal && deferred?.reveal?.y === 0) data.reveal = deferred.reveal
+    deferred?.bitmap.close()
+    deferred = data
   }
-  reveal ||= pendingReveal
-  pendingReveal = undefined
+  if (data.revision !== revision || !deferred) return
+  const { bitmap, width, height, reveal, targets:next } = deferred
+  deferred = undefined
   if (next) targets = next
   // Swap the native pixels, logical extent and scroll position in one task.
   // An independently composited canvas could still show the previous page

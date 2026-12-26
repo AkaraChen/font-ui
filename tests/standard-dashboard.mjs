@@ -1,3 +1,4 @@
+import { recovery } from './standard-dashboard-recovery.mjs'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { readFileSync, writeFileSync } from 'node:fs'
@@ -483,6 +484,7 @@ async function exercise(width, dpr) {
 try {
   await exercise(1440, 1)
   await exercise(390, 3)
+  await recovery(browser, url, dir)
 } finally {
   save()
   await browser.close()
