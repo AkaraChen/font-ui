@@ -66,7 +66,7 @@ async function exercise(name, type) {
     }
     addEventListener('presentation', ({ detail: d }) => {
       if (d.pending) {
-        paint.stages.push([now(), document.querySelector('main').textContent.slice(0, 96)])
+        paint.stages.push([now(), document.querySelector('main').textContent.slice(0, 300)])
         if (paint.stages.length % 10 === 0) console.debug('progress', ...paint.stages.at(-1))
       }
       else paint.screens.push([now(), d.error || d.targets.length, d.length])
@@ -111,7 +111,7 @@ async function exercise(name, type) {
   try {
     await page.goto(url, {waitUntil:'domcontentloaded'})
     await capture('open')
-    await page.waitForFunction(() => seen.length || document.querySelector('main.retry'), null, {timeout: type === webkit ? 1050000 : 100000})
+    await page.waitForFunction(() => seen.length || !!document.querySelector('main.retry'), null, {timeout: type === webkit ? 1050000 : 100000})
     if (await page.evaluate(() => seen[0]?.error || !seen.length)) throw Error('Startup failed')
     const tap = async key => {
       const [x,y,index] = await page.evaluate(key => {

@@ -21,18 +21,18 @@ for (const engine of [webkit, chromium]) {
       const cp = String.fromCodePoint
       const widths = []
       const range = new Range()
-      for(const escape of [false,true]) {
+      for(const [escape, cells, fuel] of [[false,60,2048],[true,60,2048],[true,320,16384],[true,320,2048],[true,320,0]]) {
         const t = performance.now()
-        n.data = '\u01b2'.repeat(60) + Array.from(source, c =>
+        n.data = '\u01b2'.repeat(cells) + Array.from(source, c =>
           c === '\n' ? '\u01a0' : escape ? cp(c.charCodeAt(0)+512) : c
-        ).join('') + '\u0100' + '\u01b0'.repeat(2048)
+        ).join('') + '\u0100' + '\u01b0'.repeat(fuel)
         const head = []
         for(let i=0;i<5;i++){
           range.setStart(n,i)
           range.setEnd(n,i+1)
           head.push(range.getBoundingClientRect().width)
         }
-        widths.push({escape, head, ms:performance.now()-t})
+        widths.push({escape, cells, fuel, head, ms:performance.now()-t})
       }
       const place = (x,y,g) => cp(0xf440+((x+8)>>5),0xf640+((y+8)>>5),0xf400+((x+8)&31),0xf600+((y+8)&31),g)
       const words = (x,y) => [...'Hello'].map((c,i)=>place(x+18*i,y,0xe000+c.charCodeAt(0))).join('')

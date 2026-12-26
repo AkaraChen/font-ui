@@ -32,22 +32,29 @@ addEventListener('DOMContentLoaded', async () => {
   const mount = document.querySelector('main')
   const node = mount.firstChild
   const pending = new Set(['modules', 'source', 'font'])
-  let failed = false
+  let failed = false, downloaded = 0
   function status(message) {
     mount.className = 'status'
     node.data = 'Dashboard\n\n' + message
     dispatchEvent(new CustomEvent('presentation', { detail: { pending: true, message } }))
   }
   function report() {
-    if (!failed && pending.size) status('Loading ' + [...pending].join(', ') + '…')
+    if (failed || !pending.size) return
+    const bytes = pending.has('font') && downloaded ? '\nFont · ' + downloaded + ' KiB received' : ''
+    status('Loading ' + [...pending].join(', ') + '…' + bytes)
   }
-  async function dependency(name, promise) {
+  async function dependency(name, request) {
     let timer
     try {
+      let pulse
       const timeout = new Promise((_, reject) => {
-        timer = setTimeout(() => reject(Error('request timed out')), 45000)
+        pulse = () => {
+          clearTimeout(timer)
+          timer = setTimeout(() => reject(Error('no response for 45 seconds')), 45000)
+        }
+        pulse()
       })
-      const value = await Promise.race([promise, timeout])
+      const value = await Promise.race([request(pulse), timeout])
       pending.delete(name)
       report()
       return value
@@ -67,16 +74,34 @@ addEventListener('DOMContentLoaded', async () => {
     if (!text.trim()) throw Error('Empty source file')
     return text
   }
-  async function font() {
-    const bytes = await (await read('./Standard.ttf')).arrayBuffer()
+  async function font(pulse) {
+    const response = await read('./Standard.ttf')
+    const reader = response.body?.getReader()
+    let bytes
+    if (reader) {
+      const chunks = []
+      let size = 0
+      for (;;) {
+        const { done, value } = await reader.read()
+        if (done) break
+        chunks.push(value)
+        pulse()
+        size += value.byteLength
+        if (size / 1024 >= downloaded + 64) {
+          downloaded = Math.floor(size / 1024)
+          report()
+        }
+      }
+      bytes = await new Blob(chunks).arrayBuffer()
+    } else bytes = await response.arrayBuffer()
     return new FontFace('Standard', bytes).load()
   }
   try {
     report()
     const [{ start }, [program, probe], face] = await Promise.all([
-      dependency('modules', import('./app.mjs')),
-      dependency('source', Promise.all([source('./app.txt'), source('./loading.lua')])),
-      dependency('font', font())
+      dependency('modules', () => import('./app.mjs')),
+      dependency('source', () => Promise.all([source('./app.txt'), source('./loading.lua')])),
+      dependency('font', font)
     ])
     document.fonts.add(face)
     await start(program, probe, status)

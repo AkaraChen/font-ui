@@ -16,7 +16,7 @@ export function wire(source, events = '') {
     }).join('') +
     '\u0100' +
     events +
-    pad
+    (latin ? pad.slice(0, 2048) : pad)
   )
 }
 
