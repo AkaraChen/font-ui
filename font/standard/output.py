@@ -105,6 +105,12 @@ def output(m, proj, copy, drop, register, promote):
     from search import search
 
     search(m, register, text, read_text)
+    from patterns import ERRORS
+
+    r(
+        ["print", list(ERRORS)],
+        [(2, {k: [text[BYTES[ord(c)]] for c in msg] for k, msg in ERRORS.items()})],
+    )
 
     def char(c):
         return text[CHAR[ord(c) - 32]]

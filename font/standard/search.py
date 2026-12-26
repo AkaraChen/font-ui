@@ -38,8 +38,12 @@ def search(m, register, text, read_text):
         after=fetch,
     )
     r(["savePattern"], ["saveByte", "?"], after=read_text)
-    # Refuse unsupported magic instead of treating it as literal text.
-    r(["saveByte", [BYTES[ord(c)] for c in "^$*+?-%[]()"], "pattern"], ["unsupported.pattern"])
+    # A special character requires backtracking. Release the partial
+    # literal streams and give the original values to the pattern parser.
+    r(
+        ["saveByte", [BYTES[ord(c)] for c in "^$*+?-%[]()"], "pattern"],
+        [pattern["close"], "drainPattern", "drainHaystack", "rxStart", "string.find"],
+    )
     r(["saveByte", BYTES], [(2, pattern), "savePattern"])
     r(
         ["saveByte", "close", modes, INTEGERS, S, S],

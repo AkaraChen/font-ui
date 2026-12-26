@@ -22,6 +22,10 @@ def results(m, look, take, env, getenv, getcaller, register, remove, pop):
         )
     look(["assign", "comma", NAMES], ["target2", 3], [take])
     look(["target2", NAMES, NAMES], ["targets", 2, 3], [take])
+    for n in (4, 5):
+        old = [NAMES] * (n - 1)
+        look(["targets", "comma", *old], ["target" + str(n), *range(3, n + 2)], [take])
+        look(["target" + str(n), NAMES, *old], ["targets", *range(2, n + 2)], [take])
     look(["targets", "comma", NAMES, NAMES], ["target3", 3, 4], [take])
     look(["target3", NAMES, NAMES, NAMES], ["targets", 2, 3, 4], [take])
     r(["targets", "eq"], ["expr", "assignValues"], [take])

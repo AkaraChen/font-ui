@@ -177,6 +177,37 @@ RANGES = [
     ("library", "strings", 110, 110, 1, "non-ASCII repetition"),
     ("library", "utf8", 198, 198, 1, "code point boundary"),
     ("library", "utf8", 199, 199, 1, "lax UTF-8"),
+    *(
+        ("library", "pm", n, n, 1, "find and match with repeated or optional elements")
+        for n in (38, 39, 41, 42, 43, 45, 46, 47, 49, 50, 51)
+    ),
+    *(
+        ("library", "pm", n, n, 1, "match offsets via find and sub", [(17, 20), (n, n)])
+        for n in (53, 54, 56, *range(72, 100), *range(103, 107))
+    ),
+    ("library", "pm", 161, 162, 1, "nested captures, empty span and position"),
+    *(("library", "pm", n, n, 1, "frontier transitions at start or end") for n in range(369, 376)),
+    *(("library", "pm", n, n + 1, 1, "frontiers in minimal matches") for n in (377, 379)),
+    *(
+        ("library", "pm", n, n, 1, "string captures and escaped parenthesis")
+        for n in range(154, 159)
+    ),
+    *(
+        (
+            "library",
+            "pm",
+            n,
+            n,
+            1,
+            "malformed pattern and diagnostic substring",
+            [(390, 394), (n, n)],
+        )
+        for n in range(396, 407)
+    ),
+    *(
+        ("library", "pm", n, n, 1, "NUL in patterns and ranges")
+        for n in (409, 410, 411, 412, 413, 414, 415, 418, 419)
+    ),
     ("library", "pm", 22, 37, 9, "empty and NUL searches with reassignments"),
     ("library", "nextvar", 580, 581, 1, "empty array with a zero key"),
     ("library", "nextvar", 583, 587, 5, "insert at head and pop", [(580, 581), (583, 587)]),

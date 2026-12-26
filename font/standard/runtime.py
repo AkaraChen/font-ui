@@ -34,6 +34,7 @@ from lex import (
     TYPES,
 )
 from machine import bank, rename
+from patterns import ERRORS, PATTERN_DATA, patterns
 
 PTR = bank("p", 896)
 ENV = ["nil", *PTR]
@@ -78,6 +79,7 @@ NAMES = [
 KEY_STRINGS = dict(zip(NAMES, IDENTIFIERS))
 KEY_STRINGS.update({k: "key." + k for k in [*NAMES, *FIELDS] if k not in KEY_STRINGS})
 STRING = [
+    *ERRORS,
     *KEY_STRINGS.values(),
     *SINGLE,
     "emptyString",
@@ -94,6 +96,7 @@ FIELDS = [*FIELDS, "child"]
 THREAD_SLOTS = bank("threadSlot", 8)
 COUNT = bank("argc", 7)
 DATA = [
+    *PATTERN_DATA,
     *THREAD_SLOTS,
     "thread",
     "busy",
@@ -168,13 +171,20 @@ def runtime(m):
     m.hide(SOURCE, PC, RET, DEPTH, EVENT)
     m.start.append(DEPTH[0])
 
-    def at_cursor(ops):
-        op = a.context([([PC, SOURCE], ops)], visible=[PC, *SOURCE])
+    # Keep one token tagged beside the cursor. A lookahead can inspect
+    # the tag without visiting the whole suffix a second time to restore
+    # it. Consuming the token or saving the cursor restores the original.
+    tagged = ["peek." + t for t in TOKENS]
+    code = [*SOURCE, *tagged]
+    m.hide(tagged)
+
+    def at_cursor(ops, tokens=code):
+        op = a.context([([PC, tokens], ops)], visible=[PC, *code])
         return proj([(["H", PC], [(1, op)])])
 
-    # All jump targets already match their specific source glyph in the
-    # parent context. Reuse a single cursor insertion across every target.
-    place_cursor = a.change({t: [t, PC] for t in SOURCE})
+    place_cursor = a.change({g: [s, PC] for g, s in zip(code, SOURCE * 2)})
+    release = ch(tagged, SOURCE)
+    clear = proj([(["H", tagged], [(1, release)])])
     take = at_cursor([(1, place_cursor), (0, const([PC], []))])
 
     def jump(labels):
@@ -182,10 +192,10 @@ def runtime(m):
 
     skip = jump(END)
     enter = jump(FUN)
-    remove = proj([(["H", PC], [(1, const([PC], []))])])
+    remove = proj([(["H", PC], [(0, clear), (1, const([PC], []))])])
     push = proj(
         [
-            (["H", d, PC], [(2, a.change({PC: s})), (1, a.change({d: n}))])
+            (["H", d, PC], [(0, clear), (2, a.change({PC: s})), (1, a.change({d: n}))])
             for d, n, s in zip(DEPTH, DEPTH[1:], RET)
         ]
     )
@@ -236,35 +246,30 @@ def runtime(m):
         copy.append((["H", "?", group], [(0, read)]))
     copy = proj(copy)
     drop = proj([(["H", bus], [(1, const(bus, []))])])
-    # Borrow the source mark in place for one cursor read. Avoid shifting
-    # the complete suffix twice for every lookahead in both parser passes.
-    borrowed = ["bus." + v for v in TOKENS]
-    peek = at_cursor([(1, ch(SOURCE, borrowed))])
-    # The cursor always follows the live stack. Copy its borrowed token
-    # and put it back in the same visit, without another trip to H.
-    borrowed_set = set(borrowed)
+    peek = at_cursor([(1, ch(SOURCE, tagged))], SOURCE)
+    cached = rename(TOKENS, tagged)
     forward = a.context(
         [
-            (["?", b], [(0, k) for _, k in ops])
-            for b, ops in zip(bus, transfers)
-            if b in borrowed_set
+            (["?"], [(0, k) for _, k in ops], [], [cached[v]])
+            for v, ops in zip(values, transfers)
+            if v in cached
         ],
-        visible=["?", *borrowed],
+        visible=["?", *tagged],
     )
-    fetch = proj([(["H", "?", borrowed], [(1, forward), (2, ch(borrowed, SOURCE))])])
+    fetch = proj([(["H", "?"], [(1, forward)])])
 
     advance_op = a.context(
         [
             (
-                [PC, SOURCE, SOURCE],
+                [PC, code, SOURCE],
                 [
-                    (2, ch(SOURCE, borrowed)),
+                    (2, ch(SOURCE, tagged)),
                     (1, place_cursor),
                     (0, const([PC], [])),
                 ],
             )
         ],
-        visible=[PC, *SOURCE],
+        visible=[PC, *code],
     )
     advance = proj([(["H", PC], [(1, advance_op)])])
 
@@ -425,6 +430,15 @@ def runtime(m):
         "shrinkList",
         "partType",
         "unpack",
+        "rxOp",
+        "rxMember",
+        "rxNested",
+        "rxPop",
+        "rxNextCapture",
+        "rxMembers",
+        "rxRetry",
+        "rxSkipAt",
+        "rxLetter",
     ]
     # Transfer the last marked field and restore it in a single visit.
     # Work backwards so the next field always faces the open stack slot.
@@ -475,6 +489,16 @@ def runtime(m):
         "freeze",
         "parkFrame",
         "delimiterUnit",
+        "rxBuild",
+        "rxGroup",
+        "rxPushed",
+        "rxSpan",
+        "rxOrdered",
+        "rxAfter",
+        "rxCloseSet",
+        "rxTrailingDash",
+        "rxSetDone",
+        "rxList",
     ]
     r(
         ["allocated", PTR, DATA, DATA, DATA, cont],
@@ -647,7 +671,19 @@ def runtime(m):
     from threads import threads
 
     threads(
-        m, register, env, getenv, callers, getcaller, push, pop, target, get_target, args, getarg
+        m,
+        register,
+        env,
+        getenv,
+        callers,
+        getcaller,
+        push,
+        pop,
+        target,
+        get_target,
+        args,
+        getarg,
+        clear,
     )
     from meta import meta
 
@@ -660,6 +696,7 @@ def runtime(m):
         [take],
         get_target,
     )
+    patterns(m, register, promote, *register("text", [*BYTES, "close"]))
     look(["got", VAL], ["post", 2])
     r(["post", STRING, [*BUILTINS, *PTR]], ["call", COUNT[1], 2, 3], [take])
     receiver, read_receiver = register("subject", [*STRING, *PTR])
@@ -818,4 +855,4 @@ def runtime(m):
     from syntax import syntax
 
     syntax(m, look, take, remove, OP)
-    return output(m, proj, copy, drop, register, promote)
+    return output(m, proj, copy, drop, register, promote) | rename(tagged, SOURCE)

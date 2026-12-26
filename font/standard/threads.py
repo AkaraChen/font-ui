@@ -7,7 +7,7 @@ from runtime import COUNT, DATA, ENV, PTR, THREAD_SLOTS, VAL
 
 
 def threads(
-    m, register, env, getenv, callers, getcaller, push, pop, target, get_target, args, getarg
+    m, register, env, getenv, callers, getcaller, push, pop, target, get_target, args, getarg, clear
 ):
     r = m.rule
     main = "mainThread"
@@ -142,7 +142,7 @@ def threads(
         r(
             ["freeze", ENV, "got", "coFinish", slot],
             ["new", "?", 2, "nil", "parkFrame", slot],
-            after=[park, pop, *getenv],
+            after=[clear, park, pop, *getenv],
         )
         r(
             ["savedFrame", ENV, ENV, "nil", slot],

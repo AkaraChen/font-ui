@@ -82,6 +82,7 @@ BUILTINS = [
     "type",
     "string.len",
     "string.find",
+    "string.match",
     "string.char",
     "string.byte",
     "string.pack",

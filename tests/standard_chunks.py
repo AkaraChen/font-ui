@@ -517,6 +517,30 @@ assert(not a[6])""",
     check("fncases-9", "local a,b=table.unpack({3}) assert(a==3 and b==nil)", 1)
     check("fncases-10", 'assert(string.rep("ab",3)=="ababab") assert(#string.rep("abc",4)==12)', 2)
     check("global-table", "assert(rawset(_G,'a',5)==_G and rawget(_G,'a')==5)", 1)
+    check("pattern-control", "assert(string.match('ab--ab','a.-b')=='ab--ab')", 0, status=FAILED)
+    check("pattern-generated", "local p='%d'..'+' assert(string.match('ab63cd',p)=='63')", 1)
+    check(
+        "pattern-plain", "assert(string.find('a.b','.',1,true)==2 and string.find('a.b','.')==1)", 1
+    )
+    check("pattern-negative-start", "assert(string.match('a52','^%d+',-2)=='52')", 1)
+    check(
+        "pattern-capture",
+        "local a,b,c=string.find('x42','(%d+)') assert(a==2 and b==3 and c=='42')",
+        1,
+    )
+    check(
+        "pattern-error-control",
+        "local ok,why=pcall(string.find,'x','[x') assert(not ok and string.find(why,'missing'))",
+        1,
+        fuel=8192,
+    )
+    check(
+        "pattern-error-wrong",
+        "local ok,why=pcall(string.find,'x','[x') assert(not ok and string.find(why,'unfinished'))",
+        0,
+        status=FAILED,
+        fuel=8192,
+    )
     check("wrong-sub", "assert(string.sub('abc',2)=='a')", 0, status=FAILED)
     check("wrong-order", "assert(-1.1 > -1)", 0, status=FAILED)
     check("wrong-unpack", "local a,b=table.unpack({3,6}) assert(b==5)", 0, status=FAILED)
