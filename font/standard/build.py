@@ -3,6 +3,8 @@
 from pathlib import Path
 
 from display import display
+from fontTools.colorLib.builder import populateCOLRv0
+from fontTools.ttLib.tables.otTables import PaintFormat
 from fontTools.fontBuilder import FontBuilder
 from fontTools.pens.ttGlyphPen import TTGlyphPen
 from lex import lex
@@ -45,7 +47,23 @@ def build(*, passes=256, out=Path("dist/standard")):
     fb.setupPost()
     palette = list(dict.fromkeys(a.colors.values()))
     fb.setupCPAL([[tuple(v / 255 for v in bytes.fromhex(c[1:].ljust(8, "f"))) for c in palette]])
-    fb.setupCOLR({g: [(g, palette.index(c))] for g, c in a.colors.items()}, version=0)
+    # Firefox can exhaust memory painting thousands of v0 layers. Provide
+    # native v1 solid paints and keep identical v0 layers for older engines.
+    layers = {g: [(g, palette.index(c))] for g, c in a.colors.items()}
+    paints = {
+        g: {
+            "Format": PaintFormat.PaintGlyph,
+            "Glyph": g,
+            "Paint": {
+                "Format": PaintFormat.PaintSolid,
+                "PaletteIndex": i,
+                "Alpha": 1.0,
+            },
+        }
+        for g, [(_, i)] in layers.items()
+    }
+    fb.setupCOLR(paints, version=1)
+    populateCOLRv0(fb.font["COLR"].table, layers, fb.font.getReverseGlyphMap())
     a.install(fb.font)
     fb.font["GPOS"] = a.gpos
     fb.font["head"].created = fb.font["head"].modified = 3800000000

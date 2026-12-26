@@ -331,6 +331,9 @@ def lex(a):
     # Canvas normalizes ASCII line breaks. These aliases preserve them for
     # lexical comments, with no inspection of neighbouring characters.
     a.cmap.update({0x1A0 + i: raw[c] for i, c in enumerate(CHARS[95:100])})
+    # Latin aliases let text engines that segment on spaces or punctuation
+    # shape a whole source run without losing lexical boundaries.
+    a.cmap.update({0x200 + ord(c): raw[c] for c in CHARS[:95]})
     a.cmap[0x1B0] = "fuel"
     a.change({"fuel": []}, repeat=1)
     chars = list(raw.values())

@@ -121,7 +121,7 @@ export function flow(model, view, focus) {
   place(root, 0, 0, view.width)
   const width = view.width, height = Math.max(1, root.h)
   if (!(width > 0 && width <= 8184 && height <= 8184)) throw Error('Layout capacity')
-  const output = compose()
+  const output = compose(view.dense)
   const targets = [], runs = []
   function text(n) {
     return n.letters ? n.letters.map(c => cp(c.charCodeAt(0) % 128)).join('')

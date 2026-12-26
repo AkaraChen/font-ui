@@ -28,7 +28,7 @@ const streams = JSON.parse(readFileSync(dir + 'streams.json'))
 for (const file of assets.filter(f => /\.(mjs|html)$/.test(f)))
   assert.doesNotMatch(disk(file).toString(), /canvas|webassembly|bitmap|webgl|webgpu|<svg|new Worker/i)
 const server = createServer((req, res) => {
-  const name = req.url.slice(1) || 'index.html'
+  const name = req.url.split('?')[0].slice(1) || 'index.html'
   if (!assets.includes(name)) return res.writeHead(404).end()
   res.setHeader(
     'content-type',
@@ -207,7 +207,7 @@ async function exercise(width, dpr) {
     writeFileSync(dir + 'display.txt', await page.evaluate(() => document.querySelector('main').textContent))
   }
   for (const response of responses) {
-    const file = response.url().slice(url.length) || 'index.html'
+    const file = response.url().slice(url.length).split('?')[0] || 'index.html'
     assert.ok(assets.includes(file), file)
     const body = file === 'Standard.ttf' ? await fontResponse() : await response.body()
     assert.equal(hash(body), hash(disk(file)), file)
