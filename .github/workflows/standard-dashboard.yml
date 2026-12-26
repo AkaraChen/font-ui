@@ -44,7 +44,9 @@ jobs:
           retention-days: 7
   mac-paint:
     runs-on: macos-15
-    timeout-minutes: 40
+    # On macOS, build and paint took 12 minutes before WebKit started.
+    # Allow startup plus both card layouts at the measured 15–16 min each.
+    timeout-minutes: 65
     steps:
       - uses: actions/checkout@v4
         with:
