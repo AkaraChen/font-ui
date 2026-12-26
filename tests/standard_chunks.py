@@ -299,6 +299,42 @@ def matrix():
     )
     check("thread-expression", co, 2, fuel=8192)
     check("thread-inverted", co.replace("y==4", "y==9"), 1, status=FAILED, fuel=8192)
+    series = 'local a={} for i=1,7 do a[i]="kit" end '
+    check(
+        "series-range",
+        series + 'assert(#a==7 and a[1]=="kit" and a[6]=="kit" and not a[8])',
+        1,
+        fuel=8192,
+    )
+    check(
+        "series-write",
+        series + 'local b=a b[4]="cat" assert(table.concat(a,";")=="kit;kit;kit;cat;kit;kit;kit")',
+        1,
+        fuel=8192,
+    )
+    check(
+        "series-unequal",
+        series + 'assert(table.concat(a,",")..","==string.rep("kid,",7))',
+        0,
+        status=FAILED,
+        fuel=8192,
+    )
+    check(
+        "series-suffix",
+        series + 'assert(table.concat(a,",").."!"==string.rep("kit,",7))',
+        0,
+        status=FAILED,
+        fuel=8192,
+    )
+    check(
+        "series-alias",
+        series
+        + 'local s=table.concat(a,"!") table.remove(a) assert(#a==6 and s==string.rep("kit",7,"!"))',
+        1,
+        fuel=8192,
+    )
+    check("series-periods", 'assert(string.rep("ab",4)==string.rep("abab",2))', 1, fuel=8192)
+    check("series-separator", 'assert(string.rep("ab",3,"X").."Y"=="abXabXabY")', 1, fuel=8192)
     check("dot-colon", "local t={x=3} function t:get() return self.x end assert(t:get()==3)", 1)
     check("named-varargs", "local function v(...t) return t end assert(v(nil,nil).n==2)", 1)
     check(

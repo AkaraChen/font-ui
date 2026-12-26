@@ -94,7 +94,7 @@ def equality(m, register, text, read_text, promote):
             r(
                 [
                     "decimalHead",
-                    ["pair", "string", "identityString", "repetition"],
+                    ["pair", "string", "delimited", "identityString", "repetition"],
                     DATA,
                     DATA,
                     PTR,
@@ -139,7 +139,7 @@ def equality(m, register, text, read_text, promote):
     # Distinct table/closure addresses differ. A string may be a literal,
     # a shared concatenation tree or the result of tostring. Only these
     # heap tags may enter comparison with another string.
-    ropes = ["pair", "string", "identityString", "repetition"]
+    ropes = ["pair", "string", "delimited", "identityString", "repetition"]
     r(["compare", PTR, [*PTR, *STRING, *SIGNED]], ["read", 2, "classify", 2, 3])
     r(
         ["classify", "decimalValue", SIGNED, SIGNED, PTR, PTR],

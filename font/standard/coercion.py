@@ -27,7 +27,7 @@ def conversions(m, register):
     e = [BYTES[69], BYTES[101]]
     end = [*whitespace, "close"]
     powers = ["scaleUp", "scaleDown"]
-    ropes = ["string", "pair", "repetition", "identityString"]
+    ropes = ["string", "pair", "repetition", "delimited", "identityString"]
     # The explicit radix form has no decimal point, exponent or prefix.
     # Convert ASCII digits case-insensitively and validate each against
     # the runtime base before using the shared arithmetic pipeline.

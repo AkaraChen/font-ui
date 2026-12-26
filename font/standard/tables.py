@@ -158,7 +158,7 @@ def concatenate(m, register, promote):
     r(
         [
             "partType",
-            ["pair", "string", "decimalValue", "repetition", "identityString"],
+            ["pair", "string", "decimalValue", "repetition", "delimited", "identityString"],
             DATA,
             DATA,
             PTR,

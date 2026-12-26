@@ -164,25 +164,5 @@ def library(m, register, text, read_text, promote):
         ["print", "?", "emitCopies", (2, dec), 3, (3, subject)],
         after=read_subject,
     )
-    r(["repeatText", STRINGLIKE, [*neg, ZERO], STRINGLIKE], ["got", 2])
-    r(
-        ["repeatText", STRINGLIKE, UINT[1:], STRINGLIKE],
-        ["new", "pair", "?", 2, "repeatText", (3, dec), 4, (4, subject)],
-        after=read_subject,
-    )
-
-    # Keep one copy of the word at the head. Append separator + word
-    # for each further occurrence. An empty word still emits separators.
     r(["call", argc[3], STRINGLIKE, [ZERO, *neg], STRINGLIKE, "string.rep"], ["got", EMPTY])
     r(["call", argc[3], STRINGLIKE, ONE, STRINGLIKE, "string.rep"], ["got", 5])
-    r(
-        ["call", argc[3], STRINGLIKE, UINT[2:], STRINGLIKE, "string.rep"],
-        ["new", "pair", "?", 3, "separated", (4, dec), 5, (5, subject)],
-        after=read_subject,
-    )
-    unit, read_unit = register("sliceUnit", PTR)
-    r(
-        ["separated", PTR, UINT, STRINGLIKE],
-        ["repeatText", "?", (2, unit), 3, "?2", (4, subject)],
-        after=[*read_subject, promote("?2"), *read_unit],
-    )

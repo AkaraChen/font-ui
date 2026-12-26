@@ -171,6 +171,7 @@ def observe():
                         "input_sha256",
                         "source_sha256",
                         "fuel",
+                        "budget_failures",
                         "syntax",
                         "status",
                         "error",
@@ -195,18 +196,22 @@ def observe():
         name = f"{file}-{key}-probe"
         origin.update(file=file + ".lua", sha256=FILES[file])
         (ROOT / "chunks" / (name + ".lua")).write_bytes(src)
-        for fuel in (0, 8192, 16384):
+        attempts = []
+        for fuel in (0, 8192, 16384, 32768, 65536):
             data = wire(src, "", fuel) if fuel else src
             try:
                 d = shape(data, lua_bytes=len(src))
                 break
             except MemoryError:
+                attempts.append(
+                    {"fuel": fuel, "status": "budget-or-memory", "input_sha256": sha(data)}
+                )
                 d = {
                     "status": "budget-or-memory",
                     "input_sha256": sha(data),
                     "font_sha256": sha(FONT),
                 }
-        d.update(fuel=fuel, source_sha256=sha(src))
+        d.update(fuel=fuel, source_sha256=sha(src), budget_failures=attempts)
         dump(f"chunks/{name}.json", d)
         record(name, origin, d, count, topic)
 
@@ -308,17 +313,11 @@ def observe():
     }
     dump("coverage.json", ledger)
     print(json.dumps(totals))
-    # Every additional failure is a regression. The remaining explicit
-    # gaps are still run and never credited for the expected interruption.
-    incomplete = {"strings-404-probe"}
+    # Enforce every reviewed case while retaining separate full-file
+    # diagnostics. Budget failures remain available even after a retry.
     for row in rows:
         for axis, verdict in row["verdicts"].items():
-            if verdict != "passed":
-                assert row["name"] in incomplete and verdict == "unsupported", (
-                    row["name"],
-                    axis,
-                    verdict,
-                )
+            assert verdict == "passed", (row["name"], axis, verdict)
     print(
         "GAP: remaining file-level coverage and context are tracked in inventory.json, not counted here."
     )

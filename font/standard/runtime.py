@@ -97,6 +97,8 @@ DATA = [
     "string",
     "repetition",
     "identityString",
+    "uniform",
+    "delimited",
     "decimalValue",
     "scientific",
     "wideNumber",
@@ -357,6 +359,12 @@ def runtime(m):
         "decimalHead",
         "decimalTail",
         "coStatus",
+        "tryRun",
+        "joinHead",
+        "printFirst",
+        "suffixType",
+        "joinSuffix",
+        "otherRepeat",
         "savedFrame",
         "savedCell",
         "awaken",
@@ -380,7 +388,6 @@ def runtime(m):
         "matchInteger",
         "fractionOther",
         "wideArithmetic",
-        "powerBase",
         "ratioRight",
         "floatingBase",
         "encodeNumber",
@@ -437,8 +444,7 @@ def runtime(m):
         "globals",
         "freeze",
         "parkFrame",
-        "repeatText",
-        "separated",
+        "delimiterUnit",
     ]
     r(
         ["allocated", PTR, DATA, DATA, DATA, cont],
@@ -588,8 +594,10 @@ def runtime(m):
     variadic(m, look, take, args, getarg, getenv, [copy, drop])
 
     unpack(m, target, get_target)
+    from runs import runs
     from tables import concatenate, shift_sequence
 
+    runs(m, register, promote)
     shift_sequence(m, register, promote)
 
     concatenate(m, register, promote)
