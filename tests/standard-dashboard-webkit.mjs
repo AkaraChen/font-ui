@@ -6,8 +6,9 @@ import { readFileSync, mkdirSync, writeFileSync } from 'node:fs'
 import { webkit } from 'playwright'
 import { PNG } from 'pngjs'
 import { audit, instrument } from './standard-dashboard-audit.mjs'
+import { dashboardSite } from './standard-dashboard-site.mjs'
 
-const url = process.argv[2]
+const url = await dashboardSite(process.argv[2])
 assert.ok(url?.endsWith('/'))
 const dir = process.env.SHOTS || 'test-results/paint'
 mkdirSync(dir, { recursive: true })

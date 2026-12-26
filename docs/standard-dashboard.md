@@ -47,7 +47,7 @@ HTML 自带一个可读的文本节点。网络请求开始前就能显示状态
 | --- | --- | --- |
 | Lua | U+01B2 × 320，原文，U+0100，事件串，U+01B0 × 16,384 | 宽度 129 开始，1 至 128 减一得到七位输出，130 结束 |
 | 状态、行选择、商、格式化 | U+E811 × 130，U+E800，操作码及操作数，U+E801 | 相同的起止符、索引或字符 |
-| 图表参数和外观 | 66 或 74 个 U+E811，U+E800，选择码，U+E801，256 个 U+E813 | 每页 64 个参数字节，或至多九组边约束和字形地址 |
+| 图表参数和外观 | 66 或 74 个 U+E811，U+E800，选择码，U+E801，256 个 U+E813 | 每页 64 个参数字节，或至多七组边约束和字形地址 |
 | 自然宽度和合计 | 字母、图标或 U+EA00 加单项量的字符序列 | Range 直接读 hmtx 累计推进量 |
 | 呈交 | 每个字形之前带定位码，所有记录首尾相接，无换行 | GPOS 二维偏移与 COLR/CPAL 彩色轮廓 |
 
@@ -57,15 +57,22 @@ HTML 自带一个可读的文本节点。网络请求开始前就能显示状态
 
 逐码传输从 64 格起读，尾部保留 256 格预算。读满后前缀翻倍，核验首格并从原位置继续。普通 HarfBuzz 独立检查增长前后的每组输出。此路径中一次模块回读超过一秒时，加载器在格子之间交还主线程，用同一节点显示本条记录实际读回的字节数。该时间只决定何时显示进度。读取结束仍须验证末格，未完成时没有可交互目标。最终排版和点击时的新查询仍是同步的。
 
-用 U+E811 探测私用区请求，避免与拉丁字符分属不同的排版段。完整曲线表有 2574 个字节，一次读取在 Chromium 上会截断。U+F380 加页号向同一张表请求小段。外观先送 U+E580 加参数，再送 U+E700 加颜色序号，返回四条边、三字节地址和固定尺寸标志。相对远边的约束以 64 为起点。
+用 U+E811 探测私用区请求，避免与拉丁字符分属不同的排版段。完整曲线表有 2574 个字节，一次读取在 Chromium 上会截断。U+F380 加页号向同一张表请求小段。外观先送 U+E580 加参数，再送 U+E700 加颜色序号，返回四条边、三字节地址和锚点标志。标志为 0 时按矩形填充，最低位表示固定圆角，位值 2 和 4 分别选右侧和底部为原点。相对远边的约束以 64 为起点。
 
-[显示串生成](../standard/dashboard/text.mjs)只调度通用图元。以横纵坐标各加 8 为起点，负向余量留给焦点框。U+F800 编码两个方向的 1024 px 块，U+F340 编码 1/16 px 横向和 1/4 px 纵向小数，U+F440、U+F640 编码 32 px 步长。以上四组为零时可省略。U+F400 和 U+F600 总是给出各自低五位，随后是实际字形字符。GPOS 通过 GDEF 过滤各轴的标记，PairPos 叠加位移，链式 SinglePos 抵消带定位码的文字和图标的自然推进量。整串共用 50 px 的基线，不为控件设置 CSS。底色和边框按四的幂拼接，圆角用 1–16 px 的象限字形，曲线由原有斜边、填充条及渐变字形组成。字库生成只读通用规则、Geist 及图标轮廓，不依赖 Lua 文件。
+[显示串生成](../standard/dashboard/text.mjs)只调度通用图元。以横纵坐标各加 8 为起点，负向余量留给焦点框。U+F800 编码两个方向的 1024 px 块，U+F340 编码 1/16 px 横向和 1/4 px 纵向小数，U+F440、U+F640 编码 32 px 步长。以上四组为零时可省略。U+F400 和 U+F600 总是给出各自低五位，随后是实际字形字符。GPOS 通过 GDEF 过滤各轴的标记，PairPos 叠加位移，链式 SinglePos 抵消带定位码的文字和图标的自然推进量。整串共用 50 px 的基线，不为控件设置 CSS。底色和边框按二的幂拼接，圆角用 1–16 px 的象限字形，曲线由原有斜边、填充条及渐变字形组成。字库生成只读通用规则、Geist 及图标轮廓，不依赖 Lua 文件。
 
 ### 加速绘制与字形顺序
 
 在 macOS 默认 GPU 下可复现旧版的遮挡。先放一个 256 px 的白色底块，再放小字和图标，底块内的字会消失。将底块拆为十六个 64 px 的同色方块后，字和图标出现。相同输入的 Chromium 软件绘制可以按原顺序显示两种组合。不能以 Range、命中区或状态机通过来判定实际像素正确。
 
 排版器限制色块、渐变和填充条每个方向最多 64 CSS px。设备像素比乘以 visualViewport.scale 超过 3 时改用最多 16 px。双指缩放跨过阈值时重新拼接，命中坐标仍依据 CSS 像素。这个分档来自实测，浏览器没有承诺统一的栅格化阈值。字体为同一批轮廓同时提供 COLR v1 实色绘制及等价的 v0 图层，避免 Firefox 在旧版大量彩色字形下的绘制停顿。字形和调色板都与应用无关。
+
+### 非整数倍率下的接缝
+
+相邻字形独立栅格化。在同一设备像素上，若两边各覆盖一半，依次合成后仍会透出四分之一的底色。独立取整还会让边界两侧落在不同的像素上。可在展开侧栏、813×763、DPR 2.7625 时查看日历按钮下缘、第一张白卡、侧栏选中项和百分比徽章。
+
+- 实色矩形的相邻块在内部搭接 1 CSS px，短尾块从远边向内延伸。字体在实色字形地址上增加 0x3000、0x6000 或 0x9000，分别选择从右、从下或从右下反向生长的轮廓。沿同一外边的字形共用一个栅格原点。圆角的弧线只在圆内延续，半径最多为短边的一半。中心条贯通上下，两侧条向内延伸，外框、阴影、命中区均保留原尺寸。
+- 半透明渐变不能叠印。字体提供宽 1–63 px 的相同色阶字形（U+FE000 加色阶编号乘 64 加宽度），64 px 仍用原字形。排版器按当前倍率选取末端最接近下一设备像素边界的宽度，并将起点就近对齐。跨过大小分档时立即重排，其余双指缩放在停止约 120 ms 后更新。任意倍率仍受字形定位精度与浏览器抗锯齿影响。
 
 ### 分段排版的数据与造型
 
@@ -100,7 +107,7 @@ python3 tests/standard-dashboard-native.py
 - `boundaries.json` 复现混用脚本、长表和分页的差别。`controls.json` 记录关字体、去 GSUB、去 GPOS、去 COLR 时的首格宽度与实际字体。去 GSUB 后已排好的显示串仍能显示，此时新输入不再生成合法记录。去 GPOS 后回读仍可用，字形失去二维定位。
 - [浏览器拦截](../tests/standard-dashboard-audit.mjs)在导航前安装。新会话以 `--jitless` 禁用 WebAssembly，拦截画布和离屏对象的创建与方法，并在创建 Worker 时直接失败。每个动画帧核对原节点与最近提交的文字。另按 [standard.md](standard.md) 跑旧计数器回归。可从基线 `a29c15b` 单独构建原 Dashboard，用该版本的测试重放 4191。
 
-保持上面的本地服务器运行，以下命令测试首载及恢复、独立绘制样例、桌面与移动缩放。先运行标准 Dashboard 的 Python 测试生成去表字体。在 macOS 上也可用 ENGINE=chrome 测试已安装的 Chrome。macOS 的 Chrome 与 Chromium 测试要求开启 GPU 栅格化。软件绘制只作对照。
+保持上面的本地服务器运行，以下命令测试首载及恢复、独立绘制样例、桌面与移动缩放。绘制、接缝和 WebKit 测试省略网址时，会从 dist/standard-dashboard 启动独立的本地 HTTP 服务，等系统分配端口并开始监听后再打开页面。传入网址可直接验证已部署的版本。先运行标准 Dashboard 的 Python 测试生成去表字体。在 macOS 上也可用 ENGINE=chrome 测试已安装的 Chrome。macOS 的 Chrome 与 Chromium 测试要求开启 GPU 栅格化。软件绘制只作对照。
 
 ```sh
 npx playwright install chromium firefox webkit
@@ -108,11 +115,14 @@ node tests/standard-dashboard-startup.mjs http://127.0.0.1:8192/
 node tests/standard-dashboard-probe.mjs
 ENGINE=chromium,software,firefox node tests/standard-dashboard-paint.mjs
 MOBILE=1 ENGINE=chromium SHOTS=test-results/paint/mobile node tests/standard-dashboard-paint.mjs
+ENGINE=chromium,chrome node tests/standard-dashboard-seams.mjs http://127.0.0.1:8192/
 node tests/standard-dashboard-webkit.mjs http://127.0.0.1:8192/
 ENGINE=webkit SHOTS=test-results/full-webkit node tests/standard-dashboard-paint.mjs
 ```
 
 [首载测试](../tests/standard-dashboard-startup.mjs)记录 393×852、DPR 3、弱网、刷新、故障注入和重试。结果在验收目录的 startup 子目录。[绘制测试](../tests/standard-dashboard-paint.mjs)在 1447×838、DPR 2 折叠侧栏并进入 Acme Inc.，检查图标、标题、标签、数值、快捷行、图表和点击后金额区变化，原图与指标放在 test-results/paint 下。[小样](../tests/standard-dashboard-probe.mjs)分离垂直定位、遮挡与源文分段。
+
+[接缝测试](../tests/standard-dashboard-seams.mjs)为每个倍率创建独立的触摸会话，检查 GPU 栅格状态、实际 DPR 与 PNG 宽度。DPR 覆盖 1.25、1.5、2.625、2.7625 和 3.125。按像素中心到圆角矩形的距离排除轮廓的抗锯齿过渡带与文字图标，内部及外侧取样区的红通道最大偏差不得超过 2。另查按钮底边、边框、阴影、图表、离线滚动和 1.25 倍双指缩放。原图及度量保存至 `test-results/paint/seams/`。Linux 无硬件设备时可用 `SWIFTSHADER=1` 做诊断，macOS CI 直接使用浏览器默认 GPU。
 
 完整 Dashboard 已在 Linux 和 macOS 的 Chromium、Firefox 实测。WebKit 27.2 不在完整通过范围内。macOS 上长串逐格读取非常慢，使用 320 格和 2048 个预算字符的版本在 1385 秒内只完成 19/98 个模块。[macOS WebKit 检查](../tests/standard-dashboard-webkit.mjs)验证完整应用至少读完第一个模块，再用同一入口单独挂载原有收入卡和月份回调，断网点击并断言金额区像素变化。这个检查不代表全页通过。上述最后一条命令另跑全页断言。Linux WebKit 27.2 的 WPE 和 GTK 在小样里忽略纵向偏移，WPE 中收入卡各行叠在一处。建议使用 Chromium 或 Firefox。
 

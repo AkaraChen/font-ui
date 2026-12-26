@@ -68,7 +68,7 @@ async function process(data) {
     }
     if (!frame) return
     if (data.type === 'resize') {
-      if (view.width === data.width && view.height === data.height && view.dense === data.dense) return
+      if (view.width === data.width && view.height === data.height && view.density === data.density) return
       return commit(app, state, data, focus, keyboard)
     }
     if (data.type === 'blur' || k === 'Escape') {
@@ -112,9 +112,8 @@ function size() {
   }
   available = Math.min(available, document.documentElement.clientWidth || innerWidth)
   // Pinch zoom changes the raster scale without changing CSS hit geometry.
-  // Recompose only at a tile-size boundary, not on every pinch event.
-  const dense = devicePixelRatio * (window.visualViewport?.scale || 1) > 3
-  return { width: available, height: innerHeight, dense }
+  const density = devicePixelRatio * (window.visualViewport?.scale || 1)
+  return { width: available, height: innerHeight, density }
 }
 
 // Bind coordinates at event time. Process the resulting capabilities in
@@ -134,7 +133,7 @@ let viewport
 const send = (type, fields) => {
   if (type === 'resize' || type === 'click' || type === 'key') {
     const next = size()
-    if (next.width !== viewport.width || next.height !== viewport.height || next.dense !== viewport.dense) {
+    if (next.width !== viewport.width || next.height !== viewport.height || next.density !== viewport.density) {
       viewport = next
       enqueue({ type: 'resize', revision: ++revision, ...viewport })
     }
@@ -158,7 +157,14 @@ function listen() {
     if (document.hidden) send('blur')
   })
   addEventListener('resize', () => send('resize'))
-  window.visualViewport?.addEventListener('resize', () => send('resize'))
+  // Switch tile limits immediately. Refine band joins once a pinch settles.
+  let settle
+  window.visualViewport?.addEventListener('resize', () => {
+    clearTimeout(settle)
+    const dense = devicePixelRatio * visualViewport.scale > 3
+    if (dense !== (viewport.density > 3)) send('resize')
+    else settle = setTimeout(() => send('resize'), 120)
+  })
   // Chromium can change density without firing resize or a media query
   // change. Only sample the ratio here. No layout reads or paints at rest.
   let density = devicePixelRatio
