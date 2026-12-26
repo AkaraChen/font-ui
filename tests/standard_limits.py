@@ -32,7 +32,7 @@ def measure(font, output):
         ("dashboard", script, [0, 8192, 16384, 32768]),
     ]:
         for n in pads:
-            data = wire(src, "", n) if n else src
+            data = wire(src, "" if name == "dashboard" else None, n) if n else src
             start = time.monotonic()
             try:
                 trial = shape(data, font=font, lua_bytes=len(src))

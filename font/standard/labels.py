@@ -15,8 +15,18 @@ JUMPS = bank("jumpTo", len(LABELS))
 def resolve(a, names, tokens, once, change, sub):
     from lex import BODY, ELSE, END, FI, FUN, NEXT
 
-    branch = bank("pendingGoto", len(names))
-    last = bank("lastLabel", len(names))
+    # All temporary markers are restored before the heap exists.
+    # Share its address bank, but give each simultaneous set distinct
+    # indices (the post table also has a 16-bit name index).
+    from runtime import PTR
+
+    cells = iter(bank("cell", len(PTR)))
+
+    def scratch(markers):
+        return [next(cells) for _ in markers]
+
+    branch = scratch(names)
+    last = scratch(names)
     a.join(
         {("colon", "colon", n, "colon", "colon"): label for n, label in zip(names, LABELS)}
         | {("goto", n): jump for n, jump in zip(names, branch)},
@@ -48,13 +58,19 @@ def resolve(a, names, tokens, once, change, sub):
     # affect a jump in its enclosing function. Hide its scope markers
     # only in this projection, then put the exact tokens back. Never
     # resolve a jump into or out of a function using this simplification.
-    fn, finish = bank("jumpFn", len(FUN)), bank("jumpEnd", len(END))
+    beginnings, endings = [*FUN, *BODY], [*END, *NEXT]
+    fn, finish = scratch(beginnings), scratch(endings)
     once(
-        [([FUN, END], [(0, a.change(rename(FUN, fn))), (1, a.change(rename(END, finish)))])],
-        visible=[*FUN, *END, *branch, *LABELS, *last],
+        [
+            (
+                [beginnings, endings],
+                [(0, a.change(rename(beginnings, fn))), (1, a.change(rename(endings, finish)))],
+            )
+        ],
+        visible=[*beginnings, *endings, *branch, *LABELS, *last],
     )
     internal = [*scopes, "local", "global"]
-    hidden = ["jumpInner." + s for s in internal]
+    hidden = scratch(internal)
     once(
         [([internal], [(0, a.change(rename(internal, hidden)))], [fn], [])],
         visible=[*fn, *finish, *internal],
@@ -74,7 +90,7 @@ def resolve(a, names, tokens, once, change, sub):
     # crossed blocks must be removed individually. Block frames will
     # restore the others. Never fold across a label or pending jump.
     inner = "scopedLocal"
-    openings = ["then", "thenElse", "blockDo"]
+    openings = ["then", "thenElse", "blockDo", *BODY]
     once(
         [([single], [(0, sub(single, inner))], [openings], [])],
         visible=[*branch, *LABELS, *last, *scopes, single, "local", "global"],
@@ -128,6 +144,20 @@ def resolve(a, names, tokens, once, change, sub):
         for depth, path in paths:
             for n in range(5):
                 tests.append(([[go]], [(0, rewind[depth, n])], [*path, *([single] * n), label], []))
+        # A completed sibling conditional can separate local declarations.
+        # Count on both sides when computing the backward unwind.
+        for depth in range(1, 5):
+            for n in range(1, 5):
+                for recent in range(1, n + 1):
+                    prefix = [
+                        *[openings] * depth,
+                        *[single] * recent,
+                        FI,
+                        ["then", "thenElse"],
+                        *[single] * (n - recent),
+                        label,
+                    ]
+                    tests.append(([[go]], [(0, rewind[depth, n])], prefix, []))
         for decl in ["local", "global"]:
             tests.extend(
                 [([go], [(0, invalid)], [], [decl, label]), ([go], [(0, forward)], [], [decl, end])]
@@ -142,8 +172,8 @@ def resolve(a, names, tokens, once, change, sub):
     change(
         rename(last, LABELS)
         | {g: ["forwardGoto", j] for g, j in zip(branch, JUMPS)}
-        | rename(fn, FUN)
-        | rename(finish, END)
+        | rename(fn, beginnings)
+        | rename(finish, endings)
         | rename(hidden, internal)
         | {single: "local", inner: "local"}
     )
@@ -217,11 +247,14 @@ def forward_jumps(m, look, take, remove, jump, env, getenv):
     r(["leaveJump", JUMPS, "checkJump"], ["searchJump", 2, 3])
     r(["leaveJump", JUMPS, "takeJump", "block", ENV], ["jumpRestore", "?", 2, 5], after=getenv)
     r(["jumpRestore", ENV, JUMPS, ENV], ["jumpResume", 3, (4, env)])
+    r(["statement", "jumpOut", "block", ENV], ["leaveBack", "?", 4], [take], getenv)
     for name, tail in [
         ("again", [WHILE]),
         ("retry", [REPEAT]),
         ("advance", [BOUNDS, BOUNDS, BOUNDS, NAMES, FOR]),
         ("stepIndex", [VAL, PTR, NAMES, NAMES, FOR, ["ipairs", "pairs", "gmatchLoop"]]),
     ]:
+        r(["leaveBack", ENV, ENV, name, *tail], [(3, env), "stmt"])
         r(["jumpResume", JUMPS, name, *tail], ["searchJump", 2, "takeJump"])
+    r(["leaveBack", ENV, ENV], [(3, env), "stmt"])
     r(["jumpResume", JUMPS], ["searchJump", 2, "takeJump"])

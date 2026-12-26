@@ -9,6 +9,8 @@ import uharfbuzz as hb
 from standard import ALL, FONT, ROOT, dump, sha, shape, wire
 
 FILES = {
+    "gc": "e1768dd5a40921af0e5d24b1d61c9fd4727c45716e28bf167246a45e38735a99",
+    "gengc": "5a7a6e525752c97221fbabc4ea4374692e59b3167f6f836d10ceffef16574e03",
     "bwcoercion": "e74cea2bb42125daca7f5536df31bb2684b74ffcbeb3b1198e31cc257aa659f6",
     "tpack": "43984831af8269b9f9c1be90d39880863b395e835bf094e5dc5be2025674a246",
     "sort": "283f72b600acda62016689c92a694f2b91c1fc49dbcba377a9a5ed78b2784dc3",
@@ -123,6 +125,7 @@ def matrix():
         ("library", "events", 21, 23, 3, []),
         ("library", "events", 33, 38, 5, []),
         ("library", "math", 60, 61, 1, []),
+        ("library", "errors", 623, 641, 2, None),
         ("library", "coroutine", 10, 14, 4, []),
         ("library", "coroutine", 18, 19, 2, []),
         ("library", "utf8", 196, 196, 1, []),
@@ -179,7 +182,9 @@ def matrix():
             RETURNED if passed is not None else INCOMPLETE,
             origin=origin,
             branches=branches,
-            fuel=8192
+            fuel=131072
+            if (file, first) == ("errors", 623)
+            else 8192
             if (file, first)
             in {("strings", 130), ("constructs", 205), ("strings", 62), ("strings", 63)}
             else 0,
@@ -617,6 +622,345 @@ def matrix():
         status=FAILED,
         fuel=8192,
     )
+    # Exercise multiple transfers and error handlers without relying on
+    # a return status alone. Changing the expected values must fail.
+    for name, program, count, status in [
+        (
+            "wrapped-type",
+            'local f=coroutine.wrap(function(a) return a*2 end) assert(type(f)=="function" and f(8)==16)',
+            1,
+            RETURNED,
+        ),
+        (
+            "wrapped-dead",
+            "local f=coroutine.wrap(function() return 7 end) assert(f()==7 and not pcall(f))",
+            1,
+            RETURNED,
+        ),
+        (
+            "wrapped-arguments",
+            "local f=coroutine.wrap(function(a,b) return a-b end) assert(f(17,5)==12)",
+            1,
+            RETURNED,
+        ),
+        (
+            "wrapped-yield",
+            "local f=coroutine.wrap(function() coroutine.yield(2) return 7 end) assert(f()==2) assert(f()==7)",
+            2,
+            RETURNED,
+        ),
+        (
+            "wrapped-nil-slots",
+            "local f=coroutine.wrap(function(a,b) local x=coroutine.yield(a+b,nil,b) return x*2 end) local a,b,c=f(5,3) assert(a==8 and b==nil and c==3) assert(f(9)==18)",
+            2,
+            RETURNED,
+        ),
+        (
+            "wrapped-error",
+            'local f=coroutine.wrap(function() error("boom",0) end) local ok,err=pcall(f) assert(not ok and err=="boom")',
+            1,
+            RETURNED,
+        ),
+        (
+            "wrapped-collection",
+            "local f=coroutine.wrap(function(t) coroutine.yield(t) return 7 end) local x={3} assert(f(x)==x) collectgarbage() assert(f()==7)",
+            2,
+            RETURNED,
+        ),
+        (
+            "wrapped-wrong",
+            "local f=coroutine.wrap(function() coroutine.yield(2) return 7 end) assert(f()==7)",
+            0,
+            FAILED,
+        ),
+        (
+            "wrapped-collect-inside",
+            "local f=coroutine.wrap(function() collectgarbage() return 8 end) assert(f()==8)",
+            1,
+            RETURNED,
+        ),
+        (
+            "wrapped-suspended",
+            "local t={1} local f=coroutine.wrap(function() coroutine.yield() return t end) f() collectgarbage() assert(f()==t)",
+            1,
+            RETURNED,
+        ),
+        (
+            "invalid-option",
+            'local ok,e=pcall(collectgarbage,"bad") assert(not ok and string.find(e,"invalid option"))',
+            1,
+            RETURNED,
+        ),
+        ("step-zero", 'assert(collectgarbage("step",0))', 1, RETURNED),
+        (
+            "wrapped-alias",
+            "local w=coroutine.wrap local f=w(function(x) return x*2 end) local g=w(function(x) return x*3 end) assert(g(f(7))==42)",
+            1,
+            RETURNED,
+        ),
+        (
+            "wrapped-iterator",
+            "local f=coroutine.wrap(function() for i=1,3 do coroutine.yield(i) end end) local n=0 for j in f do n=n+j end assert(n==6)",
+            1,
+            RETURNED,
+        ),
+        (
+            "wrapped-protected",
+            "local f=coroutine.wrap(function() coroutine.yield(3) return 9 end) local a,b=pcall(f) assert(a and b==3)",
+            1,
+            RETURNED,
+        ),
+        (
+            "coroutine-errors",
+            'local t=coroutine.create(function() error("abc",0) end) local ok,err=coroutine.resume(t) assert(not ok and err=="abc" and coroutine.status(t)=="dead")',
+            1,
+            RETURNED,
+        ),
+        (
+            "protected-arguments",
+            "local a,b,c=xpcall(function(x,y) return x-y, nil end,error,13,6) assert(a and b==7 and c==nil)",
+            1,
+            RETURNED,
+        ),
+        (
+            "protected-table",
+            "local a,b=xpcall(function(x) error(x) end,function(t) return t.x end,{x=8}) assert(not a and b==8)",
+            1,
+            RETURNED,
+        ),
+        (
+            "handler-reentry",
+            "local n=0 local a,b=xpcall(error,function(e) n=n+1 if n<3 then error(e+1) end return e end,6) assert(not a and b==8 and n==3)",
+            1,
+            RETURNED,
+        ),
+        (
+            "handler-boundary",
+            'local a,b=xpcall(error,error) assert(not a and b=="error in error handling")',
+            1,
+            RETURNED,
+        ),
+        (
+            "wrong-success",
+            "local a,b=xpcall(function() return 7 end,function() error(2) end) assert(not a)",
+            0,
+            FAILED,
+        ),
+        (
+            "wrong-handler-result",
+            "local a,b=xpcall(error,function(e) return e+1 end,6) assert(not a and b==8)",
+            0,
+            FAILED,
+        ),
+        (
+            "nested-park",
+            "local c=coroutine.wrap(function() local function f() local a=coroutine.yield(7) return a*2 end return f() end) assert(c()==7) collectgarbage() assert(c(6)==12)",
+            2,
+            RETURNED,
+        ),
+        (
+            "nested-return",
+            "local f=coroutine.wrap(function() local function g() coroutine.yield(3) end g() return 9 end) assert(f()==3) assert(f()==9)",
+            2,
+            RETURNED,
+        ),
+    ]:
+        check(name, program, count, status=status, fuel=8192)
+
+    # Adversarial controls are independent of the official ledger.
+    for name, source, passed in [
+        ("ratio-1", "assert(math.floor(-14/16)==-1)", 1),
+        ("ratio-2", "assert(math.ceil(-14/16)==0)", 1),
+        ("ratio-3", "assert(math.floor(55/7)==7)", 1),
+        ("ratio-4", "assert(math.ceil(55/7)==8)", 1),
+        ("ratio-5", "assert(math.abs(-14/16)==14/16)", 1),
+        ("ratio-6", "assert(math.tointeger(-14/16)==nil)", 1),
+        ("ratio-7", "assert(math.tointeger(1/7)==nil)", 1),
+        ("integral-power-float", "assert(10.0^18==1000000000000000000)", 1),
+        ("integral-power", "assert(10^18==1000000000000000000)", 1),
+        ("decimal-positive", "assert(tonumber('+1.23E18')==1230000000000000000)", 1),
+        ("decimal-negative", "assert(tonumber('-1.23E18')==-1230000000000000000)", 1),
+        (
+            "backward-after-loop",
+            "local n=0 ::again:: for i=1,2 do n=n+1 end if n<4 then goto again end assert(n==4)",
+            1,
+        ),
+        (
+            "backward-after-local",
+            "local n=0 ::again:: for i=1,2 do local a=i n=n+1 end if n<4 then goto again end assert(n==4)",
+            1,
+        ),
+        (
+            "backward-unwind-for",
+            "local n=0 ::again:: for i=1,3 do n=n+1 if n<3 then goto again end end assert(n==5)",
+            1,
+        ),
+        (
+            "backward-sibling",
+            "local n=0 ::again:: if false then goto again end local a=7 for i=1,3 do n=n+1 if n<3 then goto again end end assert(n==5 and a==7)",
+            1,
+        ),
+        (
+            "backward-unwind-while",
+            "local n=0 ::again:: while n<4 do n=n+1 if n<3 then goto again end end assert(n==4)",
+            1,
+        ),
+        ("float-add-1", "local p=2.0 for i=1,62 do p=p+p end assert(p==2^63)", 1),
+        ("float-add-2", "local p=2.0 for i=1,63 do p=p+p end assert(p==2^64)", 1),
+        ("float-add-4", "assert(2^62+2^62 == 2^63)", 1),
+        ("float-add-5", "assert(2^63+2^63 == 2^64)", 1),
+        ("float-add-6", "assert(2^100+2^100 == 2^101)", 1),
+        ("float-add-7", "assert(2^1023+2^1023 == math.huge)", 1),
+        ("float-add-8", "assert(-2^1023-0 < 0)", 1),
+        ("float-add-9", "assert(-2^100 + -2^100 == -2^101)", 1),
+        ("float-add-10", "assert(-2^100 + 2^100 == 0)", 1),
+        ("float-add-11", "assert(2^54 + 2^54 == 2^55)", 1),
+        ("float-add-12", "assert(-2^54 + -2^54 == -2^55)", 1),
+        ("float-add-13", "assert(2^100 < math.huge)", 1),
+        ("float-add-14", "assert(math.mininteger+math.mininteger==0)", 1),
+        ("float-add-15", "assert(math.maxinteger+1==math.mininteger)", 1),
+        ("float-add-16", "assert(4096.0+8192.0==12288)", 1),
+        ("float-add-17", "assert(-4096.0+8192.0==4096)", 1),
+        ("float-add-18", "assert(-4096.0-0==-4096)", 1),
+        ("float-add-19", "assert(-4096.0 + -8192.0 == -12288)", 1),
+        ("request-collection", "assert(collectgarbage()==0)", 1),
+        ("collector-state", 'assert(collectgarbage("isrunning"))', 1),
+        (
+            "collector-name-expression",
+            'local f=collectgarbage assert(f()==0 and f("col".."lect")==0)',
+            1,
+        ),
+        (
+            "collector-stop-restart",
+            'assert(collectgarbage"stop"==0 and not collectgarbage"isrunning") assert(collectgarbage"restart"==0 and collectgarbage"isrunning")',
+            2,
+        ),
+        (
+            "collect-cycle",
+            "local t={17,23} t[t]=t collectgarbage() assert(t[t]==t and t[1]==17 and t[2]==23)",
+            1,
+        ),
+        (
+            "collect-closure",
+            "local function outer(x) return function(y) return x+y end end local f=outer(7) collectgarbage() assert(f(5)==12)",
+            1,
+        ),
+        (
+            "collect-reuse",
+            "local t={17} do local a={1,2,3} end collectgarbage() local b={4,5} assert(b[2]==5 and t[1]==17) collectgarbage() assert(t[1]==17 and b[1]==4)",
+            2,
+        ),
+        (
+            "collect-table-key",
+            "local k={a=3} local t={[k]=k} k=nil collectgarbage() local a,b=next(t) assert(a==b and a.a==3)",
+            1,
+        ),
+        ("collect-step", 'assert(collectgarbage("step",0)==true)', 1),
+        (
+            "collector-shadow",
+            "local f=collectgarbage local collectgarbage=function() return 7 end assert(collectgarbage()==7 and f()==0)",
+            1,
+        ),
+        (
+            "collect-nested-frame",
+            "local t={99} local function f(n) local x={y=n} collectgarbage() return x.y+t[1] end assert(f(4)==103)",
+            1,
+        ),
+        (
+            "collect-stopped",
+            'local a={5} collectgarbage("stop") collectgarbage("collect") assert(a[1]==5 and not collectgarbage("isrunning"))',
+            1,
+        ),
+        (
+            "collect-on-index",
+            'local t={x=10} local k="x" local function f() collectgarbage() return "x" end assert(t[f()]==10)',
+            1,
+        ),
+        (
+            "collect-arg",
+            "local t={12} local function f(a,b) return a[1] end local function g() collectgarbage() end assert(f(t,g())==12)",
+            1,
+        ),
+        (
+            "collect-registry",
+            'local t=math local f=require"math" collectgarbage() assert(f==math and f==t and t.abs(-7)==7)',
+            1,
+        ),
+        (
+            "collect-repeated",
+            "local t={i=0} for i=1,5 do local temp={1,2,3} t.i=i collectgarbage() assert(t.i==i) end",
+            5,
+        ),
+    ]:
+        check(name, source, passed, fuel=32768)
+    check(
+        "no-jump-into-for",
+        "goto x for i=1,3 do ::x:: end",
+        0,
+        syntax="syntax.error.label",
+        status=REJECTED,
+        fuel=32768,
+    )
+    check(
+        "no-hidden-jump-over-local",
+        "if false then goto x local a=1 ::x:: a=0 end",
+        0,
+        syntax="syntax.error.label",
+        status=REJECTED,
+        fuel=32768,
+    )
+    check(
+        "float-add-3",
+        "local p=2.0 for i=1,64 do p=p+p end assert(p==0)",
+        0,
+        syntax=VALID,
+        status=FAILED,
+        fuel=32768,
+    )
+    check(
+        "collect-wrong-value",
+        "local a={5} collectgarbage() assert(a[1]==6)",
+        0,
+        syntax=VALID,
+        status=FAILED,
+        fuel=32768,
+    )
+    check(
+        "collect-wrong-identity",
+        'local t={x=10} local k="x" local function f() collectgarbage() return {x=10} end assert(t==f())',
+        0,
+        syntax=VALID,
+        status=FAILED,
+        fuel=32768,
+    )
+
+    # More allocations than distinct addresses. Keep a cycle alive and
+    # then retain the entire chain in a separate run. A memory failure
+    # or a lost record cannot count as a successful collection.
+    for name, program, status, count in [
+        (
+            "collect-auto-cycle",
+            "local t={17,23} t[t]=t for i=1,155 do local a={t,t,t,t,t,t} end assert(t[t]==t and t[1]==17 and t[2]==23)",
+            RETURNED,
+            1,
+        ),
+        (
+            "collect-all-live",
+            "local t={} for i=1,130 do t={t,t,t,t,t,t,t,t} end assert(false)",
+            INCOMPLETE,
+            0,
+        ),
+    ]:
+        result = check(name, program, count, status=status, fuel=262144)
+        glyphs = [g for _, g, _ in result["glyphs"]]
+        cells = [g for g in glyphs if g.startswith("cell")]
+        assert len(cells) == len(set(cells))
+        assert "free1024" in glyphs and "pausedCursor" not in glyphs
+        if status == INCOMPLETE:
+            assert len(cells) == 1024 and "heapFull" in glyphs
+        else:
+            assert len(cells) < 1024 and len(cells) + glyphs.count("vacant") == 1024
+
     check("extended-wrap", "assert(0x1234567890abcdef01==0x34567890abcdef01)", 1, fuel=8192)
     check("shift-to-top", "assert((1<<63)>>63 == 1)", 1, fuel=8192)
     co = (

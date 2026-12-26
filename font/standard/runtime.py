@@ -81,6 +81,17 @@ NAMES = [
     "varargsRef",
     "iterationValue",
 ]
+GC_OPTIONS = [
+    "collect",
+    "stop",
+    "restart",
+    "isrunning",
+    "step",
+    "count",
+    "incremental",
+    "generational",
+    "param",
+]
 KEY_STRINGS = dict(zip(NAMES, IDENTIFIERS))
 KEY_STRINGS.update({k: "key." + k for k in [*NAMES, *FIELDS] if k not in KEY_STRINGS})
 STRING = [
@@ -110,6 +121,7 @@ DATA = [
     *PATTERN_DATA,
     *THREAD_SLOTS,
     "thread",
+    "wrappedThread",
     "busy",
     "dead",
     "asleep",
@@ -137,6 +149,9 @@ DATA = [
     "wideNumber",
     "longBits",
     # Continuations that can cross a suspended call.
+    "protected",
+    "xprotected",
+    "handling",
     "ignore",
     "field",
     "writeValue",
@@ -342,24 +357,45 @@ def runtime(m):
     env, getenv = register("env", ENV)
     args, getarg = register("arg", VAL)
     m.start.append(env["nil"])
-    # Heap allocations have monotonically increasing identities. Rebinding
+    # Allocation uses previously unissued addresses or holes. Rebinding
     # replaces a triple at its old address, preserving aliases.
     free = bank("free", len(PTR) + 1)
     m.hide(free)
     m.start.append(free[0])
-    alloc = proj(
-        [
-            (
-                ["H", free[:-1]],
-                [(1, a.change({g: [n, "bus." + p] for g, n, p in zip(free, free[1:], PTR)}))],
-            )
-        ]
-    )
     tag = bank("cell", len(PTR))
     stored = ["heap." + v for v in DATA]
     store = rename(DATA, stored)
     address = rename(PTR, tag)
     m.hide(tag, stored)
+    # Pair a vacant tag with a stored address. Neither part is a root.
+    # An explicit collection must also preserve the high-water mark
+    # while the graph walk borrows the free bank.
+    reusable = free[:-1]
+    vacant, paused = "vacant", "pausedCursor"
+    m.hide(vacant, paused)
+    slots = [store[p] for p in PTR]
+    cursors = [store[n] for n in INTEGERS[: len(PTR)]]
+
+    def unpack_slot(label, values, items):
+        return a.context(
+            [([label, values], [(1, ch(values, items)), (0, const([label], []))])],
+            visible=[label, *values],
+        )
+
+    pause = proj(
+        [(["H", reusable], [(1, a.change({g: [paused, s] for g, s in zip(reusable, cursors)}))])]
+    )
+    resume = proj([(["H", paused], [(1, unpack_slot(paused, cursors, reusable))])])
+    use = unpack_slot(vacant, slots, ["bus." + p for p in PTR])
+    alloc = proj(
+        [
+            (["H", vacant], [(1, use)]),
+            (
+                ["H", reusable],
+                [(1, a.change({g: [n, "bus." + p] for g, n, p in zip(free, free[1:], PTR)}))],
+            ),
+        ]
+    )
     mark = a.change(rename(stored, ["bus." + x for x in DATA]))
     back = a.change(rename(["bus." + x for x in DATA], stored))
     # Resolve each cell only once for both reading and replacement.
@@ -410,9 +446,17 @@ def runtime(m):
         visible=selected + stored,
     )
     triple = proj([(["H", selected], [(1, fields)])])
-    retire = proj([(["H", selected], [(1, const(selected, "retired"))])])
-
-    restore = proj([(["H", bus], [(1, back)])])
+    discard = const(stored, [])
+    erase_record = a.context(
+        [
+            (
+                [selected, stored, stored, stored],
+                [(3, discard), (2, discard), (1, discard), (0, const(selected, []))],
+            )
+        ],
+        visible=selected + stored,
+    )
+    retire = proj([(["H", selected], [(1, erase_record)])])
 
     def promote(g):
         return proj([(["H", g], [(1, a.change({g: "?"}))])])
@@ -445,6 +489,7 @@ def runtime(m):
         "sizeOf",
         "numericType",
         "addRight",
+        "bothFloats",
         "addLeft",
         "decimalHead",
         "decimalTail",
@@ -456,6 +501,7 @@ def runtime(m):
         "joinSuffix",
         "otherRepeat",
         "savedFrame",
+        "pauseThread",
         "savedCell",
         "awaken",
         "yieldable",
@@ -533,9 +579,113 @@ def runtime(m):
     r(
         ["replace", PTR, DATA, DATA, DATA],
         [(2, address), (3, store), (4, store), (5, store)],
-        [indirect, retire],
+        [indirect],
+        [retire],
     )
     r(["new", DATA, DATA, DATA], ["allocated", "?", 2, 3, 4], after=[alloc, copy, drop])
+    # The allocator requests a collection only when full. Preserve
+    # every pointer in the unconsumed stack and in hidden registers.
+    # Masked references use the idle allocator bank, restored in full
+    # before the same bank becomes the live set for the graph walk.
+    save_roots, restore_roots = [], []
+    masks = []
+    for prefix in ("", "env.", "caller.", "arg.", "outer.", "previous.", "active.", "library."):
+        mask = "savedRoot." + prefix
+        masks.append(mask)
+        m.hide(mask)
+        refs0 = [prefix + p for p in PTR]
+        protect = a.change({q: [mask, g, "bus." + p] for q, g, p in zip(refs0, reusable, PTR)})
+        save_roots.append((["H", refs0], [(1, protect)]))
+        restore_roots.append(([mask, reusable], [(1, ch(reusable, refs0)), (0, const([mask], []))]))
+    bring_back = a.context(restore_roots, visible=[*masks, *reusable])
+
+    def each(group, action, state):
+        advance = proj([(["H", group], [(1, action)])])
+        repeat = proj([(["H", group], [(1, action), (0, const(["H"], ["H", state]))])])
+        return [advance] * (1 if state == "gcUnmask" else 15) + [repeat]
+
+    running, stopped = "gcRunning", "gcStopped"
+    m.hide(running, stopped)
+    m.start.append(running)
+    modes = [running, stopped]
+    status = proj(
+        [
+            (
+                ["H", modes],
+                [(1, a.change({running: [running, "bus.true"], stopped: [stopped, "bus.false"]}))],
+            )
+        ]
+    )
+    r(["allocated", "?"], ["gcCheck", "?"], after=[status, copy, drop])
+    r(["gcCheck", "true"], ["gcRoots", "gcRetry"])
+    r(["gcCheck", "false"], ["heapFull"])
+    # Match the option by Lua string contents, including computed names.
+    text = [*STRING, *PTR]
+    ref, fetch_option = register("target", VAL)
+    options = ["name." + s for s in GC_OPTIONS]
+    r(["call", COUNT[0], "collectgarbage"], ["gcExplicit"])
+    r(["call", COUNT[1], "nil", "collectgarbage"], ["gcExplicit"])
+    r(["call", COUNT[1], text, "collectgarbage"], ["gcOption", 3, *options])
+    r(["call", COUNT[2], [NUM[0], "nil"], text, "collectgarbage"], ["gcOption", 4, *options])
+    r(
+        ["gcOption", text, options],
+        ["compare", 2, "?", "gcMatch", 2, 3, (3, {g: ref[KEY_STRINGS[g]] for g in options})],
+        after=fetch_option,
+    )
+    r(["different", "gcMatch", text, options], ["gcOption", 3])
+    for i, op in enumerate(GC_OPTIONS):
+        match = ["sameValue", "gcMatch", text, *options[i:]]
+        if op in ("restart", "stop"):
+            mode = running if op == "restart" else stopped
+            r(match, ["got", NUM[0]], after=[proj([(["H", modes], [(1, const(modes, mode))])])])
+        elif op == "isrunning":
+            r(match, ["got", "?"], after=[status, copy, drop])
+        elif op == "step":
+            r(match, ["gcRoots", "got", "true"], after=[pause])
+        elif op == "collect":
+            r(match, ["gcExplicit"])
+        else:
+            r(match, ["unsupported.gcOption", op])
+    r(["gcOption", text], ["raise", "invalidOptionError"])
+    r(["gcExplicit"], ["gcRoots", "got", NUM[0]], after=[pause])
+    r(["gcRoots"], ["gcVisit", "?"], after=[proj(save_roots), copy, drop])
+    r(["gcVisit", PTR], ["gcRoots"], [indirect])
+    r(["gcVisit", "?"], ["gcUnmask", "gcWalk"])
+    r(["gcUnmask"], [], after=[*each(masks, bring_back, "gcUnmask")])
+    # A selected address is queued and no longer matches indirect.
+    # Transfer one marked record at a time without recursion.
+    scan_fields = a.context(
+        [
+            (
+                [selected, stored, stored, stored],
+                [(0, ch(selected, reusable)), (1, mark), (2, mark), (3, mark)],
+            )
+        ],
+        visible=selected + stored,
+    )
+    scan = proj([(["H", selected], [(1, scan_fields)])])
+    r(
+        ["gcWalk"],
+        ["gcCell", "?3", "?2", "?", "gcEnd"],
+        after=[scan, drain[0], promote("?2"), drain[1], promote("?3"), drain[2]],
+    )
+    r(["gcCell", PTR], ["gcCell"], [indirect])
+    ptr_set = set(PTR)
+    r(["gcCell", [g for g in DATA if g not in ptr_set]], ["gcCell"])
+    r(["gcCell", "gcEnd"], ["gcWalk"])
+    r(["gcCell", "?", "?", "?", "gcEnd"], ["gcSweep", "gcLive", "gcRestore"])
+    release_slot = a.change({g: [vacant, s] for g, s in zip(tag, slots)})
+    erase = discard
+    sweep = a.context(
+        [([tag, stored, stored, stored], [(3, erase), (2, erase), (1, erase), (0, release_slot)])],
+        visible=tag + stored,
+    )
+    r(["gcSweep"], [], after=[*each(tag, sweep, "gcSweep")])
+    r(["gcLive"], [], after=[*each(reusable, ch(reusable, tag), "gcLive")])
+    r(["gcRestore"], [], after=[resume])
+    r(["gcRetry"], ["gcResume", "?"], after=[alloc, copy, drop])
+    r(["gcResume", PTR], ["allocated", 2])
+    r(["gcResume", "?"], ["heapFull"])
     # Keep the new reference for the caller on a separate stack.
     refs, getref = register("result", PTR)
     cont = [
@@ -575,6 +725,8 @@ def runtime(m):
         "moduleReady",
         "freeze",
         "parkFrame",
+        "moreFreeze",
+        "upFrame",
         "delimiterUnit",
         "newIterator",
         "modfPart",
@@ -614,7 +766,6 @@ def runtime(m):
     forward_jumps(m, look, take, remove, jump, env, getenv)
 
     r(["statement", LABELS], ["stmt"], [take])
-    r(["statement", "jumpOut", "block", ENV], ["leave", "?", 4], [take], getenv)
     # Leaving a binding changes the active head only. A closure which
     # captured the old cell still sees it after a backward jump.
     r(["statement", "jumpLocal"], ["dropLocal", "?"], [take], getenv)
@@ -725,7 +876,7 @@ def runtime(m):
     r(["pairLast", NAMES], ["let", "?", 2], after=getarg)
     look(["statement", BUILTINS], ["builtinCall", 2], [take])
     r(["builtinCall", STRING, BUILTINS], ["call", COUNT[1], 2, 3, "ignore"], [take])
-    r(["builtinCall", "lp", BUILTINS], ["got", 3, "ignore"])
+    r(["builtinCall", ["lp", "lb"], BUILTINS], ["got", 3, "ignore"])
     r(["ignore", VAL], ["stmt"])
     look(["statement", NAMES], ["assign", 2], [take])
     r(["assign", "colon", NAMES], ["load", 3, "ignore"])
@@ -943,6 +1094,7 @@ def runtime(m):
                 "delimited",
                 "repetition",
                 "thread",
+                "wrappedThread",
                 "asleep",
                 "dead",
                 "busy",
@@ -1121,8 +1273,12 @@ def runtime(m):
     r(["call", COUNT[2], PTR, KEY, "Action"], ["read", 3, "handler", 3, 4])
     actions = bank("action", len(KEY))
     m.hide(actions)
+    # Event handlers are roots for the lifetime of the frame. Use the
+    # registry's address alphabet, separate from unmarked heap fields.
+    handles = {p: "library." + p for p in PTR}
+    deliver = a.change({h: [h, refs[p]] for p, h in handles.items()})
     for k, h in zip(KEY, actions):
-        r(["handler", "closure", ENV, FUN, PTR, k], [h, (5, store), "got", k])
+        r(["handler", "closure", ENV, FUN, PTR, k], [h, (5, handles), "got", k])
     # Only a lexical function may consume arbitrary argument expressions.
     for i, c in enumerate(COUNT[1:], 1):
         r(["call", c, *([VAL] * i), PTR], [(3, args), "call", COUNT[i - 1], *range(4, 4 + i)])
@@ -1172,13 +1328,25 @@ def runtime(m):
     r(["event", "?", PTR], ["call", COUNT[0], 3, "final"])
     for k, h in zip(KEY, actions):
         select = proj(
-            [(["H", h], [(1, a.context([([h, stored], [(1, mark)])], visible=[h, *stored]))])]
+            [
+                (
+                    ["H", h],
+                    [
+                        (
+                            1,
+                            a.context(
+                                [([h, list(handles.values())], [(1, deliver)])],
+                                visible=[h, *handles.values()],
+                            ),
+                        )
+                    ],
+                )
+            ]
         )
         r(
             ["event", k, PTR],
             ["call", COUNT[0], "?", "replay", 3],
-            before=[select],
-            after=[copy, restore],
+            after=[select, *getref],
         )
     r(["replay", VAL, PTR], ["events", 3])
 

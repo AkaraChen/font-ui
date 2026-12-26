@@ -1,5 +1,6 @@
 """64-bit integer comparison and modular addition over the bitwise limbs."""
 
+from arithmetic import VALUES
 from lex import INTEGERS as U
 from lex import SIGNED
 from runtime import COUNT, DATA, PTR
@@ -50,6 +51,27 @@ def wide_alu(m, ptr, get, rhs, operand, output, result):
     r(["sub", PTR, PTR], ["read", "?", "subLeftType", 2, 3, (3, ptr)], after=get)
     r(["subLeftType", "decimalValue", Z, Z, PTR, PTR], ["expandBits", 5, "floatNegative"])
     r(["subLeftType", DATA, DATA, DATA, PTR, PTR], ["expandBits", 5, "wideRhs", 6, "sub"])
+    marks = [(j, rhs) for j in range(2, 13)]
+    for sign, limbs in [("sumPositive", D[:8]), ("sumNegative", D[8:16])]:
+        r(
+            ["bits", *[D] * 10, limbs, "floatRight", PTR],
+            [*marks, "expandBits", "?", (14, ptr), "floatLeft", sign],
+            after=get,
+        )
+        r(
+            ["bits", *[D] * 10, limbs, "floatLeft", sign],
+            ["sum64", Z, *range(2, 13), "bitsEnd", sign, "asFloat"],
+        )
+    r(
+        ["bits", *[D] * 11, "floatLeft", ["sumPositive", "sumNegative"]],
+        ["sum64", Z, *range(2, 13), "bitsEnd", "asFloat"],
+    )
+    # The twelfth bit group has two additional carry bits here.
+    r(["mask64", *[Z] * 10, D[8], "sumPositive"], ["new", "floatPower", U[63], U[1], "got"])
+    r(["mask64", *[Z] * 10, D[16], "sumNegative"], ["new", "floatPower", U[64], VALUES[-1], "got"])
+    for sign, possible in [("sumPositive", D[:8]), ("sumNegative", D[24:32])]:
+        r(["mask64", *[D] * 10, possible, sign], ["mask64", *range(2, 13)])
+        r(["mask64", *[D] * 11, sign], ["binaryPrecision"])
     for op in operations:
         # x - y = x + ~y + 1. Discard overflow in the top four bits.
         save = rhs if op != "sub" else {d: rhs[D[63 - i]] for i, d in enumerate(D)}

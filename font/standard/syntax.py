@@ -111,7 +111,11 @@ def syntax(m, look, take, remove, ops):
     policies = ["noGlobals", "readOnlyGlobals", "anyGlobals"]
     bindings = [*mutable.values(), *fixed.values(), *policies]
     pending.extend(bindings)
+    # Fuse token consumption and lookahead. Both use the same cursor
+    # and this avoids an extra round trip to distant source tokens.
     look(["validate"], ["checkStmt"])
+    # break in repeat-until enters here after jumping past the until.
+    look(["checkExpr"], ["operand"])
     r(["checkStmt", closing, bindings], ["checkStmt", 2])
     r(
         ["checkStmt", "eof", "main"],
@@ -120,21 +124,21 @@ def syntax(m, look, take, remove, ops):
     )
     from labels import JUMPS, LABELS
 
-    r(["checkStmt", [*LABELS, *JUMPS, "jumpOut", "jumpLocal"]], ["validate"], [take])
-    r(["checkStmt", "semi"], ["validate"], [take])
-    r(["checkStmt", ["if", *IF]], ["checkExpr", "condition"], [take])
-    r(["checkStmt", alt, "inThen"], ["validate", "inElse"], [take])
-    r(["checkStmt", end, blocks], ["validate"], [take])
-    r(["checkStmt", "blockDo"], ["validate", "inDo"], [take])
-    r(["checkStmt", "endDo", "inDo"], ["validate"], [take])
-    r(["checkStmt", NEXT, "inLoop"], ["validate"], [take])
+    look(["checkStmt", [*LABELS, *JUMPS, "jumpOut", "jumpLocal"]], ["checkStmt"], [take])
+    look(["checkStmt", "semi"], ["checkStmt"], [take])
+    look(["checkStmt", ["if", *IF]], ["operand", "condition"], [take])
+    look(["checkStmt", alt, "inThen"], ["checkStmt", "inElse"], [take])
+    look(["checkStmt", end, blocks], ["checkStmt"], [take])
+    look(["checkStmt", "blockDo"], ["checkStmt", "inDo"], [take])
+    look(["checkStmt", "endDo", "inDo"], ["checkStmt"], [take])
+    look(["checkStmt", NEXT, "inLoop"], ["checkStmt"], [take])
     look(["checkStmt", END, "inFunc"], ["tailLiteral"], [take])
-    r(["checkStmt", REPEAT], ["validate", "inRepeat"], [take])
-    r(["checkStmt", UNTIL, "inRepeat"], ["checkExpr", "untilCond"], [take])
+    look(["checkStmt", REPEAT], ["checkStmt", "inRepeat"], [take])
+    look(["checkStmt", UNTIL, "inRepeat"], ["operand", "untilCond"], [take])
     r(["checkStmt", closing], ["syntax.error.block"])
     r(["checkStmt", literal], ["syntax.error.statement"])
     r(["checkStmt", "ls"], ["syntax.error.statement"])
-    r(["checkStmt", WHILE], ["checkExpr", "loopCondition"], [take])
+    look(["checkStmt", WHILE], ["operand", "loopCondition"], [take])
     look(["checkStmt", FOR], ["forName"], [take])
     look(["forName", names], ["forSep", (2, fixed), "inLoop"], [take])
     r(["forName", ["gt", "lt", "shr", "shl", "eq", "eof"]], ["syntax.error.for"])
@@ -142,9 +146,9 @@ def syntax(m, look, take, remove, ops):
     look(["iterName", names], ["iterSep", (2, mutable)], [take])
     look(["iterSep", "comma"], ["iterName"], [take])
     for state in ("forSep", "iterSep"):
-        r([state, "in"], ["checkExpr", "iterExpr"], [take])
+        look([state, "in"], ["operand", "iterExpr"], [take])
         r([state, ["eof", "do", "blockDo", *BODY]], ["syntax.error.for"])
-    r(["forSep", "eq"], ["checkExpr", "fromExpr"], [take])
+    look(["forSep", "eq"], ["operand", "fromExpr"], [take])
     # Do, if and local declarations do not hide an enclosing loop.
     # A nested function, however, cannot break a loop in its caller.
     in_loop = m.projection(
@@ -158,14 +162,14 @@ def syntax(m, look, take, remove, ops):
     )
     r(["checkStmt", "break"], ["syntax.error.break"], [take], [in_loop])
     look(["checkStmt", "global"], ["globalPolicy"], [take])
-    r(["globalPolicy", "mul"], ["validate", "anyGlobals"], [take])
+    look(["globalPolicy", "mul"], ["checkStmt", "anyGlobals"], [take])
     r(["globalPolicy", "attrClose"], ["syntax.error.attribute"])
-    r(["globalPolicy", SPELL["none"]], ["validate", "noGlobals"], [take])
+    look(["globalPolicy", SPELL["none"]], ["checkStmt", "noGlobals"], [take])
     look(["globalPolicy", names], ["globalAnnotation", 2], [take])
     r(["globalAnnotation", "attrClose"], ["syntax.error.attribute"])
     r(["globalAnnotation", TOKENS, names], ["optionalInit", 2, (3, mutable)])
     r(["globalPolicy", TOKENS], ["checkLocal", 2])
-    r(["constName", "mul"], ["validate", "readOnlyGlobals"], [take])
+    look(["constName", "mul"], ["checkStmt", "readOnlyGlobals"], [take])
     look(["checkStmt", "local"], ["checkLocal"], [take])
     look(["checkLocal", "lt"], ["prefixAttr"], [take])
     look(["prefixAttr", "const"], ["prefixClose"], [take])
@@ -186,7 +190,7 @@ def syntax(m, look, take, remove, ops):
     r(["constClose", TOKENS], ["syntax.error.attribute"])
     r(["checkLocal", ["eq", *closing]], ["syntax.error.local"])
     look(["optionalInit", "comma"], ["checkLocal"], [take])
-    r(["optionalInit", "eq"], ["checkExpr", "initializer"], [take])
+    look(["optionalInit", "eq"], ["operand", "initializer"], [take])
     r(["optionalInit", TOKENS], ["checkStmt", 2])
     look(["checkStmt", "return"], ["returnList"], [take])
     r(["returnList", closing], ["checkStmt", 2])
@@ -197,7 +201,7 @@ def syntax(m, look, take, remove, ops):
     r(["returnFinal", TOKENS], ["syntax.error.return"])
     r(["returnEnd", closing], ["checkStmt", 2])
     r(["returnEnd", names], ["syntax.error.return"])
-    r(["checkStmt", "lp"], ["checkExpr", "stmtParen"], [take])
+    look(["checkStmt", "lp"], ["operand", "stmtParen"], [take])
     look(["tailLiteral", "rp", "stmtParen"], ["checkName"], [take])
     r(["tailLiteral", "eof", "stmtParen"], ["syntax.error.paren"])
     look(["checkStmt", names], ["checkTarget", 2], [take])
@@ -226,12 +230,12 @@ def syntax(m, look, take, remove, ops):
         if n != "_ENV":
             look(["operand", n], ["tailExpr"], [take], after=[probe])
     r(["checkTarget", TOKENS, names], ["checkName", 2])
-    r(["checkName", "eq"], ["checkExpr", "initializer"], [take])
+    look(["checkName", "eq"], ["operand", "initializer"], [take])
     look(["checkName", "comma"], ["nextTarget"], [take])
     look(["nextTarget", names], ["checkTarget", 2], [take])
     look(["checkName", "dot"], ["memberName"], [take])
     look(["memberName", names], ["checkName"], [take])
-    r(["checkName", "ls"], ["checkExpr", "stmtIndex"], [take])
+    look(["checkName", "ls"], ["operand", "stmtIndex"], [take])
     look(["checkName", "colon"], ["methodName", "callStatement"], [take])
     look(["checkName", "lb"], ["fieldList", "callStatement"], [take])
     r(["tailLiteral", TOKENS, "callStatement"], ["callSuffix", 2])
@@ -240,13 +244,12 @@ def syntax(m, look, take, remove, ops):
     r(["checkName", [*closing, *names, "semi"]], ["syntax.error.statement"])
     look(["methodName", names], ["methodArgs"], [take])
     look(["methodArgs", "lp"], ["checkArgs"], [take])
-    r(["methodArgs", strings], ["checkedCall"], [take])
+    look(["methodArgs", strings], ["checkedCall"], [take])
     look(["methodArgs", "lb"], ["fieldList", "methodTable"], [take])
     r(["tailLiteral", TOKENS, "methodTable", "callStatement"], ["callSuffix", 2])
     r(["tailLiteral", TOKENS, "methodTable"], ["tailExpr", 2])
     r(["methodArgs", closing], ["syntax.error.arguments"])
-    look(["checkExpr"], ["operand"])
-    r(["operand", ["not", "length", "sub", "bitXor"]], ["checkExpr"], [take])
+    look(["operand", ["not", "length", "sub", "bitXor"]], ["operand"], [take])
     look(["operand", "varargs"], ["tailLiteral"], [take])
     look(["operand", "hexLong"], ["checkHexLong1"], [take])
     for i in range(1, 6):
@@ -271,31 +274,31 @@ def syntax(m, look, take, remove, ops):
         look([stage, "varargs"], ["varargParam"], [take])
     look(["varargParam", names], ["varargEnd", (2, mutable)], [take])
     for stage in ("varargParam", "varargEnd"):
-        r([stage, "rp"], ["validate"], [take])
+        look([stage, "rp"], ["checkStmt"], [take])
         r([stage, "comma"], ["syntax.error.vararg"])
     look(["params", names], ["paramSep", (2, mutable)], [take])
     look(["nextParam", names], ["paramSep", (2, mutable)], [take])
     r(["nextParam", "rp"], ["syntax.error.params"])
     look(["paramSep", "comma"], ["nextParam"], [take])
     for state in ("params", "paramSep"):
-        r([state, "rp"], ["validate"], [take])
+        look([state, "rp"], ["checkStmt"], [take])
     look(["operand", "lb"], ["fieldList"], [take])
     # A constructor supplied as the sole argument keeps the surrounding
     # call open to further suffixes, just like a method's bare argument.
     look(["tailExpr", "lb"], ["fieldList", "methodTable"], [take])
     look(["fieldList", "rb"], ["tailLiteral"], [take])
-    r(["fieldList", "ls"], ["checkExpr", "tableKey"], [take])
+    look(["fieldList", "ls"], ["operand", "tableKey"], [take])
     look(["fieldList", names], ["fieldPrefix"], [take])
-    r(["fieldPrefix", "eq"], ["checkExpr", "tableField"], [take])
+    look(["fieldPrefix", "eq"], ["operand", "tableField"], [take])
     r(["fieldPrefix", TOKENS], ["tailExpr", 2, "tableField"])
     r(["fieldList", TOKENS], ["operand", 2, "tableField"])
     look(["tailLiteral", "rs", "tableKey"], ["fieldAssign"], [take])
-    r(["fieldAssign", "eq"], ["checkExpr", "tableField"], [take])
+    look(["fieldAssign", "eq"], ["operand", "tableField"], [take])
     look(["tailLiteral", ["comma", "semi"], "tableField"], ["fieldList"], [take])
     r(["tailLiteral", "eof", "tableField"], ["syntax.error.table"])
     look(["tailLiteral", "rb", "tableField"], ["tailLiteral"], [take])
     r(["operand", "ls"], ["syntax.error.delimiter"])
-    r(["operand", "lp"], ["checkExpr", "paren"], [take])
+    look(["operand", "lp"], ["operand", "paren"], [take])
     r(
         [
             "operand",
@@ -329,17 +332,17 @@ def syntax(m, look, take, remove, ops):
     look(["tailExpr", "colon"], ["methodName"], [take])
     look(["tailExpr", "dot"], ["memberExpr"], [take])
     look(["memberExpr", names], ["tailExpr"], [take])
-    r(["tailExpr", "ls"], ["checkExpr", "subscript"], [take])
+    look(["tailExpr", "ls"], ["operand", "subscript"], [take])
     look(["tailLiteral", "rs", "subscript"], ["tailExpr"], [take])
     look(["tailLiteral", "rs", "stmtIndex"], ["checkName"], [take])
-    r(["checkArgs", "rp"], ["checkedCall"], [take])
+    look(["checkArgs", "rp"], ["checkedCall"], [take])
     r(["checkArgs", TOKENS], ["operand", 2, "argument"])
     # Another argument list following a call belongs to the same
     # statement. Only a terminator starts a new parenthesized expression.
-    look(["checkedCall", "callStatement"], ["callSuffix"])
+    r(["checkedCall", TOKENS, "callStatement"], ["callSuffix", 2])
     r(["callSuffix", ["lp", "lb", "ls", "dot", "colon", *strings]], ["checkName", 2])
     r(["callSuffix", TOKENS], ["checkStmt", 2])
-    look(["checkedCall"], ["tailExpr"])
+    r(["checkedCall", TOKENS], ["tailExpr", 2])
     r(["tailExpr", TOKENS], ["tailLiteral", 2])
     look(
         [
@@ -359,29 +362,29 @@ def syntax(m, look, take, remove, ops):
         [take],
     )
     look(["fractionDigits", INTEGERS], ["tailLiteral"], [take])
-    r(["tailLiteral", list(dict.fromkeys([*ops, "floorDiv", "mod"]))], ["checkExpr"], [take])
-    r(["tailLiteral", "comma", "argument"], ["checkExpr", "argument"], [take])
-    r(["tailLiteral", "rp", "argument"], ["checkedCall"], [take])
+    look(["tailLiteral", list(dict.fromkeys([*ops, "floorDiv", "mod"]))], ["operand"], [take])
+    look(["tailLiteral", "comma", "argument"], ["operand", "argument"], [take])
+    look(["tailLiteral", "rp", "argument"], ["checkedCall"], [take])
     look(["tailLiteral", "rp", "paren"], ["tailExpr"], [take])
     r(["tailLiteral", "comma", "paren"], ["syntax.error.paren"])
     r(["tailLiteral", "eof", ["paren", "argument"]], ["syntax.error.paren"])
-    r(["tailLiteral", then, "condition"], ["validate", "inThen"], [take])
+    look(["tailLiteral", then, "condition"], ["checkStmt", "inThen"], [take])
     r(["tailLiteral", [*closing, "semi", "eq"], "condition"], ["syntax.error.then"])
-    r(["tailLiteral", "comma", "fromExpr"], ["checkExpr", "toExpr"], [take])
-    r(["tailLiteral", "comma", "toExpr"], ["checkExpr", "stepExpr"], [take])
-    r(["tailLiteral", "comma", "iterExpr"], ["checkExpr", "iterExpr"], [take])
-    r(
+    look(["tailLiteral", "comma", "fromExpr"], ["operand", "toExpr"], [take])
+    look(["tailLiteral", "comma", "toExpr"], ["operand", "stepExpr"], [take])
+    look(["tailLiteral", "comma", "iterExpr"], ["operand", "iterExpr"], [take])
+    look(
         ["tailLiteral", BODY, ["stepExpr", "toExpr", "iterExpr"]],
-        ["validate"],
+        ["checkStmt"],
         [take],
     )
-    r(
+    look(
         ["tailLiteral", BODY, "loopCondition"],
-        ["validate", "inLoop"],
+        ["checkStmt", "inLoop"],
         [take],
     )
     for state in ("returns", "initializer"):
-        r(["tailLiteral", "comma", state], ["checkExpr", state], [take])
+        look(["tailLiteral", "comma", state], ["operand", state], [take])
     # A parenthesis following a prefix expression was already handled as
     # a call suffix by tailExpr. After a literal (including a constructor)
     # it opens the next statement. Preserve this distinction in the code

@@ -1,7 +1,7 @@
 """Metatable storage belongs to the table identity, not to an alias."""
 
 from lex import BUILTINS, CONSTANTS, INTEGERS, SIGNED
-from runtime import COUNT, DATA, ENV, FALSY, NAMES, PTR, SPECIAL, STRING, VAL
+from runtime import COUNT, DATA, ENV, FALSY, NAMES, PTR, RESULTS, SPECIAL, STRING, VAL
 
 
 def meta(m, register, promote, remove, pop, env, getenv, getcaller):
@@ -50,6 +50,46 @@ def meta(m, register, promote, remove, pop, env, getenv, getcaller):
     # explicitly raised by the machine may become a false result.
     for i, c in enumerate(COUNT[1:], 1):
         r(["call", c, *([VAL] * i), "pcall"], ["call", COUNT[i - 1], *range(3, i + 3), "protected"])
+    # xpcall forwards the supplied argument vector and preserves the
+    # handler as a Lua value while the callee runs or suspends.
+    send, transfer = register("target", VAL)
+    for i, c in enumerate(COUNT[:-2]):
+        tail = [VAL] * i
+        n = COUNT[i + 2]
+        r(
+            ["call", n, *tail, [*BUILTINS, *PTR], VAL, "xpcall"],
+            ["call", c, *range(3, i + 3), "?", "xprotected", 3 + i, (4 + i, send)],
+            after=transfer,
+        )
+        r(["call", n, *tail, VAL, VAL, "xpcall"], ["raise", "handlerExpected"])
+    r(["call", COUNT[1], VAL, "xpcall"], ["raise", "handlerExpected"])
+    r(["call", COUNT[0], "xpcall"], ["raise", "handlerExpected"])
+    for i, c in enumerate(RESULTS[:-1]):
+        r(
+            ["received", c, *([VAL] * i), "xprotected", VAL],
+            ["received", RESULTS[i + 1], *range(3, i + 3), "true"],
+        )
+    r(["got", VAL, "xprotected", VAL], ["received", COUNT[2], 2, "true"])
+    r(["raise", VAL, "xprotected", VAL], ["call", COUNT[1], 2, 4, "handling", 4, INTEGERS[1]])
+    r(["got", VAL, "handling", VAL, INTEGERS], ["received", COUNT[2], 2, "false"])
+    # A handler that raises invokes the same handler on the new error.
+    # Lua 5.5 ldo.h and lstate.c reserve 10% above LUAI_MAXCCALLS
+    # for the overflow handler. This counts message-handler recursion,
+    # separate from the finite bank of saved source cursors.
+    limit = 200
+    ceiling = limit * 11 // 10
+    depths = INTEGERS[1 : limit - 1] + INTEGERS[limit : ceiling - 1]
+    inc = {g: INTEGERS[i + 1] for i, g in enumerate(INTEGERS[:-1])}
+    r(
+        ["raise", VAL, "handling", VAL, INTEGERS[limit - 1]],
+        ["call", COUNT[1], "stackOverflow", 4, "handling", 4, INTEGERS[limit]],
+    )
+    r(["raise", VAL, "handling", VAL, depths], ["call", COUNT[1], 2, 4, "handling", 4, (5, inc)])
+    r(
+        ["raise", VAL, "handling", VAL, INTEGERS[ceiling - 1]],
+        ["received", COUNT[2], "handlingFailed", "false"],
+    )
+    r(["call", COUNT[2], VAL, CONSTANTS, "string.find"], ["raise", "stringExpected"])
     r(["got", VAL, "protected"], ["received", COUNT[2], 2, "true"])
     r(["call", COUNT[0], "type"], ["raise", "nil"])
     r(["call", COUNT[0], "error"], ["raise", "noErrorObject"])

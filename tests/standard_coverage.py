@@ -21,6 +21,8 @@ from standard import FONT, ROOT, dump, sha, shape, wire
 # as regressions. They never receive credit for an expected interruption.
 # Remove an item from this set as soon as the real assertions succeed.
 OPEN_RANGES = [
+    ("library", "coroutine", 343, 351, 4, "attempt to yield inside a sort comparator"),
+    ("library", "gc", 12, 18, 4, "mode switching and returned previous mode"),
     *(
         ("library", "math", n, n, 1, "remainder with math.pi and an exact decimal divisor")
         for n in (575, 576)
@@ -77,8 +79,6 @@ OPEN_RANGES = [
         2,
         "nested numeric loops and shadowing of control variables",
     ),
-    ("language", "events", 204, 248, 58, "ordered comparison and equality methods with GC"),
-    ("language", "events", 394, 402, 1, "write-through metatables across collection"),
     (
         "library",
         "math",
@@ -120,7 +120,36 @@ OPEN_RANGES = [
     ),
     ("library", "math", 681, 681, 1, "logarithm change of base", [(23, 30), (72, 80), (681, 681)]),
 ]
+# These three complete blocks refer to upstream random state. They
+# exercise jump validation only. Keep the actual runtime stop on file
+# without crediting or penalizing any assertion in the random tests.
+SYNTAX_RANGES = [
+    ("syntax", "math", first, last, None, "control flow across a complete loop")
+    for first, last in [(891, 925), (928, 960), (962, 978)]
+]
+
 RANGES = [
+    ("library", "errors", 645, 659, 4, "non-string error objects through pcall and xpcall"),
+    ("library", "coroutine", 371, 380, 2, "resume and transform a table error through xpcall"),
+    ("library", "coroutine", 74, 84, 21, "yield in a nested tail call and supply resume arguments"),
+    ("library", "coroutine", 87, 97, 10, "suspend a recursive chain in a wrapped thread"),
+    ("library", "coroutine", 484, 501, 8, "resume the running thread and the dead thread"),
+    ("library", "nextvar", 515, 544, 15, "collect between yields while deleting the current key"),
+    ("library", "errors", 591, 592, 1, "error in the message handler"),
+    (
+        "library",
+        "errors",
+        679,
+        682,
+        2,
+        "pass arguments through xpcall and catch an invalid subject",
+    ),
+    ("library", "gc", 8, 10, 1, "initial collector state and explicit full collection"),
+    ("library", "gengc", 8, 10, 1, "collector state before requesting a generational mode"),
+    ("language", "events", 8, 19, 3, "environment forwarding through a live metatable"),
+    ("language", "nextvar", 501, 512, 11, "delete keys while iterating and collecting"),
+    ("language", "events", 394, 402, 1, "write-through metatables across collection"),
+    ("language", "events", 204, 248, 58, "ordered comparison and equality methods with GC"),
     *(
         (
             "library",
@@ -702,7 +731,7 @@ RANGES = [
     ),
     # Reuse the original table declarations wherever a case mutates a
     # metatable from an earlier block. Do not remove assertions in setup.
-    ("language", "events", 33, 59, 9, "read and write fallback functions", [(33, 50), (54, 59)]),
+    ("language", "events", 33, 59, 9, "read and write fallback functions across collection"),
     ("language", "events", 61, 67, 1, "write fallback table"),
     ("language", "events", 70, 78, 19, "redirect to shared backing table", [(33, 33), (70, 78)]),
     ("language", "events", 81, 90, 11, "recursive three-stage index lookup"),
@@ -1128,7 +1157,8 @@ def observe(workers=1):
         else:
             grammar = "unsupported"
         verdicts = {"syntax-reject" if negative else "syntax-accept": grammar}
-        if not negative:
+        syntax_only = origin["category"] == "syntax"
+        if not negative and not syntax_only:
             complete = (
                 status == RETURNED
                 and d.get("assertions_passed") == count
@@ -1150,7 +1180,7 @@ def observe(workers=1):
                 "origin": origin,
                 "expected": {
                     "syntax": "reject" if negative else "accept",
-                    "status": REJECTED if negative else RETURNED,
+                    "status": None if syntax_only else REJECTED if negative else RETURNED,
                     "assertions": count,
                 },
                 "observed": {
@@ -1187,7 +1217,11 @@ def observe(workers=1):
         origin.update(file=file + ".lua", sha256=FILES[file])
         pending.append((name, origin, src, count, topic))
 
-    for category, file, first, last, count, topic, *context in [*RANGES, *OPEN_RANGES]:
+    for category, file, first, last, count, topic, *context in [
+        *RANGES,
+        *OPEN_RANGES,
+        *SYNTAX_RANGES,
+    ]:
         spans = context[0] if context else [(first, last)]
         src = b"".join(excerpt(file, a, b) for a, b in spans)
         probe(file, first, {"category": category, "ranges": spans}, src, count, topic)

@@ -197,6 +197,21 @@ def numbers(m, take, register, look, promote):
         ["expandBits", "?", "decimalDigits", (2, zeros), "decimalEnd", "asFloat", (4, number)],
         after=read_number,
     )
+    for exponent in range(15, 19):
+        safe = UINT[: 1 + ((1 << 63) - 1) // 10**exponent]
+        r(
+            ["scale", UINT[exponent], ZERO, safe, "scaleUp"],
+            [
+                "expandBits",
+                "?",
+                "decimalDigits",
+                *[ZERO] * exponent,
+                "decimalEnd",
+                "asFloat",
+                (4, number),
+            ],
+            after=read_number,
+        )
     # Once the scale leaves the fixed point range, keep the decimal
     # order separately. Normalize the significant digits to [100, 999].
     # Refuse to truncate extra precision.
@@ -639,6 +654,27 @@ def numbers(m, take, register, look, promote):
     r(["negNumber", "ratio", SIGNED, UINT], ["new", "ratio", (3, inverse), 4, "got"])
     r(["classOf", "ratio", SIGNED, UINT], ["got", "kind.number"])
     r(["numberType", "ratio", SIGNED, UINT], ["got", "kind.float"])
+    # Round a signed rational using the positive denominator.
+    # ceil(a/b) = -floor(-a/b), including negative nonintegral a/b.
+    r(
+        ["mathDecimal", "ratio", SIGNED, UINT, "math.floor"],
+        ["floorDiv", "?", 3, (4, save)],
+        after=fetch,
+    )
+    r(
+        ["mathDecimal", "ratio", SIGNED, UINT, "math.ceil"],
+        ["floorDiv", "?", (3, inverse), (4, save), "negateRatio"],
+        after=fetch,
+    )
+    r(["got", SIGNED, "negateRatio"], ["got", (2, inverse)])
+    r(["mathDecimal", "ratio", SIGNED, UINT, "math.abs"], ["new", "ratio", (3, absolute), 4, "got"])
+    r(
+        ["mathDecimal", "ratio", SIGNED, UINT, "math.tointeger"],
+        ["mod", "?2", "?", "ratioRemainder", (3, save), 3, (4, save), 4],
+        after=[*fetch, promote("?2"), *fetch],
+    )
+    r(["got", ZERO, "ratioRemainder", SIGNED, UINT], ["floorDiv", "?", 4, (5, save)], after=fetch)
+    r(["got", SIGNED, "ratioRemainder", SIGNED, UINT], ["got", "nil"])
     for side in ("decimalOp", "decimalLeftOp"):
         r(
             [side, "ratio", SIGNED, UINT, SIGNED, "add"],
@@ -688,8 +724,12 @@ def numbers(m, take, register, look, promote):
             ["integerPower", exponents, UINT[1 << e]],
             ["shl", (2, {x: UINT[k * e] for k, x in enumerate(exponents, 1)}), UINT[1]],
         )
-    for exponent in range(1, 54):
-        exact = [g for n, g in VALUES.items() if abs(n) ** exponent <= (1 << 53)]
+    for exponent in range(1, 63):
+        exact = []
+        for n, g in VALUES.items():
+            power = abs(n) ** exponent
+            if power < (1 << 63) and power % (1 << max(power.bit_length() - 53, 0)) == 0:
+                exact.append(g)
         r(["integerPower", UINT[exponent], exact], ["powerStep", UINT[1], 2, 3])
     r(["powerStep", numbers, ZERO, SIGNED], ["got", 2])
     r(

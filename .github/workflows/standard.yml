@@ -7,7 +7,7 @@ jobs:
     runs-on: ubuntu-24.04
     # Two independent builds, the unmodified suite and both browser inputs.
     # The 698-range run took 19m59s before adding more language cases.
-    timeout-minutes: 30
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
         with:

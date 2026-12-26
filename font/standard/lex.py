@@ -56,6 +56,7 @@ BUILTINS = [
     "Action",
     "tostring",
     "tonumber",
+    "collectgarbage",
     "assert",
     "table.insert",
     "table.remove",
@@ -71,6 +72,7 @@ BUILTINS = [
     "getmetatable",
     "setmetatable",
     "pcall",
+    "xpcall",
     "error",
     "rawset",
     "coroutine.running",
@@ -78,6 +80,7 @@ BUILTINS = [
     "coroutine.status",
     "coroutine.resume",
     "coroutine.create",
+    "coroutine.wrap",
     "coroutine.yield",
     "rawequal",
     "rawlen",
@@ -141,6 +144,15 @@ SPELL = {
         "mininteger",
         "none",
         "charpattern",
+        "collect",
+        "stop",
+        "restart",
+        "isrunning",
+        "step",
+        "count",
+        "incremental",
+        "generational",
+        "param",
         "__band",
         "__bor",
         "__bxor",
@@ -1137,11 +1149,14 @@ def intern(a, alphabet):
     tests = []
     yes = a.change({g: s for row in cand for g, s in zip(row, same)})
     no = a.change({g: s for row in cand for g, s in zip(row, miss)})
+    check = a.context(
+        [([same], [(0, a.change(rename(same, valid)))], [[root, other, *valid[:-1]]], [])]
+    )
     for r, c in zip(ref, cand):
         compare = a.context(
             [([y], [(0, yes)], [x], []) for x, y in zip(r, c)] + [([c], [(0, no)])], visible=r + c
         )
-        tests.append(([c], [(0, compare)]))
+        tests.append(([c], [(0, compare), (0, check)]))
     compare = a.context(tests)
     # The representative retains its characters in a private projection.
     # Only the duplicates go through the reverse deletion pass.
@@ -1149,13 +1164,10 @@ def intern(a, alphabet):
     own = a.change(
         {g: s for row in ref for g, s in zip(row, saved)} | dict.fromkeys(ref[-1][:-1], "bad")
     )
-    check = a.context(
-        [([same], [(0, a.change(rename(same, valid)))], [[root, other, *valid[:-1]]], [])]
-    )
-    reset = a.change(
-        {g: s for row in [valid, miss, same] for g, s in zip(row, alphabet)}
-        | {"drop": [], valid[-1]: []}
-    )
+    reset = {g: s for row in [valid, miss, same] for g, s in zip(row, alphabet)} | {
+        "drop": [],
+        valid[-1]: [],
+    }
     # Walk back from a matched terminator to the candidate marker.
     # A shorter prefix never reaches that terminator. Only complete
     # duplicates become references to this pass's representative.
@@ -1179,22 +1191,11 @@ def intern(a, alphabet):
         + right
     )
     erase = a.lookup(8, [rev])
-    # Only the pass index changes. Select its row and column using
-    # shared lookups, keeping the spelling on the first token alone.
-    width = 12
-    rows = bank("nameRow", (len(NAMES) + width - 1) // width)
-    unique = bank("rootRow", len(rows))
-    row = [a.change({root: u, "duplicate": n}) for u, n in zip(unique, rows)]
-    column = [
-        a.change(
-            {u: [n, k] for u, n, k in zip(unique, NAMES[i::width], SPELLINGS[i::width])}
-            | dict(zip(rows, NAMES[i::width]))
-        )
-        for i in range(width)
-    ]
-    for i in range(len(NAMES)):
-        assign = [row[i // width], column[i % width]]
-        for k in [select, order, compare, own, check, erase, *assign, reset]:
+    # Commit the spelling and reset temporary digits in one pass.
+    # Neither the name nor the stored representative is a scratch digit.
+    for name, spelling in zip(NAMES, SPELLINGS):
+        commit = a.change(reset | {root: [name, spelling], "duplicate": name})
+        for k in [select, order, compare, own, erase, commit]:
             a.passes.append(len(a.entries))
             a.entries.append(a.entries[k])
     # Reconstitute the actual key bytes once, after all comparisons.

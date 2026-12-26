@@ -214,7 +214,7 @@ def matrix():
             )
         else:
             assert not value["complete"], name
-        if name.startswith("toggle") or name in (
+        if name.startswith(("toggle", "collect-")) or name in (
             "repeat-renderer",
             "third-instance",
             "third-duplicate",
@@ -242,6 +242,18 @@ def matrix():
     b = ("B", "Votes", 5)
     pair("original", text, a, b)
     assert cases[-1]["expected"] == default["output"]
+    # The returned layout captures the Action key, not its callback.
+    # Both the registered and currently executing handler must stay live.
+    pair(
+        "collect-registered",
+        text.replace(
+            "return function()\n  return Column",
+            "collectgarbage()\nreturn function()\n  return Column",
+        ),
+        a,
+        b,
+    )
+    pair("collect-in-handler", text.replace("n = n + step", "collectgarbage() n = n + step"), a, b)
     pair(
         "rename",
         text.replace("Counter", "MakeScore")

@@ -1,5 +1,7 @@
 """Round wide integer results to binary64 precision inside the font."""
 
+import itertools
+
 from arithmetic import VALUES
 from lex import INTEGERS as U
 from lex import SIGNED
@@ -87,7 +89,41 @@ def integral_float(m, register):
         ["wordKind", "decimalValue", Z, numbers, "wideLhs", ["sub", "add"]],
         ["expandBits", 4, "wideLhs", 6, "asFloat"],
     )
-    r(["addRight", "decimalValue", Z, PTR, PTR], ["add", 4, 5, "asFloat"])
+    # Delay the cast until after the signed result is known. A pair
+    # of integral floats must not use the wraparound of integer sums.
+    r(
+        ["addRight", "decimalValue", Z, PTR, PTR],
+        ["read", "?", "bothFloats", 4, (5, ptr)],
+        after=fetch,
+    )
+    r(["bothFloats", "decimalValue", Z, PTR, PTR], ["expandBits", 4, "floatRight", 5])
+    r(["bothFloats", "decimalValue", Z, SIGNED, PTR], ["add", 4, 5, "asFloat"])
+    r(
+        ["bothFloats", wide, numbers, numbers, PTR],
+        ["wordKind", 2, 3, 4, "wideRhs", 5, "add", "asFloat"],
+    )
+    r(
+        ["addRight", bound, high, signs, PTR],
+        ["read", "?", "otherPower", 3, 4, (5, ptr), "add"],
+        after=fetch,
+    )
+    for sign, inf in [(positive, "positiveInfinity"), (negative, "negativeInfinity")]:
+        r(
+            ["otherPower", bound, high, sign, high, sign, "add"],
+            ["compare", 3, (3, exp_bus), 5, "equalPowers", "?", 6],
+            after=exp_fetch,
+        )
+        r(
+            ["otherPower", bound, high, sign, high, invert[sign], "add"],
+            ["compare", 3, 5, "cancelPowers"],
+        )
+        r(["sameValue", "equalPowers", U[1023], sign], ["got", inf])
+    r(
+        ["sameValue", "equalPowers", high[:-1], signs],
+        ["new", bound, (3, dict(itertools.pairwise(high))), 4, "got"],
+    )
+    r(["sameValue", "cancelPowers"], ["got", Z, "asFloat"])
+    r(["different", ["equalPowers", "cancelPowers"]], ["binaryPrecision"])
     r(["addLeft", "decimalValue", Z, PTR, Z, SIGNED], ["add", 4, 6, "asFloat"])
     r(
         ["addLeft", wide, numbers, numbers, Z, SIGNED],

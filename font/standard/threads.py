@@ -1,9 +1,9 @@
 """Cooperative Lua threads. Each suspension parks an actual glyph cursor
 and environment. Suspension saves the pending expression and block stack."""
 
-from lex import PC
+from lex import INTEGERS, PC
 from machine import bank
-from runtime import COUNT, DATA, ENV, PTR, THREAD_SLOTS, VAL
+from runtime import COUNT, DATA, DEPTH, ENV, PTR, THREAD_SLOTS, VAL
 
 
 def threads(
@@ -17,6 +17,38 @@ def threads(
     m.start.insert(1, active[main])
     m.start.extend(ids.values())
     r(["call", COUNT[1], PTR, "coroutine.create"], ["new", "thread", "?", 3, "got"], after=allocate)
+    # A wrapper holds a regular resumable thread. The function call
+    # path has already parked its arguments, in the same order used
+    # for lexical parameters. Restore the vector for resume, preserve
+    # nil results and propagate the failure value across the boundary.
+    r(
+        ["call", COUNT[1], PTR, "coroutine.wrap"],
+        ["call", COUNT[1], 3, "coroutine.create", "wrapThread"],
+    )
+    r(["got", PTR, "wrapThread"], ["new", "wrappedThread", 2, "nil", "got"])
+    r(["classOf", "wrappedThread", PTR, "nil"], ["got", "kind.function"])
+    r(["asText", "wrappedThread", PTR, "nil", PTR], ["objectText", "kind.function", 5])
+    r(
+        ["invoke", "wrappedThread", PTR, "nil", PTR, "got"],
+        ["wrapArgs", "?", COUNT[0], 3],
+        after=getarg,
+    )
+    for i, c in enumerate(COUNT[:-1]):
+        tail = [VAL] * i
+        n = COUNT[i + 1]
+        r(
+            ["wrapArgs", "?", c, *tail, PTR],
+            ["call", n, *range(4, i + 5), "coroutine.resume", "wrapped"],
+        )
+        r(["wrapArgs", VAL, c, *tail, PTR], ["wrapArgs", "?", n, 2, *range(4, i + 5)], after=getarg)
+        r(["received", n, *tail, "true", "wrapped"], ["received", c, *range(3, i + 3)])
+    r(["received", COUNT[2], VAL, "false", "wrapped"], ["raise", 3])
+    r(["got", "false", "wrapped"], ["raise", "nil"])
+    r(
+        ["raise", VAL, "coFinish", THREAD_SLOTS],
+        ["finishThread", "?", COUNT[2], 2, "false"],
+        after=current,
+    )
     r(["call", COUNT[0], "coroutine.running"], ["whichThread", "?"], after=current)
     r(["whichThread", main], [active[main], "received", COUNT[2], "true", main])
     r(["whichThread", PTR], [(2, active), "received", COUNT[2], "false", 2])
@@ -66,7 +98,7 @@ def threads(
                     "replace",
                     "?",
                     "busy",
-                    "nil",
+                    3,
                     "nil",
                     cont,
                     3,
@@ -81,7 +113,7 @@ def threads(
         r(["awaken", "busy", DATA, DATA, c, *tail, PTR], ["got", "false"])
         r(
             ["awaken", "dead", DATA, DATA, c, *tail, PTR],
-            ["received", COUNT[2], "kind.dead", "false"],
+            ["received", COUNT[2], "deadThreadError", "false"],
         )
         r(["awaken", DATA, DATA, DATA, c, *tail, PTR], ["raise", "nil"])
         r(
@@ -132,7 +164,14 @@ def threads(
     )
     r(["finishThread", PTR], ["replace", 2, "dead", "nil", "nil", "received"])
     r(["suspend", main], [active[main], "raise", "nil"])
-    r(["suspend", PTR], [(2, active), "freeze", "nil"])
+    r(["suspend", PTR], [(2, active), "read", 2, "pauseThread"])
+    # A yield from a nested function parks every return cursor up to
+    # the thread boundary. The last field of each saved record identifies
+    # a frame (integer) or an ordinary continuation field (nil).
+    depth = len(DEPTH) - 1
+    codes = INTEGERS[: depth * len(THREAD_SLOTS)]
+    first = dict(zip(THREAD_SLOTS, codes[::depth]))
+    r(["pauseThread", "busy", THREAD_SLOTS, "nil"], ["freeze", "nil", (3, first)])
     # Save the visible stack as a linked list, stopping at this call's
     # completion marker. Hidden registers stay in their own projections.
     for slot, mark in zip(THREAD_SLOTS, bank("parked", len(THREAD_SLOTS))):
@@ -140,7 +179,7 @@ def threads(
         park = m.projection([(["H", PC], [(1, m.a.change({PC: mark}))])])
         restore = m.projection([(["H", mark], [(1, m.a.change({mark: PC}))])])
         r(
-            ["freeze", ENV, "got", "coFinish", slot],
+            ["freeze", ENV, codes, "got", "coFinish", slot],
             ["new", "?", 2, "nil", "parkFrame", slot],
             after=[clear, park, pop, *getenv],
         )
@@ -149,7 +188,39 @@ def threads(
             ["restoreFrame", "?", 2, 3, slot],
             after=[push, restore, *getenv],
         )
-    r(["freeze", ENV, DATA], ["new", 2, 3, "nil", "freeze"])
+    bus, fetch = register("target", DATA)
+    # Restore uses one shared substitution. The surrounding
+    # projection identifies the unique slot and nesting depth.
+    returns = bank("parkedReturn", len(codes))
+    unpark = m.a.change({v: PC for i, v in enumerate(returns) if (i + 1) % depth})
+    slots_by_depth = bank("returnSlot", len(THREAD_SLOTS))
+    select_slot = [m.a.change({PC: g}) for g in slots_by_depth]
+    select_depth = [
+        m.a.change(dict(zip(slots_by_depth, returns[j::depth]))) for j in range(depth - 1)
+    ]
+    for i, mark in enumerate(returns):
+        slot, level = divmod(i, depth)
+        if level == depth - 1:
+            continue
+        m.hide(mark)
+        park = m.projection([(["H", PC], [(1, select_slot[slot]), (1, select_depth[level])])])
+        restore = m.projection([(["H", mark], [(1, unpark)])])
+        r(
+            ["freeze", ENV, codes[i], "got"],
+            ["parkNested", "?", 2, 3],
+            after=[clear, park, pop, *getenv],
+        )
+        r(["savedCell", ENV, ENV, codes[i]], ["thawed", "?", 2, 3], after=[push, restore, *getenv])
+    r(
+        ["parkNested", ENV, ENV, codes],
+        ["new", "?", 2, (3, bus), 4, "upFrame", (4, dict(zip(codes, INTEGERS[1:])))],
+        after=fetch,
+    )
+    r(["upFrame", PTR, codes], ["outerFrame", "?", 2, 3], after=getcaller)
+    r(["outerFrame", ENV, PTR, codes], [(2, env), "freeze", 3, 4])
+    r(["thawed", ENV, ENV, ENV], [(2, callers), "thaw", 3, (4, env), "got"])
+    r(["freeze", ENV, codes, DATA], ["new", 2, "?", "nil", "moreFreeze", 3, (4, bus)], after=fetch)
+    r(["moreFreeze", PTR, codes], ["freeze", 2, 3])
     r(["parkFrame", PTR, THREAD_SLOTS], ["slept", "?", 2, 3], after=current)
     r(
         ["slept", PTR, PTR, THREAD_SLOTS],

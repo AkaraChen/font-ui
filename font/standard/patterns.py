@@ -44,6 +44,12 @@ ERRORS = {
         "indexError." + kind: "attempt to index a " + kind + " value"
         for kind in ("nil", "number", "boolean", "string", "function", "thread")
     },
+    "invalidOptionError": "invalid option",
+    "handlerExpected": "function expected",
+    "handlingFailed": "error in error handling",
+    "stackOverflow": "C stack overflow",
+    "stringExpected": "string expected",
+    "deadThreadError": "cannot resume dead coroutine",
     "nilIndexError": "table index is nil",
     "nanIndexError": "table index is NaN",
     "noErrorObject": "<no error object>",
