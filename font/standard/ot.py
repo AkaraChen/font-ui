@@ -152,7 +152,9 @@ class Assembler:
                 members = frozenset(seq(item))
                 if members not in classes:
                     idx = classes[members] = len(classes) + 1
-                    for g in members:
+                    # Class identity is unordered, glyph allocation is not.
+                    # Even a rejected packing attempt interns new glyphs.
+                    for g in dict.fromkeys(seq(item)):
                         gid = self.gid(g)
                         if gid in ids:
                             return
