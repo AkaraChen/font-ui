@@ -116,6 +116,10 @@ def access(m, register, promote):
         ["indexHook", "table", ENV, DATA, "get", PTR, keys, [v for v in VAL if v not in PTR]],
         ["metaRead", 7, 6],
     )
+    move(
+        ["indexHook", "table", ENV, DATA, "set", PTR, keys, [v for v in VAL if v not in PTR], VAL],
+        ["metaWrite", 9, 7, 6],
+    )
     move(["got", "nil", ["setMeta", "setHook"], keys, PTR, VAL], ["writeIndex", 6, 4, 5])
     # Only table-to-table delegation is a pure walk. Keep one checkpoint
     # per walk, doubling the distance to the next checkpoint (Brent).
@@ -156,7 +160,7 @@ def access(m, register, promote):
     r(["raise", VAL, "stmt"], ["raise", 2])
     callables = [*PTR, *BUILTINS]
     move(["getInvoke", callables, VAL, VAL], ["call", COUNT[2], 3, 4, 2, "firstHook"])
-    move(["setInvoke", callables, VAL, PTR, VAL], ["call", COUNT[3], 5, 3, 4, 2, "ignoreHook"])
+    move(["setInvoke", callables, VAL, VAL, VAL], ["call", COUNT[3], 5, 3, 4, 2, "ignoreHook"])
     r(["got", VAL, "firstHook"], ["got", 2])
     r(["got", VAL, "ignoreHook"], [])
 

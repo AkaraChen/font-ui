@@ -38,6 +38,10 @@ QUANT = ["rxOnce", "rxMaybe", "rxMany", "rxFew", "rxFence"]
 SPECIAL = ["rxAny", "rxEnd", *TESTS]
 CAPTURES = ["rxOpen", "rxClose", "rxPosition"]
 ERRORS = {
+    **{
+        "indexError." + kind: "attempt to index a " + kind + " value"
+        for kind in ("nil", "number", "boolean", "string", "function", "thread")
+    },
     "nilIndexError": "table index is nil",
     "nanIndexError": "table index is NaN",
     "noErrorObject": "<no error object>",

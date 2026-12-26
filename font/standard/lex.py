@@ -730,7 +730,8 @@ def lex(a):
         change({"expandNames": []})
 
     for s in BASE:
-        indirect({s: SPELL[s]}, [SPELL[s]])
+        # A lexical environment may shadow even an unassigned primitive.
+        indirect({s: SPELL[s]}, [SPELL[s], "_ENV"])
     # Keep module reads compact only when the table cannot be aliased.
     members = {s: [SPELL[s.split(".")[0]], "dot", SPELL[s.split(".")[1]]] for s in MEMBERS}
     mutable = {"mutable." + k: v for k, v in members.items()}
@@ -739,7 +740,7 @@ def lex(a):
         [*(SPELL[s] for s in LIBRARIES), *mutable, "require", SPELL["require"], "_G", "_ENV"],
     )
     change(mutable)
-    names = [*NAMES, *SPELL.values(), "_VERSION", "_G", "self", "n"]
+    names = [*NAMES, *SPELL.values(), "_VERSION", "_G", "_ENV", "self", "n"]
     a.join(
         {("local", "function", n): "define" + n for n in names}
         | {("global", "function", n): "globalFunction" + n for n in names}

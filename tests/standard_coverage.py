@@ -59,7 +59,6 @@ OPEN_RANGES = [
         "mixed index and variable targets, RHS multiple results",
         [(362, 362), (364, 369)],
     ),
-    ("language", "attrib", 459, 467, 1, "assignment through a captured non-table environment"),
     ("language", "goto", 232, 260, 5, "labels shadowing function-level destinations"),
     (
         "library",
@@ -82,6 +81,18 @@ OPEN_RANGES = [
     ("library", "math", 681, 681, 1, "logarithm change of base", [(23, 30), (72, 80), (681, 681)]),
 ]
 RANGES = [
+    ("language", "attrib", 459, 467, 1, "assignment through a captured non-table environment"),
+    ("language", "locals", 152, 152, 1, "implicit environment identity"),
+    ("language", "locals", 158, 158, 1, "assert supplied by a replacement environment"),
+    (
+        "language",
+        "locals",
+        155,
+        181,
+        6,
+        "nested environments, captured global and outer locals (excludes getupvalue at 169)",
+        [(155, 168), (170, 181)],
+    ),
     ("language", "constructs", 169, 182, 1, "break and selected branches inside repeat"),
     (
         "library",

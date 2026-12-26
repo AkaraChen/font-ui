@@ -714,12 +714,81 @@ def runtime(m):
     r(["globals", PTR], [(2, global_pointer), "got", 2])
     r(["find", "nil", "load", NAMES], ["globals", "?", "globalRead", 4], after=get_globals)
     r(["find", "nil", "set", VAL, NAMES], ["globals", "?", "globalWrite", 4, 5], after=get_globals)
+
+    # Resolve a free name in two steps. The first walk must still see
+    # locals *outside* a shadowing _ENV. Only a miss or an explicit
+    # global declaration starts the walk to the nearest _ENV upvalue.
+    m.hide("hasEnvironment")
+    r(["startEnvironment"], ["hasEnvironment", "globals", "?", "bindEnvironment"])
+    r(["got", PTR, "bindEnvironment"], ["let", 2, "_ENV"])
+    explicit = proj([(["H", "hasEnvironment", "find"], [(2, a.change({"find": "resolveAlias"}))])])
+    r(["resolveAlias", "nil"], ["envRead", "?", "lookupEnvironment"], after=getenv)
+    r(["found", ENV, VAL, "_ENV", PTR, "lookupEnvironment"], ["useEnvironment", 3])
     for n in NAMES:
         r(["found", ENV, VAL, n, PTR, "load", n], ["got", 3])
         r(["found", ENV, VAL, n, PTR, "set", VAL, n], ["update", 2, 5, 7, 8])
-        r(["found", ENV, "globalRef", n, PTR, "load", n], ["find", "nil", "load", 7])
-        r(["found", ENV, "globalRef", n, PTR, "set", VAL, n], ["find", "nil", "set", 7, 8])
+        r(
+            ["found", ENV, "globalRef", n, PTR, "load", n],
+            ["find", "nil", "load", 7],
+            after=[explicit],
+        )
+        r(
+            ["found", ENV, "globalRef", n, PTR, "set", VAL, n],
+            ["find", "nil", "set", 7, 8],
+            after=[explicit],
+        )
+    r(["found", "nil", VAL, "_ENV", PTR], ["envRead", "?", "lookupEnvironment"], after=getenv)
     r(["found", ENV, [*VAL, "globalRef"], NAMES, PTR], ["find", 2])
+    # The original table owns the lazy built-ins. An alias of it must
+    # observe the same defaults, even after the chunk replaces _ENV.
+    r(["useEnvironment", PTR], ["initialTable", "?", 2], after=get_globals)
+    r(["initialTable", PTR, PTR], [(2, global_pointer), "compare", 2, 3, "isInitial", 3])
+    r(["sameValue", "isInitial", PTR], ["find", "nil"])
+    r(["different", "isInitial", PTR], ["environmentType", 3])
+    r(["useEnvironment", VAL], ["environmentType", 2])
+    r(["environmentType", VAL], ["call", COUNT[1], 2, "type", "environmentValue", 2])
+    from machine import reorder
+
+    move = reorder(m, *register("target", DATA), promote)
+    move(["got", "kind.table", "environmentValue", PTR, "load", NAMES], ["metaRead", 6, 4])
+    move(
+        ["got", "kind.table", "environmentValue", PTR, "set", VAL, NAMES],
+        ["metaWrite", 6, 7, 4, "stmt"],
+    )
+    scalar = {"kind." + k.split(".")[1]: k for k in ERRORS if k.startswith("indexError.")}
+    saved, fetch_value = register("target", VAL)
+    r(
+        ["got", list(scalar), "environmentValue", VAL],
+        [
+            "call",
+            COUNT[1],
+            "?",
+            "debug.getmetatable",
+            "scalarEnvironment",
+            (2, scalar),
+            4,
+            (4, saved),
+        ],
+        after=fetch_value,
+    )
+    for mode, op, tail in [("load", "__index", [NAMES]), ("set", "__newindex", [VAL, NAMES])]:
+        r(
+            ["got", "nil", "scalarEnvironment", list(scalar.values()), VAL, mode, *tail],
+            ["raise", 4],
+        )
+        r(
+            ["got", PTR, "scalarEnvironment", list(scalar.values()), VAL, mode],
+            ["indexed", op, 2, "scalarHandler", 4, 5, mode],
+        )
+        r(["got", "nil", "scalarHandler", list(scalar.values()), VAL, mode, *tail], ["raise", 4])
+    move(
+        ["got", [*PTR, *BUILTINS], "scalarHandler", list(scalar.values()), VAL, "load", NAMES],
+        ["got", 2, "getHook", 7, 5],
+    )
+    move(
+        ["got", [*PTR, *BUILTINS], "scalarHandler", list(scalar.values()), VAL, "set", VAL, NAMES],
+        ["got", 2, "setHook", 8, 5, 7, "stmt"],
+    )
     target, get_target = register("target", PTR)
     r(
         ["update", ENV, PTR, VAL, NAMES],

@@ -865,6 +865,111 @@ assert(not a[6])""",
     check("fncases-9", "local a,b=table.unpack({3}) assert(a==3 and b==nil)", 1)
     check("fncases-10", 'assert(string.rep("ab",3)=="ababab") assert(#string.rep("abc",4)==12)', 2)
     check("global-table", "assert(rawset(_G,'a',5)==_G and rawget(_G,'a')==5)", 1)
+    check(
+        "env-numeric",
+        'local ok,e=pcall(function() local _ENV <const> = 11 X="hi" end) assert(not ok) assert(string.find(e,"number"))',
+        2,
+        fuel=8192,
+    )
+    check("env-update", "local e={x=4} do local _ENV=e x=x+1 end assert(e.x==5)", 1)
+    check("env-outer-local", "local e={} local x=7 do local _ENV=e y=x end assert(e.y==7)", 1)
+    check(
+        "env-capture",
+        "local e={x=4} local f do local _ENV=e f=function()return x end end assert(f()==4)",
+        1,
+    )
+    check(
+        "env-replace",
+        "local e={x=4} local f=function()return x end local old=_ENV _ENV=e x=x+1 _ENV=old assert(f()==nil) assert(e.x==5)",
+        2,
+    )
+    check(
+        "env-replace-capture",
+        "local e={x=4} local check=assert local f=function()return x end local old=_ENV _ENV=e check(f()==4) _ENV=old check(f()==nil)",
+        2,
+    )
+    check(
+        "env-parameter",
+        "local e={x=4} local function f(_ENV) x=x+2 return x end assert(f(e)==6 and e.x==6)",
+        1,
+    )
+    check(
+        "env-global-init",
+        "local e={x=4} do local _ENV=e global x = 9 end assert(e.x==9 and x==nil)",
+        1,
+    )
+    check(
+        "env-primitive",
+        "local e={print=function(x) return x*2 end} do local check=assert local _ENV=e check(print(3)==6) end",
+        1,
+    )
+    check(
+        "env-nested",
+        "local e={x=4} do local _ENV=e do local _ENV={x=9} x=x+3 end x=x+1 end assert(e.x==5)",
+        1,
+    )
+    check(
+        "env-index",
+        "local e=setmetatable({},{__index={x=4}}) do local _ENV=e y=x+1 end assert(e.y==5)",
+        1,
+    )
+    check(
+        "env-newindex",
+        "local e={} local t=setmetatable({},{__newindex=e}) do local _ENV=t x=42 end assert(e.x==42)",
+        1,
+    )
+    check(
+        "env-boolean",
+        'local ok,e=pcall(function() local _ENV=true return x end) assert(not ok and string.find(e,"boolean"))',
+        1,
+        fuel=8192,
+    )
+    check(
+        "env-nil",
+        'local ok,e=pcall(function() local _ENV=nil x=11 end) assert(not ok and string.find(e,"nil"))',
+        1,
+        fuel=8192,
+    )
+    check(
+        "env-decimal",
+        'local ok,e=pcall(function() local _ENV=23.5 x=11 end) assert(not ok and string.find(e,"number"))',
+        1,
+        fuel=8192,
+    )
+    check(
+        "env-closure",
+        'local ok,e=pcall(function() local _ENV=function()end x=11 end) assert(not ok and string.find(e,"function"))',
+        1,
+        fuel=8192,
+    )
+    check(
+        "env-number-handlers",
+        "local e={} debug.setmetatable(0,{__index={x=4},__newindex=e}) do local _ENV=17 y=x+1 end assert(e.y==5)",
+        1,
+    )
+    check(
+        "env-scalar-hooks",
+        "local e={} debug.setmetatable(0,{__index=function(a,k)return a+1 end,__newindex=function(a,k,v)e[k]=a+v end}) do local _ENV=5 y=x end assert(e.y==11)",
+        1,
+    )
+    check(
+        "env-missing-primitive",
+        "local e={} local check=assert do local _ENV=e check(assert==nil) end",
+        1,
+    )
+    check(
+        "env-wrong",
+        "local e={x=4} local f do local _ENV=e f=function()return x end end assert(f()==nil)",
+        0,
+        status=FAILED,
+    )
+    check(
+        "env-wrong-type",
+        'local ok,e=pcall(function() local _ENV=11 x=5 end) assert(not ok and string.find(e,"string"))',
+        0,
+        status=FAILED,
+        fuel=8192,
+    )
     # These are controls, separate from the verbatim library source in
     # the ledger. A failure must be observable after installing the hooks.
     script = excerpt("bwcoercion", 1, 78)
