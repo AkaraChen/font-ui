@@ -27,7 +27,7 @@ try {
         if (first) {
           const s = this.startContainer.data
           const tag = s.startsWith('\u01b2') ? 'lua' :
-            s.startsWith('\ue811') ? s.replace(/^\ue811+/, '').codePointAt(0) - 0xf9100 : 'advance'
+            s.startsWith('\ue811') ? s.replace(/^[\ue811\ue814]+/, '').codePointAt(0) - 0xf9100 : 'advance'
           record = groups[tag] ??= {shapes:0, first:0, ranges:0, rest:0}
           record.shapes++
           record.first += ms
@@ -80,6 +80,7 @@ try {
       const data = await page.evaluate(n => commits[n-1],n)
       assert.ok(data && !data.error, data?.error || await page.locator('main').innerText())
       if (!start) {
+        assert.ok(data.groups[16]?.shapes > 0, 'Missing contour measurements')
         sample.network = await page.evaluate(() => performance.getEntriesByType('resource').map(e =>
           [e.name.split('/').pop(), e.startTime,e.responseEnd,e.transferSize]))
         await page.context().setOffline(true)
