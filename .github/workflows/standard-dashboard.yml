@@ -35,6 +35,7 @@ jobs:
           python tests/standard-dashboard-layout.py
           python tests/standard-dashboard-disable.py
           node tests/standard-dashboard-composition.mjs
+          node tests/standard-dashboard-feedback.mjs
           node tests/standard-dashboard-columns.mjs
       - name: Check compositor frames, scrolling hit targets and keyboard focus
         run: node tests/standard-dashboard-scroll.mjs

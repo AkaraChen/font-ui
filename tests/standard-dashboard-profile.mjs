@@ -15,6 +15,22 @@ try {
     await page.addInitScript(() => {
       const read = Range.prototype.getBoundingClientRect
       let record, groups = {}
+      let pointer, feedback
+      const visible = fn => requestAnimationFrame(() => requestAnimationFrame(() => fn(performance.now())))
+      addEventListener('pointerdown', e => {
+        if (e.isTrusted) pointer = { down:performance.now(), stamp:e.timeStamp }
+      }, true)
+      addEventListener('click', e => {
+        if (pointer && e.isTrusted) pointer.click = performance.now()
+      }, true)
+      new MutationObserver(() => {
+        const main = document.querySelector('main')
+        if (!pointer || feedback || !main?.hasAttribute('aria-busy')) return
+        const sample = feedback = { busy:performance.now() }
+        visible(t => {
+          if (main.hasAttribute('aria-busy') && sample === feedback) sample.visible = t
+        })
+      }).observe(document, { subtree:true, attributes:true, attributeFilter:['aria-busy'] })
       window.commits = []
       window.blocks = []
       new PerformanceObserver(list => blocks.push(...list.getEntries().map(e => [e.startTime,e.duration])))
@@ -40,9 +56,11 @@ try {
         window.frame = d
         const data = { commit:performance.now(), groups, error:d.error, route:d.route, length:d.length,
           captions:d.runs?.map(r => r.text) }
+        if (pointer) data.input = { ...pointer, feedback }
+        pointer = feedback = undefined
         commits.push(data)
         groups = {}
-        requestAnimationFrame(() => requestAnimationFrame(() => { data.visible = performance.now() }))
+        visible(t => { data.visible = t })
       })
     })
     await page.goto(url)
@@ -88,6 +106,11 @@ try {
       if (action === 'ABA') {
         assert.ok(data.captions.includes('$1,111.11') && data.captions.includes('1,543'))
         sample.burst = await page.evaluate(() => commits.slice(-3))
+      }
+      if (action !== 'cold' && action !== 'ABA') {
+        assert.ok(data.input?.click >= data.input?.down)
+        data.firstFeedback = (data.input.feedback?.visible ?? data.visible) - data.input.stamp
+        data.pointerToVisible = data.visible - data.input.stamp
       }
       const elapsed = Math.round(data.visible-start)
       result.push({action,start,...data,elapsed})

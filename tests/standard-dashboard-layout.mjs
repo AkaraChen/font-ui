@@ -96,6 +96,20 @@ try {
   const columns = await check('columns')
   assert.deepEqual(columns.runs.map(r => r.text),
     ['North', 'red', 'South', 'blue', 'second', 'North', 'South', '19', '45'])
+  // The slot with no definition is unreachable at the width actually
+  // granted. Speculative expansion at the outer width would fail.
+  const title = 'W'.repeat(32)
+  await paste(`return function()
+    return Row {
+      Column {wide="1000", Text("${title}", "large")},
+      Column {grow=1,
+        Column {above="650", slot="absent"},
+        Column {below="650", Text("Granted")} } }
+  end`)
+  const deferred = await check('deferred')
+  assert.deepEqual(deferred.runs.map(r => r.text), [title, 'Granted'])
+  assert.equal(deferred.runs[1].x, 1000)
+  assert.equal(deferred.runs[1].w, 367)
   assert.equal(log.requests.length, requests)
   log.audit = await audit(page)
   const trace = await page.evaluate(() => ({

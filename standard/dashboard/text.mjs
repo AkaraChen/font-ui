@@ -1,18 +1,21 @@
-import { advance, layout, tuples } from './port.mjs'
+import { layout, tuples } from './port.mjs'
 
 const cp = String.fromCodePoint
-// These are operands, not cmap addresses of display glyphs. The same
-// substitution serves measurement, movable groups and the final string.
+// The operands select a GSUB record. Only the font knows its glyph.
 const token = (bank, u, v = 0) => cp(0x100000 + bank, 0xea00 + u, 0xea00 + v)
 
 export function measureText(n) {
-  const [bank] = layout(25, [n.style, 0], 1)
-  const run = n.letters.map(c => token(bank, c.charCodeAt(0)))
-  n.measured = Math.ceil(advance(run.join('')))
-  n.widths = run.map(g => {
-    const units = Math.round(16 * advance(g))
-    return [units >> 4, units & 15]
-  })
+  n.codes = Array.from(n.letters, c => c.charCodeAt(0) + 128*n.style)
+  const [bank, ...origins] = layout(25, [n.style, n.codes.length, ...n.codes], n.codes.length+2, 1024 + 16*n.codes.length)
+  n.measured = origins.pop()
+  n.bank = bank
+  n.offsets = []
+  let base = 0
+  for (const x of origins) {
+    if (x < 0) base += 512
+    else n.offsets.push(base + x/16)
+  }
+  return n.measured
 }
 
 export function compose(density = 1) {
@@ -51,16 +54,21 @@ export function compose(density = 1) {
     return { start, length, at: dy => glyphs.map(([g, x, y]) => encode(g, x, y + dy)).join('') }
   }
   function line(n, x, y) {
-    for (const [i,j,dy] of n.lines) {
-      const [bank, ...origins] = layout(25, [n.style, j-i, ...n.widths.slice(i,j).flat()], 1+2*(j-i), 1024)
-      for (const [k,[dx,frac]] of tuples(origins,2).entries())
-        glyph(x+dx+frac/16, y+dy, bank, n.letters[i+k].charCodeAt(0))
-    }
+    for (const [i,j,dy] of n.lines)
+      for (let k=i; k<j; k++)
+        glyph(x+n.offsets[k]-n.offsets[i], y+dy, n.bank, n.codes[k] & 127)
   }
-  function axis(span, dimension, end) {
-    return tuples(layout(10, [span, dimension, scale, end < 8184], 20), 4)
-      .flatMap(([at, key, count, step]) => Array.from({length:count}, (_,i) => [at+i*step, key]))
+  function pieces(port, args, stride) {
+    const result = []
+    let cursor = 0
+    do {
+      const row = layout(port, [...args,cursor], 12*stride+1, 1024)
+      cursor = row.at(-1)
+      result.push(...tuples(row.slice(0,-1), stride))
+    } while (cursor)
+    return result
   }
+  const axis = (span, dim, end) => pieces(10, [span, dim, scale, end < 8184], 2)
   function solid(x, y, w, h, bank, u) {
     if (!w && !h) return glyph(x, y, bank, u)
     const rows = axis(h, 1, y + h)
@@ -75,20 +83,24 @@ export function compose(density = 1) {
         solid(x+dx+i, y+dy+j, ...piece)
     }
   }
-  function bar(x, y, h, bank) {
-    for (const [dy,key] of axis(h, 2, y)) glyph(x, y+dy, bank, key)
+  function path(x, y, points, ink, fill) {
+    for (const [dx,dy,h,index] of points) {
+      if (fill) for (const [at,key] of axis(h, 2, 0)) glyph(x+dx, y+at, fill, key)
+      glyph(x+dx, y+dy/4, ink, index)
+    }
   }
-  function wash(x, y, w, h) {
-    const pieces = tuples(layout(12, [w, ...layout(11, [scale], 2, 1024)], 10), 5)
+  function plane(kind, x, y, w, h, ink) {
+    if (kind === -1) return solid(x, y, w, h, ink)
+    if (kind !== -2) throw Error('Invalid plane')
+    const cols = pieces(12, [w, ...layout(11, [scale], 2, 1024)], 3)
     for (const [dy, shade] of tuples(layout(18, [h], 96, 1024), 2))
-      for (const [dx, bank, size, count, step] of pieces)
-        for (let i=0; i<count; i++)
-          glyph(Math.round((x+dx+i*step)*density)/density, y+dy, bank, size, shade)
+      for (const [dx, size, bank] of cols)
+        glyph(Math.round((x+dx)*density)/density, y+dy, bank, size, shade)
   }
   function hit(code, x, y, right, bottom) {
     glyph(x, y, 3986, code)
     glyph(right, bottom, 3986, 0)
     return { key:cp(code), x, y, w:right-x, h:bottom-y }
   }
-  return { glyph, line, hit, solid, bar, wash, paint, record, finish: () => text }
+  return { line, hit, path, plane, paint, record, finish: () => text }
 }

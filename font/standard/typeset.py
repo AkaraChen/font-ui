@@ -6,6 +6,7 @@ conditional rewrites, signed halves and next-word/emit are available.
 """
 
 import ast
+from collections import Counter
 import inspect
 from compositor import compile_layout, REGISTERS
 
@@ -39,8 +40,8 @@ def typeset(a, out):
         if fn is layout.trace:
             from textwrap import indent
 
-            steps = indent("\n".join(layout.chord_schedule()), " " * 8)
-            source = source.replace("        chords()", steps)
+            steps = indent("\n".join(layout.chord_schedule()), " " * 12)
+            source = source.replace("            chords()", steps)
         tree = ast.parse(source).body[0]
         names = {
             node.id
@@ -52,7 +53,11 @@ def typeset(a, out):
         ):
             names.update(["unit", "mask"])
         assert len(names) <= REGISTERS, (fn, names)
-        registers = {name: i for i, name in enumerate(sorted(names))}
+        # Shorter filtered matches for hot fields. A store leaves its
+        # operand in the accumulator, including across an immediate emit.
+        uses = Counter(n.id for n in ast.walk(tree) if isinstance(n, ast.Name))
+        order = sorted(names, key=lambda n: (-uses[n], n))
+        registers = {name: i for i, name in enumerate(order)}
 
         def reg(node):
             return str(registers[node.id])
@@ -122,9 +127,15 @@ while mask:
                     else:
                         code.extend([*expr(stmt.value), "st" + reg(target)])
                 elif isinstance(stmt, ast.Expr):
-                    assert stmt.value.func.id == "emit"
-                    for v in stmt.value.args:
-                        code.extend([*expr(v), "low", "high"])
+                    if stmt.value.func.id in ("letter", "advance"):
+                        code.append(stmt.value.func.id)
+                    elif stmt.value.func.id == "push":
+                        for v in reversed(stmt.value.args):
+                            code.extend([*expr(v), "push"])
+                    else:
+                        assert stmt.value.func.id == "emit"
+                        for v in stmt.value.args:
+                            code.extend([*expr(v), "low", "high"])
                 elif isinstance(stmt, (ast.If, ast.While)):
                     test = stmt.test
                     if isinstance(test, ast.Compare):
@@ -160,7 +171,10 @@ while mask:
                         code.extend(branch)
                 else:
                     raise ValueError(ast.dump(stmt))
-            return code
+            return [
+                tok for i, tok in enumerate(code)
+                if not (i and tok.startswith("ld") and code[i - 1] == "st" + tok[2:])
+            ]
 
         macro(body(tree.body), fn.__name__)
 
