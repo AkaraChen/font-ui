@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { chromium, firefox, webkit } from 'playwright'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { PNG } from 'pngjs'
-import { instrument } from './standard-dashboard-audit.mjs'
+import { firstFrame, instrument } from './standard-dashboard-audit.mjs'
 import { dashboardSite } from './standard-dashboard-site.mjs'
 
 const url = await dashboardSite(process.argv[2])
@@ -54,7 +54,6 @@ async function exercise(name, type) {
   await page.addInitScript(() => {
     Object.defineProperty(globalThis, 'WebAssembly', { value: undefined, configurable: true })
     window.paint = { stages: [], screens: [] }
-    const milestones = new Set()
     const now = () => Math.round(performance.now())
     const rect = Range.prototype.getBoundingClientRect
     Range.prototype.getBoundingClientRect = function () {
@@ -71,12 +70,7 @@ async function exercise(name, type) {
     }
     addEventListener('presentation', ({ detail: d }) => {
       if (d.pending) {
-        const label = document.querySelector('main').textContent.slice(0, 300)
-        paint.stages.push([now(), label])
-        if (!milestones.has(label)) {
-          milestones.add(label)
-          paint.lastAdvance = now()
-        }
+        paint.stages.push([now(), document.querySelector('main').textContent.slice(0, 300)])
         if (paint.stages.length % 10 === 0) console.debug('progress', ...paint.stages.at(-1))
       } else paint.screens.push([now(), d.error || d.targets.length, d.length])
     })
@@ -127,19 +121,8 @@ async function exercise(name, type) {
   try {
     await page.goto(url, { waitUntil: 'domcontentloaded' })
     await capture('open')
-    // The four simultaneous desktop runs can still be advancing through
-    // layout at 100s. Keep that stall limit and a separate wall clock
-    // bound. Repeated notifications of the same stage earn no extra time.
-    const start = await page.evaluate(() => performance.now())
-    const ready = await page.waitForFunction(({ start, stall }) => {
-      if (seen.length || document.querySelector('main.retry')) return 'ready'
-      if (performance.now() - Math.max(start, paint.lastAdvance || 0) >= stall) return 'stalled'
-      return false
-    }, { start, stall: type === webkit ? 1050000 : 100000 }, {
-      timeout: type === webkit ? 1050000 : 300000
-    })
-    assert.equal(await ready.jsonValue(), 'ready', 'Startup stopped advancing')
-    if (await page.evaluate(() => seen[0]?.error || !seen.length)) throw Error('Startup failed')
+    if (type === webkit) await firstFrame(page, 1050000, 1050000)
+    else await firstFrame(page, 100000)
     const tap = async (key) => {
       const [x, y, index] = await page.evaluate((key) => {
         const t = seen.at(-1).targets.find((t) => t.key === key)

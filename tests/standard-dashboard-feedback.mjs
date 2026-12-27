@@ -3,7 +3,7 @@
 import { chromium } from 'playwright'
 import { readFileSync, writeFileSync } from 'node:fs'
 import assert from 'node:assert/strict'
-import { audit, instrument } from './standard-dashboard-audit.mjs'
+import { audit, firstFrame, instrument } from './standard-dashboard-audit.mjs'
 import { dashboardSite } from './standard-dashboard-site.mjs'
 
 const url = await dashboardSite(process.argv[2])
@@ -32,7 +32,7 @@ try {
     await page.mouse.click(x,y)
   }
   await page.goto(url)
-  await wait(1)
+  await firstFrame(page, 120000)
   await page.context().setOffline(true)
   page.on('request', r => requests.push(r.url()))
   await shot('ready')
