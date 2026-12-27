@@ -628,7 +628,9 @@ def sparse_results(m, look, take, env, getenv, getcaller, register, remove, pop,
     r(["selectNumber", indirect], ["call", COUNT[1], 2, "math.tointeger", "selectIntegral"])
     r(["got", VAL, "selectIntegral"], ["selector", 2])
     valid = [*SIGNED, SINGLE[35]]
-    for size, c in enumerate(COUNT[1:]):
+    # Explicit calls and a final open result list both use RESULTS.
+    # Count the selector itself when preserving arguments for conversion.
+    for size, c in enumerate(RESULTS[1:]):
         rest = [VAL] * size
         move(
             ["call", c, *rest, indirect, "select"],

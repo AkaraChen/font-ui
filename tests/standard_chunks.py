@@ -121,8 +121,8 @@ def run_case(
     }
 
 
-def matrix(workers=1):
-    (ROOT / "chunks").mkdir(parents=True, exist_ok=True)
+def cases_by_name():
+    """Construct the exact inputs for both the inventory and the shaper."""
     cases = {}
 
     def check(name, *args, **kwargs):
@@ -6194,6 +6194,83 @@ def matrix(workers=1):
         1,
         fuel=8192,
     )
+    # A computed selector occupies a slot of its own. Exercise the
+    # last inline slots, sparse tails, and the transition to a snapshot.
+    check(
+        "computed-selector-2",
+        'local function f(...) return select("#"..tostring(7),...) end assert(f(nil,nil,nil,nil,nil,nil,nil,nil,nil,nil,nil)==11)',
+        1,
+        fuel=8192,
+    )
+    check(
+        "computed-selector-3",
+        "local function f(...) return select(string.char(35),...) end assert(f(nil,nil,nil,nil,nil,nil,nil,nil,nil,nil,nil,nil)==12)",
+        1,
+        fuel=8192,
+    )
+    check(
+        "computed-selector-4",
+        'local function f(...) return select("9",...) end assert(f(1,2,3,4,5,6,7,8,90)==90)',
+        1,
+        fuel=8192,
+    )
+    check(
+        "computed-selector-5",
+        'local function f(...) return select("-2",...) end local a,b=f(1,2,3,4,5,6,7,8,9,nil,17) assert(a==nil and b==17)',
+        1,
+        fuel=8192,
+    )
+    check(
+        "computed-selector-6",
+        "local function f(...) return select(tostring(5),...) end local a,b,c=f(1,2,3,4,5,nil,7,8) assert(a==5 and b==nil and c==7)",
+        1,
+        fuel=8192,
+    )
+    check(
+        "computed-selector-7",
+        'local function f(...) return select("11",...) end assert(select("#",f(1,2,3,4,5,6,7,8,9))==0)',
+        1,
+        fuel=8192,
+    )
+    check(
+        "computed-selector-8",
+        'local function f(...) return select("0",...) end assert(not pcall(f,1,2,3,4,5,6,7,8,9))',
+        1,
+        fuel=8192,
+    )
+    check(
+        "computed-selector-9",
+        'local function f(...) return select("none",...) end assert(not pcall(f,1,2,3,4,5,6,7,8,9))',
+        1,
+        fuel=8192,
+    )
+    check(
+        "computed-selector-10",
+        'local function f(...) return select("",...) end assert(not pcall(f,1,2,3,4,5,6,7,8,9))',
+        1,
+        fuel=8192,
+    )
+    check(
+        "computed-selector-12",
+        'local function f(...) return select("#".."tail",...) end assert(f(1,2,3,4,5,6,7,8,9,10)==11)',
+        0,
+        status=FAILED,
+        fuel=8192,
+    )
+    check(
+        "computed-selector-13",
+        'local function f(...) return select("9",...) end assert(f(1,2,3,4,5,6,7,8,100)==9)',
+        0,
+        status=FAILED,
+        fuel=8192,
+    )
+    check(
+        "computed-selector-14",
+        'local function f(...) return select("11",...) end assert(select("#",f(1,2,3,4,5,6,7,8,9))==1)',
+        0,
+        status=FAILED,
+        fuel=8192,
+    )
     check("select-text-14", "assert(select(\"#\"..'x',1,2)==3)", 0, status=FAILED)
     check("select-text-15", 'local a,b,c=select("2",0,1,nil,2) assert(a==1 and b==nil and c==2)', 1)
     check("select-text-16", "local f=load(\"return select('#', ...)\") assert(f(1,2,nil)==3)", 1)
@@ -10954,6 +11031,12 @@ assert(x == 5)"""
         "local f=function() if true then return end assert(false) end assert(f()==nil)",
         1,
     )
+    return cases
+
+
+def matrix(workers=1):
+    (ROOT / "chunks").mkdir(parents=True, exist_ok=True)
+    cases = cases_by_name()
     if workers == 1:
         records = [case() for case in cases.values()]
     else:
