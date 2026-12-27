@@ -200,9 +200,12 @@ try {
   const beforeBurst = await count()
   const start = Date.now()
   for (const key of 'ABA'.repeat(3)) await page.touchscreen.tap(150,key==='A'?46:130)
-  // The worker shapes nine independent programs in series. Check every
-  // completed frame and retain its timing, including on slower CI hosts.
-  results.burst = { ...await settled(beforeBurst+9, 60000), elapsed: Date.now()-start }
+  // The worker serializes all nine shapes. Apply the same stall deadline
+  // as a single tap to each response, keeping the total duration visible.
+  for (let i=1; i<9; i++) {
+    await page.waitForFunction(n => received.length >= n, beforeBurst+i, { timeout: 30000 })
+  }
+  results.burst = { ...await settled(beforeBurst+9), elapsed: Date.now()-start }
   const burst = await page.evaluate(n => received.slice(n).map(({ at, targets }) =>
     ({ at, labels: targets.map(t => t.label) })), beforeBurst)
   let a = 2, b = 5
@@ -214,6 +217,8 @@ try {
   results.burst.frames = burst
   assert.deepEqual(labels(results.burst),['Stars 8','Votes 20'])
   compare('burst',await trace())
+  console.log('nine queued touches', results.burst.elapsed, 'ms')
+  save()
   for(const name of ['rename','stride','swap','same','callback','parallel','equivalent','keys',
     'padding','radius','fill','fixed','wide-counter','long']) {
     let frame=await apply(name)
