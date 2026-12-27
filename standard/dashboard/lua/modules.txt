@@ -2,18 +2,18 @@ root
 header
 period
 dashboard
-events/period
-events/all
+events/period: framework/selection events/period
+events/all: framework/selection events/all
 cards/a cards/period cards/metric cards/a_data cards/view
 cards/b cards/period cards/metric cards/b_data cards/view
 cards/c cards/period cards/metric cards/c_data cards/view
 cards/d cards/period cards/metric cards/d_data cards/view
-events/rail
+events/rail: framework/selection events/rail
 events/router events/home
 events/router events/docs
 events/router events/shortcuts
-events/back
-nav/rail
+events/router events/back
+nav/rail: framework/view nav/rail
 nav/toggle
 nav/menu
 nav/mini
@@ -39,8 +39,8 @@ graph/legend graph/desktop
 graph/legend graph/mobile
 graph/area graph/small
 graph/area graph/large
-graph/analytics
-graph/share
+graph/analytics: framework/view graph/analytics
+graph/share: framework/view graph/share
 graph/samples01
 graph/samples02
 graph/samples03
@@ -57,8 +57,8 @@ graph/samples13
 graph/samples14
 graph/samples15
 graph/samples16
-events/rows
-events/select
+events/rows: framework/selection events/rows
+events/select: framework/selection events/select
 docs/sources
 docs/filter
 docs/body
@@ -66,7 +66,7 @@ docs/all
 docs/columns
 docs/wide
 docs/narrow
-docs/status
+docs/status: framework/view docs/status
 docs/c docs/row
 docs/i docs/row
 docs/e docs/row
@@ -77,8 +77,8 @@ docs/g docs/row
 docs/h docs/row
 docs/j docs/row
 docs/k docs/row
-events/group
-events/filter
+events/group: framework/selection events/group
+events/filter: framework/selection events/filter
 pages/digest
 pages/groups
 pages/projects

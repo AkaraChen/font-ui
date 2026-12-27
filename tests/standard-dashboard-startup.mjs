@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync, statSync, writeFileSync } from 'node:fs'
 import { chromium } from 'playwright'
 import { audit, instrument } from './standard-dashboard-audit.mjs'
 
@@ -131,12 +131,18 @@ try {
       downloadThroughput: rate,
       uploadThroughput: rate
     })
-  await throttle(150, 256 * 1024)
+  // The evaluator and display share the same TTF. At this bandwidth
+  // downloading it alone can exceed the normal 30 s interaction timeout.
+  const rate = 256 * 1024
+  const downloadMs = Math.ceil(1000 * statSync('dist/standard-dashboard/Standard.ttf').size / rate)
+  await throttle(150, rate)
   await page.goto(url, { waitUntil: 'domcontentloaded' })
   await shot(page, 'opening')
   await page.waitForFunction(() => stages.some(([, s]) => s.includes('KiB')))
   await shot(page, 'downloading')
-  await page.waitForFunction(() => stages.some(([, s]) => s.includes('Preparing')))
+  await page.waitForFunction(() => stages.some(([, s]) => s.includes('Preparing')), null, {
+    timeout: downloadMs + 30000
+  })
   await shot(page, 'shaping')
   await ready(page, 'weak')
   await throttle(0, -1)

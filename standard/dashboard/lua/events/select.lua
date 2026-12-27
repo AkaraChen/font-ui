@@ -1,5 +1,1 @@
-local keys = ""
-Action("u", function() keys = "cieadbghjk" end)
-return function()
-  return Column { channel="pick", item="cieadbghjk", listen="u", all=keys }
-end
+return Selection("pick", "cieadbghjk", "u", "u", "")

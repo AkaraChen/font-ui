@@ -15,7 +15,17 @@ function property(node, id, value) {
 }
 
 const operations = ['push', 'pop', 'choose', 'toggle', 'all']
-const channel = n => layout(27, operations.map(k => n[k] !== undefined), 4)
+// Compatibility for bundles that still request the original set/stack
+// operators. New reducers publish a snapshot and opaque continuation.
+function legacy(n, prior) {
+  const [op, stack, save, operand] = layout(27, operations.map(k => n[k] !== undefined), 4)
+  if (op === undefined) throw Error('Missing transition')
+  const value = prior === undefined ? n.initial || '' :
+    transition(prior, op, operand ? n[operations[op]] : '')
+  const [length, ...suffix] = layout(7, [stack, value.length, n.item?.length], 11)
+  return { initial:value, dataKey:value.slice(0,length), tag:String.fromCharCode(...suffix),
+    label:save ? value : undefined }
+}
 
 export async function load(bundle, pause) {
   const handlers = new Map(), initial = new Map(), slots = new Map()
@@ -28,12 +38,13 @@ export async function load(bundle, pause) {
     ids.add(id)
     const cache = new Map()
     function shape(key = '', input) {
-      if (!cache.has(key)) {
+      const id = Array.isArray(key) ? JSON.stringify(key) : key
+      if (!cache.has(id)) {
         const node = decode(input ?? measure(wire(source, key)), property, true)
         if (!node) throw Error('Truncated display list')
-        cache.set(key, node)
+        cache.set(id, node)
       }
-      return cache.get(key)
+      return cache.get(id)
     }
     let n
     try {
@@ -46,14 +57,16 @@ export async function load(bundle, pause) {
     else if (n.listen) {
       for (const key of n.listen) {
         if (handlers.has(key)) throw Error('Duplicate event')
-        handlers.set(key, shape)
+        handlers.set(key, { name:n.channel, shape, snapshot:n.dataKey !== undefined })
       }
-      if (!initial.has(n.channel)) initial.set(n.channel, n.initial || '')
+      if (!initial.has(n.channel)) initial.set(n.channel, n.dataKey === undefined ? legacy(n) : n)
     } else {
       for (const [i,node] of (n.port ? [n] : n.children).entries()) {
         if (!node.port) throw Error('Missing port in ' + id)
         if (!slots.has(node.port)) slots.set(node.port, [])
-        slots.get(node.port).push({ node, resolve:key => n.port ? shape(key) : shape(key).children[i], bind:n.bind })
+        const resolve = key => n.port ? shape(key) : shape(key).children[i]
+        if (node.active === 'call') node.invoke = shape
+        slots.get(node.port).push({node, resolve, bind:n.bind})
       }
     }
     await pause?.(done + 1, records.length)
@@ -63,23 +76,21 @@ export async function load(bundle, pause) {
     const next = new Map(state)
     if (ids.size === 1) return next.set('', (state.get('') || '') + key)
     if (!handlers.has(key)) throw Error('Unbound input ' + key)
-    const n = handlers.get(key)(key)
-    const [op,,, operand] = channel(n)
-    if (op === undefined) throw Error('Missing transition')
-    return next.set(n.channel, transition(state.get(n.channel), op, operand ? n[operations[op]] : ''))
+    const {name, shape, snapshot} = handlers.get(key)
+    const prior = state.get(name).initial
+    const n = shape(snapshot && prior ? [prior,key] : key)
+    if (n.channel !== name) throw Error('Changed channel')
+    return next.set(name, snapshot ? n : legacy(n, prior))
   }
 
   function project(state) {
-    const values = new Map(), route = new Map(), reads = []
-    for (const shape of new Set(handlers.values())) {
-      const n = shape(), name = n.channel, prior = state.get(name)
-      const [, stack, save] = channel(n)
-      const [length, ...suffix] = layout(7, [stack, prior.length, n.item?.length], 11)
-      const current = prior.slice(0, length)
-      if (save) route.set(name, prior)
-      for (const k of current) values.set(name + k, true)
-      for (const k of String.fromCharCode(...suffix).split('\0')) values.set(name + k, true)
-      values.set('\0'+name, current)
+    const values = new Map(), route = [], reads = []
+    for (const [name,n] of state) {
+      if (!name) continue
+      if (n.label !== undefined) route.push(n.label)
+      for (const k of n.dataKey) values.set(name + k, true)
+      if (n.tag) for (const k of n.tag.split('\0')) values.set(name + k, true)
+      values.set('\0'+name, n.dataKey)
     }
     // Track the actual inputs to binding and selection, including absent
     // signals. A cached child contributes its reads to its parent too.
@@ -98,7 +109,7 @@ export async function load(bundle, pause) {
       })
     }
     return { root:root(state.get('')), get, enabled:n => binding(n)[0], values, read, reads, fragments,
-      route:[...route.values()].join('|') }
+      route:route.join('|') }
   }
   return { initial, step, project }
 }

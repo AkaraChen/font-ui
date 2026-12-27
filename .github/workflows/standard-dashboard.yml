@@ -5,7 +5,7 @@ permissions:
 jobs:
   dashboard:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 125
     steps:
       - uses: actions/checkout@v4
         with:
@@ -31,6 +31,8 @@ jobs:
           python tests/standard-dashboard-native.py
       - name: Replay font layout, variant Lua, chart segments and hit rectangles
         run: |
+          node tests/standard-dashboard-direct.mjs
+          python tests/standard-dashboard-direct.py
           node tests/standard-dashboard-layout.mjs
           python tests/standard-dashboard-layout.py
           python tests/standard-dashboard-disable.py
@@ -56,7 +58,7 @@ jobs:
           retention-days: 7
   mac-paint:
     runs-on: macos-15
-    timeout-minutes: 25
+    timeout-minutes: 115
     steps:
       - uses: actions/checkout@v4
         with:

@@ -46,6 +46,7 @@ try {
   const a = rows.findIndex((r) => r.startsWith('cards/a+'))
   const b = rows.findIndex((r) => r.startsWith('cards/b+'))
   ;[rows[a], rows[b]] = [rows[b], rows[a]]
+  rows.push(await legacyToggle(page))
   const program = rows
     .join('\x1e')
     .replace('Window("n",90)', 'Window("n",17)')

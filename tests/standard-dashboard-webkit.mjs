@@ -13,7 +13,7 @@ assert.ok(url?.endsWith('/'))
 const dir = process.env.SHOTS || 'test-results/paint'
 mkdirSync(dir, { recursive: true })
 const browser = await webkit.launch({ executablePath: process.env.WK })
-const report = { version: browser.version(), fullPage: 'not assessed', captures: [] }
+const report = { version: browser.version(), fullPage: 'not assessed', captures: [], cardProgress: [] }
 async function open() {
   const page = await browser.newPage({ viewport: { width: 393, height: 852 }, deviceScaleFactor: 2 })
   page.setDefaultTimeout(300000)
@@ -43,6 +43,39 @@ async function capture(page, label) {
   report.captures.push(file)
   return png
 }
+// A Range can cause WebKit to shape the entire module again for every
+// byte. Apply the stall timeout to *progress*, not to the sum of those
+// reads. Keep the latest byte and module counts if a runner stalls.
+async function waitForCard(page) {
+  let position = -1
+  let lastSave = 0
+  for (;;) {
+    const handle = await page.waitForFunction(previous => {
+      if (seen.length || document.querySelector('.retry')) return { done: true }
+      const current = stages.at(-1)
+      const count = current?.[1].match(/(\d+) \/ \d+ modules/)
+      if (!count) return false
+      const bytes = current[1].match(/Reading record · (\d+) bytes/)
+      // The Latin reader doubles the prefix (64, 128, ... cells) and
+      // validates all earlier bytes again. Within the same module a new
+      // prefix is progress even while its byte count is below the old
+      // high-water mark. Use the actual audited Range, bounded at 4096.
+      const cells = bytes ? (probes.at(-1)?.cells || 0) : 0
+      const offset = (Number(count[1]) * 4097 + cells) * 4097 + Number(bytes?.[1] || 0)
+      return offset > previous && { offset, stage: [...current, cells] }
+    }, position)
+    const progress = await handle.jsonValue()
+    await handle.dispose()
+    if (progress.done) return
+    position = progress.offset
+    if (progress.stage[0] - lastSave >= 30000) {
+      lastSave = progress.stage[0]
+      report.cardProgress.push(progress.stage)
+      console.log('WebKit card', ...progress.stage)
+      writeFileSync(dir + '/webkit.json', JSON.stringify(report, null, 2))
+    }
+  }
+}
 try {
   const full = await open()
   await full.goto(url, { waitUntil: 'domcontentloaded' })
@@ -63,13 +96,34 @@ try {
   const page = await open()
   await page.route('**/app.txt*', route => route.fulfill({ contentType: 'text/plain', body: bundle.join('\x1e') }))
   await page.goto(url, { waitUntil: 'domcontentloaded' })
-  await page.waitForFunction(() => seen.length || !!document.querySelector('.retry'))
+  await waitForCard(page)
   report.initial = await check(page)
   assert.ok(await page.evaluate(() => seen[0]?.runs?.some(r => r.text === '$1,250.00')))
   const before = await capture(page, 'revenue')
   await page.context().setOffline(true)
+  // Unlike startup, callback layout is synchronous. The page cannot
+  // service progress queries during this read. Log actual Range offsets
+  // without changing their results and budget one measured card load.
+  report.clickBudget = Math.max(300000, Math.ceil(report.initial.screens[0][0]))
+  report.clickReads = []
+  page.on('console', message => {
+    if (!message.text().startsWith('Card offset ')) return
+    report.clickReads.push(message.text())
+    console.log(message.text())
+    writeFileSync(dir + '/webkit.json', JSON.stringify(report, null, 2))
+  })
+  await page.evaluate(() => {
+    const read = Range.prototype.getBoundingClientRect
+    const start = performance.now()
+    Range.prototype.getBoundingClientRect = function () {
+      const result = read.call(this)
+      if (this.startOffset % 32 === 0)
+        console.log('Card offset ' + this.startOffset + ' at ' + Math.round(performance.now() - start))
+      return result
+    }
+  })
   await page.mouse.click(100, 84)
-  await page.waitForFunction(() => seen.length > 1)
+  await page.waitForFunction(() => seen.length > 1, null, { timeout: report.clickBudget })
   report.clicked = await check(page)
   assert.ok(await page.evaluate(() => seen[1]?.runs?.some(r => r.text === '$1,111.11')))
   const after = await capture(page, 'revenue-clicked')

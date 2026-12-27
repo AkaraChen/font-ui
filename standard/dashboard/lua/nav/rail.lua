@@ -1,11 +1,14 @@
 local function Bar(w, content)
   return Column { wide=w, fill="panel", stretch=1, Column { slot=content } }
 end
-return function()
-  return Column {
-    Row { port="rail", stretch=1, above="720", hidden="rails", Bar("248","expanded"), Column {wide=1, stretch=1, fill="border"} },
-    Row { port="rail", stretch=1, above="720", visible="rails", slot="mini" },
-    Row { port="rail", stretch=1, below="720", visible="railm", slot="mini" },
-    Row { port="mini", stretch=1, Bar(56,"compact"), Column {wide=1, stretch=1, fill="border"} }
-  }
+
+local function Sidebar(width, mode)
+  local compact = tonumber(width) < 720
+  local icon = string.find(mode, "s", 1, true)
+  if compact and not string.find(mode, "m", 1, true) then return Column{} end
+  local bar = Bar("248", "expanded")
+  if compact or icon then bar = Bar(56, "compact") end
+  return Row { port="rail", stretch=1, bar, Column {wide=1, stretch=1, fill="border"} }
 end
+
+return View(Row { port="rail", active="call", Width(), State("rail") }, Sidebar)

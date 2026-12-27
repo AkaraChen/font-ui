@@ -50,11 +50,12 @@ for r in actual["probes"] + actual["queries"]:
     if "source" in r:
         # A word-segmenting engine needs the alternate cmap and a shorter
         # run. Verify each partial read, including the growth boundaries.
-        source, events = r["input"].split("\u0100")
+        sep = "\u01b4" if "args" in r else "\u0100"
+        source, events = r["input"].split(sep)
         encoded = "".join(chr(ord(c) + 512) if " " <= c <= "~" else c for c in source)
         size = 64
         while True:
-            partial = cell * size + encoded + "\u0100" + events + fuel * 256
+            partial = cell * size + encoded + sep + events + fuel * 256
             actual_cells = [
                 (g.cluster, p.x_advance / 16) for g, p in run(partial) if p.x_advance
             ]

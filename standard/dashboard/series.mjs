@@ -37,7 +37,20 @@ function indices(n, records, read, span) {
   return project(input)
 }
 
-export function prepare(model) {
+export function prepare(model, view) {
+  function resolve(node, width, record) {
+    if (!node.invoke) return node
+    return node.invoke(node.children.map(arg => {
+      if (arg.channel) return model.read('\0'+arg.channel) ?? ''
+      if (arg.source) return String(span(rows(arg.source), arg.column))
+      if (arg.viewport === 'available') return String(width)
+      if (arg.viewport) return String(view[arg.viewport])
+      if (arg.column) return record.children[columns([arg.column])[0]].letters
+      if (arg.letters !== undefined) return arg.letters
+      throw Error('Missing component input')
+    }))
+  }
+
   const sources = new Map()
   function rows(port, depth = 0) {
     if (depth > 20) throw Error('Circular data port')
@@ -47,7 +60,8 @@ export function prepare(model) {
       return cached.records
     }
     const start = model.reads.length
-    const records = model.get(port).flatMap((n) => {
+    const records = model.get(port).flatMap(node => {
+      const n = resolve(node)
       if (!n.source) return [n]
       const data = rows(n.source, depth + 1)
       if (!n.selectBy) return data
@@ -74,7 +88,8 @@ export function prepare(model) {
     const digits = Array.from(String(amount), (c) => cp(0xf200 + Number(c))).join('')
     return cp(...project(verb(n.summary) + digits))
   }
-  return function mount(node, parent, visible) {
+  return function mount(node, parent, visible, width) {
+    if (visible) node = resolve(node, width, node.record || parent)
     const record = node.record || parent
     const show = visible && model.enabled(node) &&
       (!node.selectBy || indices(node, [record], model.read, span).length)

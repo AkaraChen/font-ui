@@ -20,7 +20,15 @@ export function wire(source, events = '') {
     if (c < ' ' || c > '~') throw Error('Unsupported source character')
     return latin ? cp(c.charCodeAt(0) + 512) : c
   })
-  return body.join('') + '\u0100' + events + (latin ? pad.slice(0, 256) : pad)
+  const fuel = latin ? pad.slice(0, 256) : pad
+  if (!Array.isArray(events)) return body.join('') + '\u0100' + events + fuel
+  if (events.length > 8) throw Error('Too many arguments')
+  let args = '\u01b4'
+  for (const arg of events) {
+    args += '\u01b5'
+    for (const b of new TextEncoder().encode(arg)) args += cp(0x1e00+b)
+  }
+  return body.join('') + args + '\u01b6' + fuel
 }
 
 export const mount = document.querySelector('main')

@@ -7,7 +7,7 @@ const text = n => n.letters ?? n.children.map(c => c.label || text(c)).filter(Bo
 // A slot and its mounted children can have different responsive scopes.
 // Feed the resolved width back when the parent grants a flexible slot.
 export async function flow(model, view, focus, pause = () => {}) {
-  const mount = prepare(model)
+  const mount = prepare(model, view)
   const { fragments, reads, values } = model
   function scope(n, width, demand) {
     return layout(1, [view.width, width, n.minWidth, n.maxWidth, n.above, n.below,
@@ -36,7 +36,7 @@ export async function flow(model, view, focus, pause = () => {}) {
     const entries = []
     async function expand(c, parent, level) {
       if (level > 48) throw Error('Circular slot')
-      const ref = mount(c, parent, scope(c, basis)[0])
+      const ref = mount(c, parent, scope(c, basis)[0], basis)
       if (Array.isArray(ref)) {
         for (const child of ref) await expand(child, c.record || parent, level + 1)
       } else if (ref) entries.push(await open(ref, inner, request, depth + 1))

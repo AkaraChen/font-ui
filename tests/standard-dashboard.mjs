@@ -1,9 +1,10 @@
-import { instrument, audit, fonts, controls } from './standard-dashboard-audit.mjs'
+import { instrument, audit, legacyToggle, fonts, controls } from './standard-dashboard-audit.mjs'
 import { recovery } from './standard-dashboard-recovery.mjs'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
+import { observePageFont } from './standard-font-response.mjs'
 import { chromium } from 'playwright'
 import { PNG } from 'pngjs'
 
@@ -187,6 +188,11 @@ async function exercise(width, dpr) {
     }, value)
     await wait(name, 1, fail, start)
   }
+  // Follow the same versioned request as the boot script. Keep the CDP
+  // observer scoped to that exact URL, including its content version.
+  const fontPath = disk('index.html').toString().match(/\.\/Standard\.ttf\?v=[0-9a-f]{16}/)
+  assert.ok(fontPath, 'Missing versioned font request in built document')
+  const fontResponse = await observePageFont(page, new URL(fontPath[0], url).href, disk('Standard.ttf').length)
   await page.goto(url)
   await wait('initial')
   report.loading = await page.evaluate(() => window.loading)
@@ -206,7 +212,11 @@ async function exercise(width, dpr) {
     assert.ok(id)
     assert.equal(entry.start, 129)
     assert.equal(entry.end, 130)
-    assert.deepEqual(entry.marks, streams[id + ':' + entry.event], id)
+    if (entry.args) {
+      // Deferred calls have runtime arguments. native.json verifies each
+      // complete record against ot, independently of the initial strip.
+      assert.ok(entry.args.length && entry.marks.at(-1) === 0)
+    } else assert.deepEqual(entry.marks, streams[id + ':' + entry.event], id)
   }
   if (!mobile) {
     writeFileSync(dir + 'initial.json', JSON.stringify(traces, null, 2))
@@ -215,7 +225,7 @@ async function exercise(width, dpr) {
   for (const response of responses) {
     const file = response.url().slice(url.length).split('?')[0] || 'index.html'
     assert.ok(assets.includes(file), file)
-    const body = await response.body()
+    const body = file === 'Standard.ttf' ? await fontResponse() : await response.body()
     assert.equal(hash(body), hash(disk(file)), file)
     assert.equal(response.status(), 200)
     report.assets[file] = { bytes: body.length, sha256: hash(body), status: response.status() }
@@ -423,6 +433,7 @@ async function exercise(width, dpr) {
     const first = fragments[left]
     fragments[left] = fragments[right]
     fragments[right] = first
+    fragments.push(await legacyToggle(page))
     const altered = fragments
       .join('\x1e')
       .replace('Total Revenue', 'Net revenue')
