@@ -1720,7 +1720,7 @@ def utf8_cases():
         )
 
 
-UTF8_GAPS = {"239-full", "247-full"}
+UTF8_GAPS = {"247-full"}
 for case in utf8_cases():
     destination = OPEN_RANGES if case[2] in UTF8_GAPS else RANGES
     destination.append(case)
