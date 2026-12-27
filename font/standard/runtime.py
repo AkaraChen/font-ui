@@ -1579,6 +1579,30 @@ def runtime(m):
     for kind in ["Row", "Column"]:
         r(["body", "table", ENV, INTEGERS, kind], ["new", kind, 3, "nil", "got"])
     r(["call", COUNT[2], PTR, KEY, "Action"], ["read", 3, "handler", 3, 4])
+    # The key may be an interned identifier from pairs, a computed
+    # string, or an external field. Recover the exact spelling on the
+    # private text bus. The register is drained before handler lookup.
+    key_text, next_key_byte = register("text", [*BYTES, "close"])
+    key_bytes = {b: k for b, k in zip(BYTES, SINGLE, strict=True) if k in KEY}
+    r(
+        ["call", COUNT[2], PTR, PTR, "Action"],
+        [(3, target), "call", COUNT[1], 4, "type", "actionType", "?", 4],
+        after=get_target,
+    )
+    r(["done", "kind.string", "actionType", PTR, PTR], ["actionString", 4, 5])
+    r(["call", COUNT[2], PTR, STRING, "Action"], ["actionString", 3, 4])
+    r(
+        ["actionString", PTR, [*STRING, *PTR]],
+        [(2, target), "print", 3, key_text["close"], "actionByte", "?"],
+        after=get_target,
+    )
+    r(["actionByte"], ["actionStart", "?"], after=next_key_byte)
+    r(["actionStart", list(key_bytes)], ["actionEnd", "?", (2, key_bytes)], after=next_key_byte)
+    r(
+        ["actionEnd", "close", KEY, PTR],
+        ["call", COUNT[2], "?", 3, "Action", (4, target)],
+        after=get_target,
+    )
     actions = bank("action", len(KEY))
     m.hide(actions)
     # Event handlers are roots for the lifetime of the frame. Use the

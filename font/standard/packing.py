@@ -45,7 +45,7 @@ class PackedAssembler(Assembler):
 
     def change(self, mapping, **opts):
         index = super().change(mapping, **opts)
-        if not opts and len(mapping) <= 256:
+        if not opts and len(mapping) <= 512:
             self.candidates[index] = mapping
         return index
 
@@ -81,9 +81,7 @@ class PackedAssembler(Assembler):
         for i in sorted(self.used - self.unsafe - set(self.passes)):
             mapping = self.candidates[i]
             for group, members in groups:
-                if len(group) + len(mapping) <= 512 and group.keys().isdisjoint(
-                    mapping
-                ):
+                if len(group) + len(mapping) <= 1024 and group.keys().isdisjoint(mapping):
                     group.update(mapping)
                     members.append(i)
                     break

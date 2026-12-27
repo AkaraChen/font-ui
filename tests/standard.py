@@ -117,7 +117,32 @@ def direct_inputs():
     echo = b'return function(v) assert(#v==256 and v:byte(1)==0 and v:byte(256)==255) return Text("ok") end'
     binary = b'return function(v) assert(v==string.char(0,10,1,255,13)) return Text("ok") end'
     data = b"""") end error("not code") -- : /|;.+,""" + b"'"
+    # No generated Lua assignments. Each closure reads the fields directly.
+    module = b"""
+local loads=0
+package.preload["ui.tabs"]=function()
+  loads=loads+1
+  local page=""
+  return {set=function(s) page=s end, get=function() return page end}
+end
+return function(k,v)
+  local a=require(k)
+  a.set(v)
+  local b=require(k)
+  assert(loads==1 and a==b)
+  return Text(b.get())
+end"""
+    selection = b"""
+return function(prior,key)
+  local i=string.find(prior,key,1,true)
+  if i then return Text(prior:sub(1,i-1)..prior:sub(i+1)) end
+  return Text(key..prior)
+end"""
     cases = [
+        (module, [b"ui.tabs", b"chosen"], b"chosen"),
+        (selection, [b"acbd", b"b"], b"acd"),
+        (selection, [b"ac", b"d"], b"dac"),
+        (b"return function(s) return Text(tostring(utf8.len(s))) end", ["中文".encode()], b"2"),
         (one, [], b"none"),
         (one, [b""], b""),
         (one, [b"007"], b"007"),
@@ -145,6 +170,106 @@ def direct_inputs():
     for record in ("\u01b4\u01b5", "\u01b4" + "\u01b5" * 9 + "\u01b6"):
         bad = shape(one + (record + "\u01b0" * 8192).encode())
         assert not bad["complete"] and not bad["output"]
+
+
+def action_keys():
+    """Single alphanumeric bytes have the same identity in every string representation."""
+
+    def case(name, src, keys, want):
+        raw = src.encode()
+        result = shape(wire(raw, keys, 16384), lua_bytes=len(raw))
+        dump(
+            "action-" + name + ".json",
+            dict(result, source=src, events=keys, padding=16384, expected=want),
+        )
+        if want is None:
+            assert not result["output"] and not result["complete"], name
+        else:
+            assert result["complete"] and result["output"] == [
+                3,
+                0,
+                20,
+                15,
+                *want.encode(),
+                12,
+                0,
+            ], (name, result["status"], result["output"])
+        return result
+
+    # Keep both declaration orders. A field's interned ID and the order
+    # returned by pairs must have no influence on the registered handler.
+    for i, fields in enumerate(
+        ('a="1",B="2"', 'B="2",a="1"', '["a"]="1",["B"]="2"', '["B"]="2",a="1"')
+    ):
+        src = (
+            """local t = {"""
+            + fields
+            + """}
+local log = ""
+for k,v in pairs(t) do
+  assert(type(k)=="string" and #k==1)
+  local key=Action(k, function() log=log..v end)
+  assert(key==k)
+end
+return function() return Text(log) end"""
+        )
+        for events, want in [("BaB", "212"), ("aBa", "121")]:
+            result = case(f"fields-{i}-{events}", src, events, want)
+            assert result["assertions_passed"] == 4
+    for i, (expr, events, want) in enumerate(
+        (
+            ('"Z"..""', "Z", "1"),
+            ('string.format("%s","Z")', "Z", "1"),
+            ('string.rep("Z",1)', "Z", "1"),
+            ("string.char(90)", "Z", "1"),
+            ("tostring(7)", "7", "1"),
+            ('"Z".."z"', "Z", None),
+            ('"Z\\0"', "Z", None),
+            ('""', "Z", None),
+            ("7", "7", None),
+        )
+    ):
+        case(
+            f"string-{i}",
+            'local s="0" Action('
+            + expr
+            + ',function()s="1"end) return function()return Text(s)end',
+            events,
+            want,
+        )
+    # Read a computed key through a dynamic function, and ensure the
+    # lexical handler remains reachable across heap collection.
+    case(
+        "loaded",
+        """local make=assert(load("return {a=1}"))
+local s=0
+for k,v in pairs(make()) do Action(k,function()s=v end) end
+return function()return Text(tostring(s))end""",
+        "a",
+        "1",
+    )
+    case(
+        "collected",
+        """local s=""
+for k,p in pairs({e="E",r="R"})do
+  Action(k,function()collectgarbage() s=s..p end)
+end
+collectgarbage()
+return function()return Text(s)end""",
+        "eer",
+        "EER",
+    )
+    # Passing a byte via the data port registers a handler but never
+    # dispatches an event. The canonical returned key still prints.
+    src = b'return function(k) local x=Action(k,function()end)assert(x=="a") return Text(x) end'
+    data = shape(direct(src, [b"a"], 16384))
+    assert (
+        data["complete"]
+        and data["output"] == [3, 0, 20, 15, 97, 12, 0]
+        and data["assertions_passed"] == 1
+    )
+    wrong = 'local n=0 for k in pairs({M=true}) do Action(k,function()n=n+1 end) end return function()assert(n==0) return Text("wrong")end'
+    assert case("wrong", wrong, "M", None)["assertions_failed"] == 1
 
 
 def label_limits():
@@ -487,6 +612,7 @@ return function() return Text(tostring(n)) end""",
     assert cases[-1]["trace"] == ["compare.equal.false", "if0.false.else"] * 4
     dump("cases.json", cases)
     direct_inputs()
+    action_keys()
     label_limits()
 
     # No separator, fuel, flags, source changes or prior tokenization here.
