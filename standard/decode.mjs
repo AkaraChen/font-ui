@@ -4,7 +4,7 @@
 const cp = String.fromCharCode
 const more = Symbol('more')
 
-export function decode(stream, property) {
+export function decode(stream, property, raw = false) {
   let i = 0
   function read() {
     if (i === stream.length) throw more
@@ -38,11 +38,14 @@ export function decode(stream, property) {
         }
         break
       case 3: {
-        const base = 0xe000 + 128 * read()
-        node.base = base
+        node.style = read()
         node.leading = read()
         node.baseline = read()
-        node.letters = [...string()].map(c => cp(base + c.charCodeAt(0)))
+        node.letters = [...string()]
+        if (!raw) {
+          node.base = 0xe000 + 128 * node.style
+          node.letters = node.letters.map(c => cp(node.base + c.charCodeAt(0)))
+        }
         break
       }
       case 4:

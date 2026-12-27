@@ -1,6 +1,21 @@
 """Decode only the position wire format and check every shaped offset."""
 
 
+def display_address(family, u, v):
+    """Independent address oracle using the pre-composition cmap."""
+    if family <= 10:
+        return 0xF4000 + 256 * (family - 1) + 0x3000 * (u // 7 + 2 * (v // 7)) + 11 * (u % 7) + v % 7
+    if 32 <= family < 41:
+        return 0xE000 + 128 * (family - 32) + u
+    if 3936 < family <= 3946:
+        return 0xF6000 + 16 * (family - 3936) + u
+    if family == 233:
+        return 0xE920 + v
+    if family == 4064:
+        return 0xFE000 + 64 * v + u
+    return family * 256 + u
+
+
 def positions(font, display, shaped):
     block = frac = col = row = 0
     for g, p in shaped:
@@ -22,6 +37,11 @@ def positions(font, display, shaped):
             y = (58 - block // 8 * 1024 - row - (value - 0xF600)) * 16 - frac // 16 * 4
         else:
             assert (p.x_offset, p.y_offset) == (x, y)
+            if value >= 0x100000:
+                a, b = map(ord, display[g.cluster + 1 : g.cluster + 3])
+                assert 0xEA00 <= a < 0xEE00 and 0xEA00 <= b < 0xEE00
+                assert g.codepoint != font.get_nominal_glyph(value)
+                value = display_address(value - 0x100000, a - 0xEA00, b - 0xEA00)
             assert g.codepoint == font.get_nominal_glyph(value)
             yield g, value, x / 16, 50 - y / 16
             block = frac = col = row = 0

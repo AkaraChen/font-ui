@@ -203,7 +203,10 @@ async function exercise(width, dpr) {
   assert.equal(report.fonts[0].familyName, 'Standard Lua UI')
   const traces = await page.evaluate(() => probes)
   assert.equal(traces.filter(t => !t.event).length, modules.size + 1)
+  const budget = await page.evaluate(() => widths.get('\ue815'))
+  assert.ok(Number.isInteger(budget) && budget > 0 && budget <= 16)
   for (const entry of traces) {
+    assert.equal(entry.fuel, entry === traces[0] ? 2048 : budget * 1024)
     const id = entry.source === disk('loading.lua').toString() ? 'loading' :
       [...modules].find(([, v]) => v === entry.source)?.[0]
     assert.ok(id)
@@ -474,7 +477,7 @@ async function exercise(width, dpr) {
       }
       return [...new Set(keys.map(k => k.codePointAt(0) - 0xf9100).filter(i => i > 0))]
     })
-    for (let i = 1; i <= 20; i++) assert.ok(ports.includes(i), 'missing layout port ' + i)
+    for (let i = 1; i <= 27; i++) assert.ok(ports.includes(i), 'missing layout port ' + i)
     const data = await page.evaluate(() => ({
       queries: Object.fromEntries(queries),
       widths: Object.fromEntries(widths)

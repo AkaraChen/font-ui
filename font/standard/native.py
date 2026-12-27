@@ -7,6 +7,12 @@ def native(a, out, add):
     a.cmap[0x1B2] = "cell"
     a.cmap[0xE811] = "cell"
     a.cmap[0xE813] = "fuel"
+    a.cmap[0x1B3] = a.cmap[0xE814] = "pairCell"
+    # Advertise the input budget in Ki characters via hmtx. The long
+    # execution batches need a larger buffer for the shaper's work limit.
+    # This aliases an existing metric and costs no additional glyph.
+    a.cmap[0xE815] = "magnitude16" if a.execution else "magnitude2"
+    a.change({"pairCell": ["weight", "cell"]}, repeat=1)
     symbols = [*out, "complete", "halt"]
     retire = a.change(dict.fromkeys(symbols, "retired"))
     # Factor 130 distinct results into 9 + 16 shared SingleSubst
@@ -32,6 +38,9 @@ def native(a, out, add):
     for value in [0, *map(ord, KEYS)]:
         a.cmap[0xF9200 + value] = add("hit." + str(value))
     positioning(a, add)
+    from assembly import assembly
+
+    assembly(a)
 
 
 def positioning(a, add):
@@ -88,27 +97,29 @@ def positioning(a, add):
     # A chained SinglePos cancels the natural advance only immediately
     # after a Y mark. Ordinary runs still expose hmtx. No duplicate outlines.
     letters = sorted((g for g in a.colors if a.metrics[g]), key=a.gid)
-    cover = a.cover(letters)
-    back = a.cover(y)
-    single = (
-        words(
-            2,
-            8 + 2 * len(letters),
-            4,
-            len(letters),
-            *(-a.metrics[g] & 65535 for g in letters),
-        )
-        + cover
-    )
-    cancel = len(tables)
-    tables.append(words(1, 0, 1, 8) + single)
-    chain = words(3, 1, 18, 1, 18 + len(back), 0, 1, 0, cancel) + back + cover
-    tables.append(words(8, 0, 1, 8) + chain)
+    features = list(range(len(tables)))
+
+    def adjust(prefix, glyphs, advances, repeat=1):
+        cover = a.cover(glyphs)
+        back = a.cover(prefix)
+        single = words(2, 8 + 2 * len(glyphs), 4, len(glyphs), *advances) + cover
+        index = len(tables)
+        tables.append(words(1, 0, 1, 8) + single)
+        offset = 14 + 4 * repeat
+        chain = words(3, 1, offset, 1, offset + len(back), 0, repeat)
+        chain += words(0, index) * repeat + back + cover
+        features.append(len(tables))
+        tables.append(words(8, 0, 1, 8) + chain)
+
+    adjust(y, letters, [-a.metrics[g] & 65535 for g in letters])
+    # Each second cell gets 128 times its original advance plus a guard
+    # of 2px. A valid pair starts at 131px, clear of the 130px sentinel.
+    # Split the adjustment into 16 signed 16-bit steps.
+    cells = bank("cell.width", 130)
+    adjust(["weight"], cells, [127 * (i + 1) + 2 for i in range(len(cells))], 16)
 
     script = words(1) + b"DFLT" + words(8, 4, 0, 0, 0xFFFF, 1, 0)
-    feature = (
-        words(1) + b"kern" + words(8, 0, len(tables) - 1, *range(cancel), cancel + 1)
-    )
+    feature = words(1) + b"kern" + words(8, 0, len(features), *features)
     a.gpos = DefaultTable("GPOS")
     a.gpos.data = (
         words(1, 0, 10, 10 + len(script), 10 + len(script) + len(feature))

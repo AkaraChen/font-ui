@@ -11,6 +11,7 @@ if TYPE_CHECKING:
 
     def inputs() -> tuple[int, ...]: ...
     def read() -> int: ...
+    def chords() -> None: ...
     def half(value: int) -> int: ...
     def emit(*values: int) -> None: ...
 
@@ -326,16 +327,16 @@ def surface():
         r = 16
     if r > 0:
         if w > r + r:
-            emit(r, 0, w - r - r, h, page, 0)
+            emit(r, 0, w - r - r, h, ink, 0)
         if h > r + r:
-            emit(0, r, r + 1, h - r - r, page, 0)
-            emit(w - r - 1, r, r + 1, h - r - r, page, 0)
+            emit(0, r, r + 1, h - r - r, ink, 0)
+            emit(w - r - 1, r, r + 1, h - r - r, ink, 0)
         emit(0, 0, 0, 0, page, 159 + r)
         emit(w, 0, 0, 0, page, 175 + r)
         emit(0, h, 0, 0, page, 143 + r)
         emit(w, h, 0, 0, page, 127 + r)
     else:
-        emit(0, 0, w, h, page, 0)
+        emit(0, 0, w, h, ink, 0)
 
 
 def tiles():
@@ -345,11 +346,6 @@ def tiles():
     limit = 64
     if density > 3072:
         limit = 16
-    anchor = 48
-    stride = 11
-    if axis:
-        anchor = 96
-        stride = 1
     if axis == 2:
         far = 0
     at = 0
@@ -357,14 +353,10 @@ def tiles():
     index = 6
     if limit == 16:
         index = 4
-    if axis == 0:
-        index = 66
-        if limit == 16:
-            index = 44
     if span > limit:
         count, tail = divmod(span - 2, limit - 1)
         at = span - 2 - tail
-        emit(0, 0, index, count, limit - 1)
+        emit(0, index, count, limit - 1)
     while at < span:
         room = span - at
         if far:
@@ -373,15 +365,15 @@ def tiles():
                     room = room - 1
         while size > room:
             size = half(size)
-            index = index - stride
-        page = 0
+            index = index - 1
+        key = index
         pos = at
         if far:
             if at:
                 if at + size == span:
                     pos = span
-                    page = anchor
-        emit(pos, page, index, 1, 0)
+                    key = key + 7
+        emit(pos, key, 1, 0)
         at = at + size
         if at < span:
             at = at - 1
@@ -424,9 +416,9 @@ def bands():
             count, tail = divmod(width - limit - 1, best)
             count = count + 1
         if size == 64:
-            emit(x, 233, 32, 1, count, size)
+            emit(x, 233, size, count, size)
         else:
-            emit(x, 4064, size, 64, count, size)
+            emit(x, 4064, size, count, size)
         if width > limit:
             x = width - limit - 1 - tail + size
             width = width - x
@@ -599,57 +591,70 @@ def trace():
         emit(0)
         last = a
         x = left
-        while x < right:
-            from_y = a
-            to_y = b
-            start = u
-            end = v
-            t = x + 1 - left
-            bits = 5
-            while bits:
-                if t == span:
-                    bits = 0
-                else:
-                    mid = half(from_y + to_y + half(half(start - end)) + 1)
-                    d = to_y - from_y
-                    slope = half(half(d + d + d - half(start + end)))
-                    t = t + t
-                    if t > span:
-                        from_y = mid
-                        start = slope
-                        end = half(end)
-                        t = t - span
-                    else:
-                        to_y = mid
-                        start = half(start)
-                        end = slope
-                    bits = bits - 1
-            if t + t < span:
-                to_y = from_y
-            rise = to_y - last
-            index = 204 + rise
-            if rise > 16:
-                rise = half(half(rise + 2))
-                index = 216 + rise
-                rise = rise + rise
-                rise = rise + rise
-            if rise < -16:
-                rise = half(half(rise + 2))
-                index = 192 + rise
-                rise = rise + rise
-                rise = rise + rise
-            depth = last
-            if rise < 0:
-                depth = last + rise
-            emit(x + x, -last, half(half(depth)), index)
-            last = last + rise
-            x = x + 1
+        chords()
+
+
+def chord():
+    rise = to_y - last
+    index = 204 + rise
+    if rise > 16:
+        rise = half(half(rise + 2))
+        index = 216 + rise
+        rise = rise + rise
+        rise = rise + rise
+    if rise < -16:
+        rise = half(half(rise + 2))
+        index = 192 + rise
+        rise = rise + rise
+        rise = rise + rise
+    depth = last
+    if rise < 0:
+        depth = last + rise
+    emit(x + x, -last, half(half(depth)), index)
+    last = last + rise
+    x = x + 1
+
+
+def chord_schedule():
+    """Unroll just the topology of five bisections, not any samples.
+
+    A short packet has 0..8 pitches. Walk the binary tree in order and
+    reuse shared ancestors. Even the endpoint heights, tangents and the
+    choice of schedule remain runtime operands in the font.
+    """
+    import inspect
+    from textwrap import dedent, indent
+
+    step = dedent(inspect.getsource(chord).split("\n", 1)[1])
+
+    def walk(points, lo, hi, a, b, u, v, level):
+        if not points:
+            return
+        if len(points) == 1 and points[0] == hi:
+            yield f"to_y = {b}"
+            yield step
+            return
+        mid = (lo + hi) // 2
+        y = f"mid{level}" if level else "mid"
+        slope = f"slope{level}" if level else "slope"
+        yield f"{y} = half({a} + {b} + half(half({u} - {v})) + 1)"
+        if points[0] < mid or any(mid < i < hi for i in points):
+            yield f"delta = {b} - {a}"
+            yield f"{slope} = half(half(delta + delta + delta - half({u} + {v})))"
+        yield from walk([i for i in points if i <= mid], lo, mid, a, y, f"half({u})", slope, level + 1)
+        yield from walk([i for i in points if i > mid], mid, hi, y, b, slope, f"half({v})", level + 1)
+
+    for size in range(1, 9):
+        points = [(64 * i + size) // (2 * size) for i in range(1, size + 1)]
+        code = walk(points, 0, 32, "a", "b", "u", "v", 0)
+        yield f"if span == {size}:"
+        yield indent("\n".join(code), "    ")
 
 
 def chart():
     width, height, guides, ink, count = inputs()
     width = half(width) + half(width)
-    emit(width, 3903 + ink)
+    emit(width)
     d = guides - 1
     if d < 1:
         d = 1
@@ -657,25 +662,31 @@ def chart():
     y = 0
     phase = 0
     while guides:
-        emit(y)
+        emit(1, ink, y)
         y = y + step
         phase = phase + rem
         if phase >= d:
             y = y + 1
             phase = phase - d
         guides = guides - 1
+    # Ordered tape of (operation, reference, operand). The curve
+    # packets are shared by the underlay and the overprint.
     i = count
     while i:
         i = i - 1
-        emit(i)
+        # For each contour point, expand a vertical vector first,
+        # then place the silhouette at the quarter-pixel origin.
+        emit(2, i, 2, 4, 2, 0, 5, 0, 0)
+    emit(3, 0, 0)
+    i = count
+    while i:
+        i = i - 1
+        emit(2, i, 1, 5, 1, 0)
     while count:
         fill, stroke = inputs()
         f = fill + fill
         s = stroke + stroke
-        body = f + f
-        body = body + body
-        body = body + body
-        emit(3840 + f + f, 3842 + s + s, 3936, body)
+        emit(3840 + f + f, 3842 + s + s, 3936 + fill)
         count = count - 1
 
 
@@ -726,3 +737,129 @@ def binding():
 
 
 PORTS.update({19: hit, 20: binding})
+
+
+def mount():
+    # A missing row is distinct from the unit column (zero).
+    show, slot, bound, column, inherit, ink, tint, label = inputs()
+    series, ticks, summary, source = inputs()
+    if show:
+        if slot:
+            emit(1)
+        else:
+            if bound:
+                if inherit:
+                    ink = tint
+                if source == 0:
+                    if column > 0:
+                        emit(2, column - 1)
+                        show = 0
+            if show:
+                # The destination is a port, a cell, or a box with a
+                # child projection. Projected cells keep their own ink.
+                kind = 0
+                field = 0
+                if source:
+                    kind = 1
+                if summary:
+                    kind = 2
+                if ticks:
+                    kind = 3
+                    field = column - 1
+                if series:
+                    kind = 4
+                if label:
+                    kind = 5
+                    field = label - 1
+                emit(3, kind, field, ink)
+
+
+def join_rows():
+    # Outer order, template multiplicity and row identity.
+    children, count = inputs()
+    i = 0
+    while i < count:
+        j = 0
+        while j < children:
+            emit(j, i)
+            j = j + 1
+        i = i + 1
+
+
+def columns():
+    count = read()
+    while count:
+        emit(read() - 1)
+        count = count - 1
+
+
+def visit():
+    # Local drawing and child traversal share one ordered list. Negative
+    # values are sinks; nonnegative values are references into the frame.
+    ink, shadow, outline, ring, icon, key, chart, line, count = inputs()
+    if ink + shadow + outline + ring + icon:
+        emit(-1)
+    if key:
+        emit(-2)
+    if chart:
+        emit(-3)
+    if line:
+        emit(-4)
+    i = 0
+    while i < count:
+        emit(i)
+        i = i + 1
+
+
+def pen():
+    # Measured 1/16-pixel advances. Carry between fractional and whole
+    # parts to support lines wider than 512 pixels.
+    style, count = inputs()
+    emit(32 + style)
+    x = 0
+    frac = 0
+    while count:
+        emit(x, frac)
+        x = x + read()
+        frac = frac + read()
+        if frac >= 16:
+            frac = frac - 16
+            x = x + 1
+        count = count - 1
+
+
+def windows():
+    # Each descriptor is a repetition count, mode and six pairs of
+    # (vector, index) selecting all fields of a subdivision packet.
+    count, mode = inputs()
+    last = count - 1
+    if last:
+        if last == 1:
+            emit(1, mode, 0, 0, 0, 1, 1, 0, 1, 1, 1, 0, 1, 1)
+        else:
+            if last > 1:
+                emit(1, mode, 0, 0, 0, 1, 1, 0, 1, 1, 1, 0, 1, 2)
+                if last > 2:
+                    emit(last - 2, mode, 0, 1, 0, 2, 1, 1, 1, 2, 1, 0, 1, 3)
+                emit(1, mode, 0, last - 1, 0, last, 1, last - 1, 1, last, 1, last - 2, 1, last)
+
+
+def channel():
+    push, pop, choose, toggle, all = inputs()
+    if push:
+        emit(0, 1, 1, 1)
+    else:
+        if pop:
+            emit(1, 1, 0, 0)
+        else:
+            if choose:
+                emit(2, 0, 0, 1)
+            else:
+                if toggle:
+                    emit(3, 0, 0, 1)
+                else:
+                    if all:
+                        emit(4, 0, 0, 1)
+
+
+PORTS.update({21: mount, 22: join_rows, 23: columns, 24: visit, 25: pen, 26: windows, 27: channel})

@@ -27,7 +27,7 @@ evidence = []
 latin = 0
 for r in actual["probes"] + actual["queries"]:
     cell, fuel = ("\u01b2", "\u01b0") if "source" in r else ("\ue811", "\ue813")
-    text = cell * r["cells"] + r["input"] + fuel * r["fuel"]
+    text = r["prefix"] + r["input"] + fuel * r["fuel"]
     if text in seen:
         continue
     seen.add(text)
@@ -40,6 +40,11 @@ for r in actual["probes"] + actual["queries"]:
         continue
     assert r["start"] == 129 and r["end"] == 130
     widths = [129, *(1 + v for v in r["marks"]), 130]
+    packed = [(i, w if r["prefix"][i] == cell else 128 * w + 2) for i, w in enumerate(widths)]
+    assert result == packed, r["input"]
+    # Also verify the legacy single-byte readout with identical payload.
+    plain = cell * r["cells"] + r["input"] + fuel * r["fuel"]
+    result = [(g.cluster, p.x_advance / 16) for g, p in run(plain) if p.x_advance]
     assert result == list(enumerate(widths)), r["input"]
     evidence.append({"input": sha(text.encode()), "clusters": result})
     if "source" in r:

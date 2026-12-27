@@ -14,6 +14,7 @@ def typeset(a, out):
     import layout
 
     programs = {"empty": ""}
+    blocks = {}
 
     def macro(body, name=None):
         if not body and not name:
@@ -25,12 +26,22 @@ def typeset(a, out):
             while any(k in {"ge", "pos", "nz"} for k in body[cut - 2 : cut]):
                 cut += 1
             body = body[:cut] + [macro(body[cut:])]
+        if not name and tuple(body) in blocks:
+            return blocks[tuple(body)]
         key = name or f"block{len(programs)}"
+        if not name:
+            blocks[tuple(body)] = key
         programs[key] = " ".join(body)
         return key
 
     def kernel(fn):
-        tree = ast.parse(inspect.getsource(fn)).body[0]
+        source = inspect.getsource(fn)
+        if fn is layout.trace:
+            from textwrap import indent
+
+            steps = indent("\n".join(layout.chord_schedule()), " " * 8)
+            source = source.replace("        chords()", steps)
+        tree = ast.parse(source).body[0]
         names = {
             node.id
             for node in ast.walk(tree)
