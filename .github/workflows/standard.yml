@@ -36,6 +36,7 @@ jobs:
           echo "da07b543872dc0bb2ff12aabd0c248578d78df3eb6b67efdc537a46d455c7f31  dist/tests.tar.gz" | sha256sum --check
           mkdir -p dist/complete/suite
           tar xf dist/tests.tar.gz --strip-components=1 -C dist/complete/suite
+          python tests/standard_coverage.py --plan
           python tests/standard.py
           python tests/standard_chunks.py --workers 4
           python tests/standard_coverage.py --workers 4

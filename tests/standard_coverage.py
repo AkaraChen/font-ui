@@ -10,7 +10,7 @@ from collections import Counter
 from concurrent.futures import ProcessPoolExecutor, as_completed
 
 import uharfbuzz as hb
-from standard_chunks import FILES, REJECTED, RETURNED, VALID, excerpt
+from standard_chunks import FILES, REJECTED, RETURNED, VALID, cases_by_name, excerpt
 
 from standard import FONT, ROOT, dump, sha, shape, wire
 
@@ -2407,77 +2407,7 @@ def run_probe(case):
     return name, origin, d, count, topic
 
 
-def observe(workers=1):
-    reviewed = json.loads((ROOT / "chunks.json").read_text())
-    assert reviewed["font_sha256"] == sha(FONT)
-    rows = []
-
-    def record(name, origin, d, count, topic):
-        syntax = d.get("syntax", "unknown")
-        status = d["status"]
-        negative = origin["category"] == "reject"
-        if syntax == VALID:
-            grammar = "failed" if negative else "passed"
-        elif status == REJECTED:
-            grammar = (
-                "passed" if negative and syntax in origin.get("diagnostics", [syntax]) else "failed"
-            )
-        else:
-            grammar = "unsupported"
-        verdicts = {"syntax-reject" if negative else "syntax-accept": grammar}
-        syntax_only = origin["category"] == "syntax"
-        if not negative and not syntax_only:
-            complete = (
-                status == RETURNED
-                and d.get("assertions_passed") == count
-                and not d.get("assertions_failed")
-            )
-            if status in ("assertion-failed", "runtime-error", REJECTED) or (
-                status == RETURNED and not complete
-            ):
-                result = "failed"
-            elif not complete or grammar != "passed":
-                result = "unsupported"
-            else:
-                result = "passed"
-            verdicts[origin["category"]] = result
-        rows.append(
-            {
-                "name": name,
-                "topic": topic,
-                "origin": origin,
-                "expected": {
-                    "syntax": "reject" if negative else "accept",
-                    "status": None if syntax_only else REJECTED if negative else RETURNED,
-                    "assertions": count,
-                },
-                "observed": {
-                    k: d.get(k)
-                    for k in (
-                        "input_sha256",
-                        "source_sha256",
-                        "fuel",
-                        "budget_failures",
-                        "syntax",
-                        "status",
-                        "error",
-                        "assertions_passed",
-                        "assertions_failed",
-                        "next",
-                        "trace",
-                        "stdout_hex",
-                    )
-                },
-                "glyphs": f"chunks/{name}.json",
-                "verdicts": verdicts,
-            }
-        )
-
-    for row in reviewed["records"]:
-        origin = row["official"]
-        if origin:
-            record(row["name"], origin, row, row["expected"]["assertions"], origin["file"])
-
+def additional_cases():
     pending = []
 
     def probe(file, key, origin, src, count, topic):
@@ -2710,6 +2640,145 @@ def observe(workers=1):
             0,
             topic,
         )
+    return pending
+
+
+AXES = ("syntax-accept", "syntax-reject", "language", "library")
+
+
+def planned_axes(origin):
+    topic = origin["category"]
+    if topic == "reject":
+        return ["syntax-reject"]
+    if topic == "syntax":
+        return ["syntax-accept"]
+    assert topic in ("language", "library"), topic
+    return ["syntax-accept", topic]
+
+
+def counts(rows, awaiting):
+    """Unrun means no completed observation at this checkpoint."""
+    by_axis = {axis: Counter() for axis in AXES}
+    for record in rows:
+        assert set(record["verdicts"]) == set(planned_axes(record["origin"]))
+        for axis, verdict in record["verdicts"].items():
+            by_axis[axis][verdict] += 1
+    for case in awaiting.values():
+        for axis in planned_axes(case["origin"]):
+            by_axis[axis]["unrun"] += 1
+    return {
+        axis: {
+            "total": sum(c.values()),
+            **{k: c[k] for k in ("passed", "failed", "unsupported", "unrun")},
+        }
+        for axis, c in by_axis.items()
+    }
+
+
+def plan():
+    """Index the reviewed inputs before shaping, including any late scheduled cases."""
+    cases = {}
+
+    def add(name, origin, data, count, topic):
+        assert name not in cases, ("duplicate official case name", name)
+        cases[name] = {
+            "origin": origin,
+            "axes": planned_axes(origin),
+            "topic": topic,
+            "bytes": len(data),
+            "source_sha256": sha(data),
+            "assertions": count,
+        }
+
+    for name, run in cases_by_name().items():
+        origin = run.keywords.get("origin")
+        if origin is not None:
+            _, data, count, *_ = run.args
+            add(name, origin, data, count, origin["file"])
+    for case in additional_cases():
+        add(*case)
+    return {
+        "version": "Lua 5.5.1",
+        "font_sha256": sha(FONT),
+        "suite_complete": False,
+        "planned": len(cases),
+        "totals": counts([], cases),
+        "awaiting": cases,
+    }
+
+
+def observe(workers=1):
+    reviewed = json.loads((ROOT / "chunks.json").read_text())
+    assert reviewed["font_sha256"] == sha(FONT)
+    rows = []
+
+    def record(name, origin, d, count, topic):
+        syntax = d.get("syntax", "unknown")
+        status = d["status"]
+        negative = origin["category"] == "reject"
+        if syntax == VALID:
+            grammar = "failed" if negative else "passed"
+        elif status == REJECTED:
+            grammar = (
+                "passed" if negative and syntax in origin.get("diagnostics", [syntax]) else "failed"
+            )
+        else:
+            grammar = "unsupported"
+        verdicts = {"syntax-reject" if negative else "syntax-accept": grammar}
+        syntax_only = origin["category"] == "syntax"
+        if not negative and not syntax_only:
+            complete = (
+                status == RETURNED
+                and d.get("assertions_passed") == count
+                and not d.get("assertions_failed")
+            )
+            if status in ("assertion-failed", "runtime-error", REJECTED) or (
+                status == RETURNED and not complete
+            ):
+                result = "failed"
+            elif not complete or grammar != "passed":
+                result = "unsupported"
+            else:
+                result = "passed"
+            verdicts[origin["category"]] = result
+        rows.append(
+            {
+                "name": name,
+                "topic": topic,
+                "origin": origin,
+                "expected": {
+                    "syntax": "reject" if negative else "accept",
+                    "status": None if syntax_only else REJECTED if negative else RETURNED,
+                    "assertions": count,
+                },
+                "observed": {
+                    k: d.get(k)
+                    for k in (
+                        "input_sha256",
+                        "source_sha256",
+                        "fuel",
+                        "budget_failures",
+                        "syntax",
+                        "status",
+                        "error",
+                        "assertions_passed",
+                        "assertions_failed",
+                        "next",
+                        "trace",
+                        "stdout_hex",
+                    )
+                },
+                "glyphs": f"chunks/{name}.json",
+                "verdicts": verdicts,
+            }
+        )
+
+    for row in reviewed["records"]:
+        origin = row["official"]
+        if origin:
+            record(row["name"], origin, row, row["expected"]["assertions"], origin["file"])
+
+    pending = additional_cases()
     # Each worker gets its own font and HarfBuzz buffer. Names must be
     # unique before any files are written. Schedule large assertion groups
     # early but emit records in the same order as the sequential run.
@@ -2732,6 +2801,7 @@ def observe(workers=1):
             "harfbuzz": hb.version_string(),
             "suite_complete": False,
             "planned": len(names),
+            "totals": counts(rows, awaiting),
             "awaiting": awaiting,
             "records": sorted(rows, key=lambda row: order[row["name"]]),
         }
@@ -2763,13 +2833,7 @@ def observe(workers=1):
                 collect(job.result())
     rows.sort(key=lambda row: order[row["name"]])
     assert [row["name"] for row in rows] == names and not awaiting
-    totals = {}
-    for category in ("syntax-accept", "syntax-reject", "language", "library"):
-        c = Counter(row["verdicts"][category] for row in rows if category in row["verdicts"])
-        totals[category] = {
-            "total": sum(c.values()),
-            **{k: c[k] for k in ("passed", "failed", "unsupported", "unrun")},
-        }
+    totals = counts(rows, awaiting)
     open_cases = {f"{file}-{first}-probe" for _, file, first, *_ in OPEN_RANGES}
     ledger = {
         "open_cases": sorted(open_cases),
@@ -2800,4 +2864,16 @@ def observe(workers=1):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--workers", type=int, default=1)
-    observe(parser.parse_args().workers)
+    parser.add_argument(
+        "--plan",
+        action="store_true",
+        help="write the reviewed input index without running any cases",
+    )
+    args = parser.parse_args()
+    if args.plan:
+        ROOT.mkdir(parents=True, exist_ok=True)
+        index = plan()
+        dump("coverage-plan.json", index)
+        print(index["planned"], "official ranges or payloads", index["totals"])
+    else:
+        observe(args.workers)

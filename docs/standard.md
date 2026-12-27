@@ -24,6 +24,7 @@ curl -fsSL https://www.lua.org/tests/lua-5.5.1-tests.tar.gz -o dist/tests.tar.gz
 echo 'da07b543872dc0bb2ff12aabd0c248578d78df3eb6b67efdc537a46d455c7f31  dist/tests.tar.gz' | sha256sum --check
 mkdir -p dist/complete/suite
 tar xf dist/tests.tar.gz --strip-components=1 -C dist/complete/suite
+python3 tests/standard_coverage.py --plan
 python3 tests/standard.py
 python3 tests/standard_chunks.py --workers 2
 python3 tests/standard_coverage.py --workers 2
@@ -104,6 +105,7 @@ python3 tests/standard.py --input replay.lua --pad 8192 --events 24r
 - 对于非法转义，装载器用已经读出的串、部分转义和出错字节生成 near 提示。到达文件尾时不添字节。literals.lua 第 82–86 行的原始辅助函数分别和第 88–100、102–104、107–113、116–122 行的调用一起运行。每项必须匹配错误消息中的原文片段。这些结果不覆盖所有错误位置和消息格式。
 - 缓存的词元可能在工作栈的任意一侧。调度器按位置选择读取方向。浏览器继续使用相同的双计数器协议和 8192 个补位。
 - 在显式 global 声明处，装载代码从当前词法环境查找最近的 _ENV。已有字段的值为 false 也会触发重定义错误。select 对字符串选择器读取首字节，支持动态构造的井号和整数字符串。table.unpack 从索引 1 开始读取无元表的长稀疏序列时，按原键复制有效项并保留总长度和 nil。带元表的长范围仍可能受限。
+- 在执行前，`standard_coverage.py --plan` 生成 `coverage-plan.json`，列出已登记的官方区间及载荷、原件与片段哈希、断言预期、验证维度和各维度总数。所有项目最初均为未运行。独立回放只纳入含官方出处的条目。执行期间 `coverage-progress.json` 里的 `unrun` 记录尚无完成记录的项，含正在执行的项。语法和运行维度有重合，只核语法的项目没有运行结论。完整套件尚待厘清的区间另见 `inventory.json`。
 - 整档始终先用默认 calt 和原始字节排版。HarfBuzz 耗尽操作预算时会丢弃中间字形。[整档检查](../tests/standard_inventory.py)对这类原件另用同一字体和原始字节获取诊断。关闭 calt，打开 TRCE 保留原词法和输出阶段，RUN0 到 RUN7 选取 1 到 128 轮相同的执行查找，可按二进制组合。每个原件在 0 到 64 轮间做六次二分探测，只依据是否取得字形决定下次轮数，直到区间两端相差一轮。每次探测独立从头运行，保存实际特性、输入哈希和字形。诊断不计入整档通过数。另用小循环核对完整执行与诊断的逐字形一致性。
 - 构造运算符测试还要求默认特性加 131072 个中性补位后至少通过 32 次断言，证明确实执行了动态代码。原版 all.lua 的默认入口记录不使用补位或诊断特性。
 
