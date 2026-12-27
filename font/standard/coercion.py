@@ -360,6 +360,15 @@ def conversions(m, register):
         r(["readPower", BYTES[c]], ["firstPower", "?", mode], after=fetch)
     r(["readPower", digits], ["firstPower", 2, "scaleUp"])
     r(["firstPower", digits], ["powerDigit", "?", (2, rename(digits, U[:10]))], after=fetch)
+    # Once another digit would exceed the immediate bank, even
+    # the smallest representable nonzero mantissa overflows (or
+    # underflows with a negative exponent). Still check every byte.
+    r(
+        ["powerDigit", digits, U[128:], powers, U, U, signs],
+        ["powerDigit", "?", U[-1], 4, 5, 6, 7],
+        after=fetch,
+    )
+    r(["got", "positiveInfinity", "negText"], ["got", "negativeInfinity"])
     for mode in powers:
         r(["powerDigit", end, U, mode, U, U, "positive"], ["numberEnd", 2, "scale", 3, 5, 6, mode])
         r(

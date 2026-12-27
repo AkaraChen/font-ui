@@ -210,6 +210,8 @@ def modules(m, register, promote):
                     [
                         "positiveInfinity",
                         SPELL["huge"],
+                        "circleConstant",
+                        SPELL["pi"],
                         "minLimit",
                         SPELL["mininteger"],
                         "maxLimit",
@@ -236,6 +238,15 @@ def modules(m, register, promote):
         ["moduleList", ENV, "positiveInfinity", SPELL["huge"]],
         ["new", "positiveInfinity", SPELL["huge"], 2, "moduleList"],
     )
+    # Store the rounded binary64 value using the same canonical odd
+    # coefficient as the binary numeral parser. It is an ordinary field.
+    from arithmetic import VALUES
+
+    significand = 0x3243F6A8885A3
+    limbs = [NUM[(significand >> (6 * i)) & 63] for i in range(11)]
+    r(["moduleList", ENV, "circleConstant"], ["packLong", *limbs, "piWord", 2])
+    r(["got", PTR, "piWord"], ["new", "dyadic", 2, VALUES[-48], "got", "limitField"])
+    r(["got", PTR, "limitField", ENV, SPELL["pi"]], ["new", 2, SPELL["pi"], 4, "moduleList"])
     for token, value in [("minLimit", -(1 << 63)), ("maxLimit", (1 << 63) - 1)]:
         digits = [NUM[(value >> (6 * i)) & (15 if i == 10 else 63)] for i in range(11)]
         r(["moduleList", ENV, token], ["packLong", *digits, "limitField", 2])

@@ -59,15 +59,6 @@ OPEN_RANGES = [
         "vararg reads do not allocate and the argument table supports writes",
         [(234, 257)],
     ),
-    (
-        "library",
-        "strings",
-        225,
-        243,
-        12,
-        "reload quoted values including floats and infinities",
-        [(14, 17), (225, 243)],
-    ),
     ("library", "gc", 12, 18, 4, "mode switching and returned previous mode"),
     *(
         ("library", "math", n, n, 1, "remainder with math.pi and an exact decimal divisor")
@@ -184,6 +175,15 @@ RANGES = [
         1,
         "line of duplicate closing attribute in a loaded chunk",
         [(520, 524), (536, 538)],
+    ),
+    (
+        "library",
+        "strings",
+        225,
+        243,
+        12,
+        "reload quoted values including floats and infinities",
+        [(14, 17), (225, 243)],
     ),
     ("library", "strings", 317, 329, 52, "exact hexadecimal floating conversions and round trips"),
     (

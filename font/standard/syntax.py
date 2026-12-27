@@ -54,7 +54,7 @@ def syntax(m, look, take, remove, ops, copy, drop):
         *FIELDS,
     ]
     strings = ["chunkString", *LIT, *SINGLE, "emptyString", *COLORS, *STYLES]
-    literal = ["chunkValue", *CONSTANTS, *strings, *INTEGERS]
+    literal = ["floatOverflow", "chunkValue", *CONSTANTS, *strings, *INTEGERS]
     then = ["then", "thenElse"]
     alt = ["else", *ELSE]
     end = ["end", *FI]

@@ -140,6 +140,11 @@ return function(prior,key)
 end"""
     cases = [
         (module, [b"ui.tabs", b"chosen"], b"chosen"),
+        (
+            b"return function(n) return Text(tostring(math.floor(tonumber(n)*2))) end",
+            [b"7.5"],
+            b"15",
+        ),
         (selection, [b"acbd", b"b"], b"acd"),
         (selection, [b"ac", b"d"], b"dac"),
         (b"return function(s) return Text(tostring(utf8.len(s))) end", ["中文".encode()], b"2"),
@@ -270,6 +275,63 @@ return function()return Text(s)end""",
     )
     wrong = 'local n=0 for k in pairs({M=true}) do Action(k,function()n=n+1 end) end return function()assert(n==0) return Text("wrong")end'
     assert case("wrong", wrong, "M", None)["assertions_failed"] == 1
+
+
+def click_bytes():
+    """Present the actual attribute value, bounded away from adjacent labels."""
+    for i, (expr, wanted) in enumerate(
+        (
+            ("next({g=true})", "g"),
+            ('"g"', "g"),
+            ('"g"..""', "g"),
+            ('string.rep("g",1)', "g"),
+            ('string.sub("tag",3)', "g"),
+            ('string.format("%s","g")', "g"),
+            ("string.char(103)", "g"),
+            ('"1"', "1"),
+            ('""', None),
+            ('"g".."g"', None),
+            (r'"g\0"', None),
+            ('"?"', None),
+            ("next({GG=true})", None),
+            ("1", None),
+            ("{}", None),
+        )
+    ):
+        for label in (False, True):
+            source = (
+                "local k="
+                + expr
+                + ' local s="" Action("g",function()s="A"end) return function()return Row{'
+                + ('label="AB",' if label else "")
+                + "onClick=k,Text(s)} end"
+            ).encode()
+            result = shape(wire(source, "g", 16384), lua_bytes=len(source))
+            name = f"click-bytes-{i}-{int(label)}"
+            dump(
+                name + ".json",
+                dict(result, events="g", padding=16384, source=source.decode(), expected=wanted),
+            )
+            if wanted is None:
+                assert not result["complete"], name
+            else:
+                prefix = [11, 65, 66, 12] if label else []
+                assert result["complete"] and result["output"] == [
+                    1,
+                    1,
+                    0,
+                    *prefix,
+                    10,
+                    ord(wanted),
+                    3,
+                    0,
+                    20,
+                    15,
+                    65,
+                    12,
+                    5,
+                    0,
+                ], name
 
 
 def label_limits():
@@ -613,6 +675,7 @@ return function() return Text(tostring(n)) end""",
     dump("cases.json", cases)
     direct_inputs()
     action_keys()
+    click_bytes()
     label_limits()
 
     # No separator, fuel, flags, source changes or prior tokenization here.

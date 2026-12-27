@@ -380,6 +380,14 @@ def formatting(m, register, promote):
         ["call", COUNT[1], 4, "tostring", "fmtString"],
     )
     r(["got", "kind.number", "fmtQType", VAL], ["call", COUNT[1], 4, "math.type", "fmtQNumber", 4])
+    from runtime import SPECIAL
+
+    for v, literal in zip(SPECIAL, ["qInf", "qNegativeInf", "qNaN"], strict=True):
+        r(["got", "kind.float", "fmtQNumber", v], ["fmtPart", literal])
+    r(
+        ["got", "kind.float", "fmtQNumber", PTR, "fmtRender", ch("q"), *default],
+        ["fmtApply", ch("a"), 4, "fmtRender", ch("a"), *default],
+    )
     r(["got", "kind.integer", "fmtQNumber", VAL], ["expandBits", 4, "fmtQInteger"])
     r(["bits", *[Z] * 10, D[8], "fmtQInteger"], ["fmtPart", "quotedMinInteger"])
     r(["bits", *bits, "fmtQInteger"], ["packLong", *digits, "fmtQInt"])

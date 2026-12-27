@@ -19,7 +19,7 @@ from lex import (
     TYPES,
 )
 from machine import rename
-from runtime import ENV, FIELDS, KEY_STRINGS, PTR, VAL
+from runtime import DATA, ENV, FIELDS, KEY_STRINGS, PTR, STRING, VAL
 
 TAGS = [
     "stop",
@@ -86,6 +86,37 @@ def output(m, proj, copy, drop, register, promote):
     # characters privately so comparison cannot emit layout records.
     alphabet = [*BYTES, "close"]
     text, read_text = register("text", alphabet)
+    # When a click target came from a field name or computed string,
+    # check precisely the byte run emitted for this attribute. Other
+    # already-rendered labels stay on the same display text register.
+    m.hide("clickBoundary")
+    r(["attr", PTR, "onClick"], ["read", 2, "clickValue", 2])
+    r(
+        [
+            "clickValue",
+            ["string", "pair", "repetition", "identityString", "delimited"],
+            DATA,
+            DATA,
+            PTR,
+        ],
+        ["clickBoundary", "print", 5, "validateClick"],
+    )
+    r(["attr", STRING, "onClick"], ["clickBoundary", "print", 2, "validateClick"])
+    click_letters = [text[BYTES[ord(c)]] for c in KEYS]
+    click_valid = a.context(
+        [
+            (
+                ["clickBoundary", click_letters, "invalidClick"],
+                [
+                    (2, a.change({"invalidClick": []})),
+                    (0, a.change({"clickBoundary": bit["onClick"]})),
+                ],
+            )
+        ],
+        visible=["clickBoundary", "invalidClick", *text.values()],
+    )
+    validate = proj([(["H", "clickBoundary"], [(1, click_valid)])])
+    r(["validateClick"], ["invalidClick"], after=[validate])
     r(["break"], [bit["break"]])
     # Once evaluation has finished, only layout text remains. Project
     # these bytes together in the display pass instead of draining a

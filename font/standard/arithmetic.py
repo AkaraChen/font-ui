@@ -198,6 +198,12 @@ def numbers(m, take, register, look, promote):
         r(["post", mode, PTR], ["read", 3, "floatingBase", mode], [take])
     look(["floatingBase", "decimalValue", UINT, UINT], ["exponent", 3, 4])
     r(["exponent", UINT], ["scale", 2], [take])
+    r(
+        ["scale", UINT, ZERO, ZERO, ["scaleUp", "scaleDown"]],
+        ["new", "decimalValue", ZERO, ZERO, "got"],
+    )
+    r(["scale", UINT[312:], UINT, UINT, "scaleUp"], ["got", "positiveInfinity"])
+    r(["scale", UINT[328:], UINT, UINT, "scaleDown"], ["new", "decimalValue", ZERO, ZERO, "got"])
     r(["scale", ZERO, UINT, UINT, ["scaleUp", "scaleDown"]], ["new", "decimalValue", 3, 4, "got"])
     step = rename(UINT[1:], UINT[:-1])
     for n in range(10):
@@ -495,6 +501,79 @@ def numbers(m, take, register, look, promote):
         )
         r([op, PTR, SIGNED], ["read", 2, "decimalOp", 3, op])
         r(["decimalOp", "decimalValue", ZERO, [*SIGNED, *PTR], SIGNED, op], [op, 4, 5, "asFloat"])
+    # Multiply an integer by a fractional operand with up to three
+    # decimal places. Compute both partial products as integers, using
+    # the existing wide ALU on overflow. Splitting the absolute fractional
+    # product avoids floor division rounding a negative carry down.
+    from machine import reorder
+
+    parts = [*UINT, *PTR]
+    product = reorder(m, *register("target", [*SIGNED, *PTR]), promote)
+    for state in ("decimalOp", "decimalLeftOp"):
+        for fraction, factor, finish in (
+            (UINT[1:1000], UINT, "fixedPositive"),
+            (UINT[1:1000], negative, "negateProduct"),
+            (negative, UINT, "negateProduct"),
+            (negative, negative, "fixedPositive"),
+        ):
+            product(
+                [state, "decimalValue", fraction, SIGNED, factor, "mul"],
+                [
+                    "mul",
+                    (3, absolute),
+                    (5, absolute),
+                    "fixedParts",
+                    (4, absolute),
+                    (5, absolute),
+                    finish,
+                ],
+            )
+    r(["got", parts, "fixedParts"], ["floorDiv", UINT[1000], 2, "carryParts", 2])
+    product(["got", UINT, "carryParts", parts], ["mod", UINT[1000], 4, "tailParts", 2])
+    product(
+        ["got", UINT[:1000], "tailParts", UINT, UINT, UINT], ["mul", 5, 6, "unitsProduct", 4, 2]
+    )
+    r(["got", parts, "unitsProduct", UINT], ["add", 2, 4, "fixedSum"])
+    product(["got", UINT, "fixedSum", UINT[:1000]], ["new", "decimalValue", 4, 2, "got"])
+    r(["got", PTR, "fixedSum", ZERO], ["new", "decimalValue", ZERO, 2, "got"])
+    r(["got", PTR, "negateProduct"], ["read", 2, "negNumber"])
+    r(["got", PTR, "fixedPositive"], ["got", 2])
+    product(
+        ["wordKind", "decimalValue", SIGNED, SIGNED, "wideRhs", PTR, "mul"],
+        ["read", 6, "bothFactors", 3, 4],
+    )
+    product(
+        ["bothFactors", "decimalValue", ZERO, SIGNED, SIGNED, SIGNED],
+        ["decimalOp", "decimalValue", 5, 6, 4, "mul"],
+    )
+    r(
+        ["bothFactors", "decimalValue", SIGNED, SIGNED, ZERO, SIGNED],
+        ["decimalOp", "decimalValue", 3, 4, 6, "mul"],
+    )
+    for f1, f2, finish in (
+        (UINT[1:1000], UINT[1:1000], "fixedPositive"),
+        (UINT[1:1000], negative, "negateProduct"),
+        (negative, UINT[1:1000], "negateProduct"),
+        (negative, negative, "fixedPositive"),
+    ):
+        r(
+            ["bothFactors", "decimalValue", f1, SIGNED, f2, SIGNED],
+            [
+                "scaleFixed",
+                (3, absolute),
+                (4, absolute),
+                "scaleFactor",
+                (5, absolute),
+                (6, absolute),
+                finish,
+            ],
+        )
+    product(["got", parts, "scaleFactor", UINT, UINT], ["scaleFixed", 4, 5, "millionParts", 2])
+    r(["got", parts, "millionParts", parts], ["mul", 2, 4, "microParts"])
+    r(["got", parts, "microParts"], ["mod", UINT[1000], 2, "exactParts", 2])
+    r(["got", ZERO, "exactParts", parts], ["floorDiv", UINT[1000], 4, "fixedParts", ZERO, ZERO])
+    r(["got", UINT[1:], "exactParts"], ["unsupported.microProduct"])
+
     # Fractions carry their own sign. When an integer crosses zero
     # borrow a unit to keep both limbs of a decimal pointing the same way.
     for state in ("decimalOp", "decimalLeftOp"):

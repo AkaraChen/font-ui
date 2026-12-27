@@ -608,6 +608,8 @@ def loader(
         r([mode + "Sign", stream, S], [mode, 2, 3])
         r(["chunkPair", PTR, mode, "chunkBody"], [mode, "?", 2], after=get)
         move([mode, stream, S], ["call", COUNT[1], 3, "tonumber", "numericChunk", 2])
+    r(["got", "positiveInfinity", "numericChunk", stream], ["src.floatOverflow", "chunkIn", 4])
+    r(["atom", "floatOverflow"], ["got", "positiveInfinity"], [take])
     r(["got", U, "numericChunk", stream], [(2, rename(U, ["src." + v for v in U])), "chunkIn", 4])
     r(
         ["got", PTR, "numericChunk", stream],

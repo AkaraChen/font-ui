@@ -174,6 +174,7 @@ SPELL = {
         "extraargs",
         "what",
         "huge",
+        "pi",
         "mininteger",
         "none",
         "const",
@@ -319,6 +320,7 @@ SYMS = dict(
 )
 TOKENS = [
     "inspectionBoundary",
+    "floatOverflow",
     "labelFence",
     *SPELL.values(),
     *LABELS,
@@ -702,13 +704,21 @@ def lex(a):
         ]
     )
     restore.update({g: [] for g in places})
+    # Resolve e/E while validated decimal and hexadecimal exponents
+    # are still disjoint from identifiers. Signed and unsigned exponents
+    # share the ordinary decimal digit reader, including leading zeroes.
     a.join(
         {
             (g, s): mode
-            for g in exponent[2:]
-            for s, mode in zip(exp_sign, ("binaryUp", "binaryDown"))
+            for group, modes in (
+                (exponent[:2], ("scaleUp", "scaleDown")),
+                (exponent[2:], ("binaryUp", "binaryDown")),
+            )
+            for g in group
+            for s, mode in zip(exp_sign, modes)
         }
     )
+    restore.update(dict.fromkeys(exponent[:2], "scaleUp"))
     restore.update(dict.fromkeys(exponent[2:], "binaryUp"))
     change(restore)
     tail = bank("tail", len(first + nums))
@@ -747,7 +757,23 @@ def lex(a):
     once([([nibble[0]], [(0, sub(nibble[0], "trimHex"))], [["hexStart", "trimHex"]], [nibble])])
     float_suffix = ["binaryUp", "binaryDown", "binaryPlaces"]
     once(
-        [([float_suffix], [(0, sub(float_suffix, "hexPrecision"))], ["period", *[nibble] * 14], [])]
+        [
+            # Fourteen nibbles still fit when the high nibble is
+            # one. Check the left edge so this never accepts a
+            # matching suffix of an even longer coefficient.
+            (
+                [float_suffix],
+                [],
+                ["period", *[nibble] * 13, nibble[1], ["hexStart", "trimHex"]],
+                [],
+            ),
+            (
+                [float_suffix],
+                [(0, sub(float_suffix, "hexPrecision"))],
+                ["period", *[nibble] * 14],
+                [],
+            ),
+        ]
     )
     # Lua reads an integer hexadecimal mantissa modulo 2^64. Only
     # discard leading nibbles when at least sixteen follow them.
@@ -759,20 +785,7 @@ def lex(a):
             for i, n in enumerate(INTEGERS)
         }
     )
-    # Exponent markers are allowed only after digits or a numeric dot.
-    # A sign belongs to the exponent only with following digits.
-    # Both exponent tokens and fractional groups are transient. Consume
-    # the exponent bank before reusing those glyph IDs for fractions.
-    # All temporary groups have been lowered before the heap starts.
-    # The selection alphabet can therefore serve both passes.
     fractions = bank("selected", 1000)
-    es = [raw["e"], raw["E"]]
-    once([([es], [(0, sub(es, "numericE"))], back, []) for back in [[nums], [raw["."], nums]]])
-    a.join(
-        {("numericE", *(spelling[c] for c in str(n)), "period"): fractions[n] for n in range(309)}
-        | {("numericE", "period", raw[c]): ("scaleUp" if c == "+" else "scaleDown") for c in "+-"}
-    )
-    change({fractions[n]: ["scaleUp", INTEGERS[n]] for n in range(309)})
     a.join({word(s): s for s in WORDS} | {word(s): g for s, g in SPELL.items() if s not in BASE})
     change({g: ["name", t] for g, t in zip(first, tail)})
     a.join(
@@ -905,7 +918,7 @@ def lex(a):
             (
                 [INTEGERS],
                 [(0, sub(INTEGERS, "hugeExponent"))],
-                [["binaryUp", "binaryDown"]],
+                [["binaryUp", "binaryDown", "scaleUp", "scaleDown"]],
                 ["widePart"],
             ),
             (

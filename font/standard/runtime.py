@@ -529,6 +529,8 @@ def runtime(m):
 
     # Reading an address passes the three fields to the continuation.
     reads = [
+        "clickValue",
+        "bothFactors",
         "floorBoth",
         "jumpParent",
         "found",

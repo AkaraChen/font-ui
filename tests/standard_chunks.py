@@ -6363,10 +6363,131 @@ def matrix(workers=1):
     check("hex-shift-wrong", "assert(0x4p-2==4)", 0, status=FAILED)
     check("hex-conversion-wrong", "assert(tonumber('-0x1.8P+1')~=-3)", 0, status=FAILED, fuel=8192)
     check("dyadic-wrong", "assert(0x.ffffffff==1-'0x.00000002')", 0, status=FAILED, fuel=8192)
+    # Decimal products from converted data, quoting through load(), and
+    # the exact high bit at the binary64 precision boundary.
+    check("fixed-product-1", 'assert(math.floor(tonumber("7.5")*2)==15)', 1, fuel=8192)
+    check("fixed-product-2", 'assert(math.type(2*7.5)=="float")', 1, fuel=8192)
+    check("fixed-product-3", "assert(7.5*2==15)", 1, fuel=8192)
+    check("fixed-product-4", "assert(7.5*0==0.0)", 1, fuel=8192)
+    check("fixed-product-5", "assert(0*1.25==0.0)", 1, fuel=8192)
+    check("fixed-product-6", "assert(2.5*3==7.5)", 1, fuel=8192)
+    check("fixed-product-7", "assert(3*2.5==7.5)", 1, fuel=8192)
+    check("fixed-product-8", "assert(0.125*8==1.0)", 1, fuel=8192)
+    check("fixed-product-9", "assert(0.375*8==3.0)", 1, fuel=8192)
+    check("fixed-product-10", "assert(16*0.25==4)", 1, fuel=8192)
+    check("fixed-product-11", "assert(0.5*100==50)", 1, fuel=8192)
+    check("fixed-product-12", "assert(3.125*100==312.5)", 1, fuel=8192)
+    check("fixed-product-13", "assert(0.75*800==600)", 1, fuel=8192)
+    check("fixed-product-14", "assert(0.1*320==32)", 1, fuel=8192)
+    check("fixed-product-15", "assert(0.001*1000==1.0)", 1, fuel=8192)
+    check("fixed-product-16", "assert(-2.5*3==-7.5)", 1, fuel=8192)
+    check("fixed-product-17", "assert(2.5*-3==-7.5)", 1, fuel=8192)
+    check("fixed-product-18", "assert(-2.5*-3==7.5)", 1, fuel=8192)
+    check("fixed-product-19", "assert(3*-2.5==-7.5)", 1, fuel=8192)
+    check("fixed-product-20", "assert(2.5*3.0==7.5)", 1, fuel=8192)
+    check("fixed-product-21", "assert(3.0*2.5==7.5)", 1, fuel=8192)
+    check("fixed-product-22", 'assert(tonumber("007.5")*2==14)', 0, status=FAILED, fuel=8192)
+    check("fixed-product-23", "assert(3*2.5==7)", 0, status=FAILED, fuel=8192)
+    check("fixed-product-24", "assert(3*2.5==-7.5)", 0, status=FAILED, fuel=8192)
+    check("fixed-product-25", "assert(2.5*800==2000.0)", 1, fuel=8192)
+    check("fixed-product-26", "assert(math.floor(3.125*400)==1250)", 1, fuel=8192)
+    check("fixed-product-27", "assert(0.875*1024==896)", 1, fuel=8192)
+    check("fixed-product-28", "assert(1.25*2.5==3.125)", 1, fuel=8192)
+    check("fixed-product-29", "assert(math.floor(1024*0.625)==640)", 1, fuel=8192)
+    check("fixed-product-30", "assert(math.floor(0.7*100)==70)", 1, fuel=8192)
+    check("quoted-float-1", 'assert(string.format("%q",0.1)=="0x1.999999999999ap-4")', 1, fuel=8192)
+    check("quoted-float-2", 'assert(string.format("%q",-0.0)=="-0x0p+0")', 1, fuel=8192)
+    check("quoted-float-3", 'assert(string.format("%q",-1.5)=="-0x1.8p+0")', 1, fuel=8192)
+    check("quoted-float-4", 'assert(string.format("%q",1/0)=="1e9999")', 1, fuel=8192)
+    check("quoted-float-5", 'assert(string.format("%q",-1/0)=="-1e9999")', 1, fuel=8192)
+    check("quoted-float-6", 'assert(string.format("%q",0/0)=="(0/0)")', 1, fuel=8192)
+    check(
+        "quoted-float-7",
+        'assert(string.format("a%qz",1/3)=="a0x1.5555555555555p-2z")',
+        1,
+        fuel=8192,
+    )
+    check(
+        "quoted-float-8",
+        'assert(math.type(math.pi)=="float" and math.pi>3 and 4>math.pi)',
+        1,
+        fuel=8192,
+    )
+    check("quoted-float-9", "assert(math.pi==0x1.921fb54442d18p1)", 1, fuel=8192)
+    check("quoted-float-10", "assert(math.pi~=0x1.921fb54442d19p1)", 1, fuel=8192)
+    check(
+        "quoted-float-11",
+        'assert(string.format("%a",math.pi)=="0x1.921fb54442d18p+1")',
+        1,
+        fuel=8192,
+    )
+    check(
+        "quoted-float-12",
+        'local n=math.pi local t=require"math" t.pi=4 assert(math.pi==4 and n~=4)',
+        1,
+        fuel=8192,
+    )
+    check("quoted-float-13", 'assert(tonumber("1e9999")==math.huge)', 1, fuel=8192)
+    check("quoted-float-14", 'assert(load("return 1e9999")()==math.huge)', 1, fuel=8192)
+    check("quoted-float-15", 'assert(load("return -1e9999")()==-math.huge)', 1, fuel=8192)
+    check(
+        "quoted-float-16",
+        'local n=0.1 assert(load("return "..string.format("%q",n))()==n)',
+        1,
+        fuel=8192,
+    )
+    check(
+        "quoted-float-17",
+        'local n=math.pi assert(load("return "..string.format("%q",n))()==n)',
+        1,
+        fuel=8192,
+    )
+    check(
+        "quoted-float-18", 'assert(string.format("%q",math.pi)=="3")', 0, status=FAILED, fuel=8192
+    )
+    check(
+        "quoted-float-19", 'assert(string.format("%q",0.5)=="0x1p+0")', 0, status=FAILED, fuel=8192
+    )
+    check("quoted-float-20", 'assert(string.format("%q",0/0)=="nan")', 0, status=FAILED, fuel=8192)
+    check("quoted-float-21", "assert(math.pi==nil)", 0, status=FAILED, fuel=8192)
+    check(
+        "precision-bound-2",
+        'assert(math.type(0x11111111111111.0)=="float" and 0x11111111111111.0==0x11111111111111)',
+        1,
+        fuel=8192,
+    )
+    check("precision-bound-3", "assert(0x1FFFFFFFFFFFFFp0==0x1FFFFFFFFFFFFF)", 1, fuel=8192)
+    check("precision-bound-4", "assert(0x1FFFFFFFFFFFFFp-52<2)", 1, fuel=8192)
+    check("precision-bound-9", "assert(0x1.fffffffffffffp0==1.999)", 0, status=FAILED, fuel=8192)
+    check("precision-bound-10", 'assert(tonumber("1e9999b")==nil)', 1, fuel=8192)
+    check("precision-bound-11", 'assert(tonumber("001e-9999")==0.0)', 1, fuel=8192)
+    check("precision-bound-12", 'assert(tonumber("0.0e9999")==0.0)', 1, fuel=8192)
+    check("precision-bound-13", 'assert(tonumber("1e99999")==math.huge)', 1, fuel=8192)
+    check("precision-bound-14", 'assert(tonumber("-1e99999")==-math.huge)', 1, fuel=8192)
+    check("precision-bound-15", "assert(1e9999==math.huge)", 1, fuel=8192)
+    check("precision-bound-16", "assert(0e9999==0.0)", 1, fuel=8192)
+    check("precision-bound-17", "assert(1e-9999==0.0)", 1, fuel=8192)
+    check("precision-bound-18", 'assert(tonumber("1e9999.1")==nil)', 1, fuel=8192)
+    check("precision-bound-19", "assert(0x1.0000000000001p0~=1.0)", 1, fuel=8192)
+    check("precision-bound-20", 'assert(tonumber("0x1.921fb54442d18p1")==math.pi)', 1, fuel=8192)
+    check(
+        "precision-bound-21",
+        'assert(tonumber("0x11111111111111.0")==0x11111111111111)',
+        1,
+        fuel=8192,
+    )
+    check(
+        "precision-bound-22",
+        'assert(tonumber("0x1.fffffffffffffp0")==0x1.fffffffffffffp0)',
+        1,
+        fuel=8192,
+    )
+    check("precision-bound-23", 'assert(tonumber("1e1279")==math.huge)', 1, fuel=8192)
+    check("precision-bound-24", 'assert(tonumber("1e1280")==math.huge)', 1, fuel=8192)
     # A significand outside the supported bound must never wrap like
     # a hexadecimal integer. Keep these separate from official passes.
     for index, expr in enumerate(
-        ["0x10000000000000000p0", "0x11111111111111.0", "0x.0000000000000000001p1"]
+        ["0x10000000000000000p0", "0x2FFFFFFFFFFFFFp0", "0x.0000000000000000001p1"]
     ):
         check(
             f"hex-precision-{index}",
