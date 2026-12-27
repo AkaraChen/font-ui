@@ -137,6 +137,79 @@ def verify_trace():
         dump(f"inventory/trace-{rounds}.json", record)
 
 
+def intervals(lines):
+    """Inclusive LF line ranges, with no gaps hidden by merging."""
+    ranges = []
+    for n in lines:
+        if ranges and ranges[-1][1] == n - 1:
+            ranges[-1][1] = n
+        else:
+            ranges.append([n, n])
+    return ranges
+
+
+def coverage_index(cases, files):
+    """Reconcile the case ledger and the physical inventory without inferring tests."""
+    assert cases["font_sha256"] == sha(FONT)
+    index = []
+    seen = set()
+    for file in files:
+        name = file["file"]
+        rows = [r for r in cases["records"] if r["origin"]["file"] == name]
+        whole = file["whole"]
+        assert whole["font_sha256"] == cases["font_sha256"]
+        assert all(r["origin"]["sha256"] == whole["input_sha256"] for r in rows)
+        observations = file["observations"]
+        assert [o["line"] for o in observations] == list(range(1, file["lines"] + 1))
+        names = {r["name"] for r in rows}
+        assert len(names) == len(rows) and names.isdisjoint(seen)
+        assert names == {k for o in observations for k in o["overlaps_cases"]}
+        seen.update(names)
+        axes = {}
+        for axis in cases["totals"]:
+            counts = Counter(r["verdicts"][axis] for r in rows if axis in r["verdicts"])
+            axes[axis] = {
+                "total": sum(counts.values()),
+                **{k: counts[k] for k in ("passed", "failed", "unsupported", "unrun")},
+            }
+        gaps = {
+            key: intervals(o["line"] for o in observations if o["review"] == key)
+            for key in ("needs-context", "not-classified")
+        }
+        index.append(
+            {
+                "file": name,
+                "sha256": whole["input_sha256"],
+                "lines": file["lines"],
+                "whole": file["execution"],
+                "whole_syntax": whole.get("syntax"),
+                "whole_assertions": whole.get("assertions_passed"),
+                "whole_failed": whole.get("assertions_failed"),
+                "next": whole.get("next"),
+                "external_sections": file["external_sections"],
+                "reviewed": len(rows),
+                "axes": axes,
+                "unresolved": [
+                    r["name"] for r in rows if set(r["verdicts"].values()) != {"passed"}
+                ],
+                "outside_reviewed_ranges": gaps,
+            }
+        )
+    assert len(seen) == len(cases["records"])
+    for axis, totals in cases["totals"].items():
+        for key, n in totals.items():
+            assert n == sum(row["axes"][axis][key] for row in index)
+    return {
+        "archive_sha256": HASH,
+        "font_sha256": cases["font_sha256"],
+        "reviewed": len(seen),
+        "totals": cases["totals"],
+        "total_official_cases": None,
+        "unreviewed_are_cases": False,
+        "records": index,
+    }
+
+
 def audit(file):
     cases = json.loads((ROOT / "coverage.json").read_text())
     assert cases["font_sha256"] == sha(FONT)
@@ -232,6 +305,11 @@ def inventory(workers):
         "total_official_cases": None,
     }
     dump("inventory.json", {**summary, "records": results})
+    cases = json.loads((ROOT / "coverage.json").read_text())
+    entries = (
+        json.loads((ROOT / "inventory" / (f["file"] + ".json")).read_text()) for f in results
+    )
+    dump("coverage-index.json", coverage_index(cases, entries))
     # Before the streaming format reader, this whole file exhausted the
     # shaper at byte 2105, even though smaller isolated cases passed.
     # Dynamic load now executes the generated operator tests. If the
