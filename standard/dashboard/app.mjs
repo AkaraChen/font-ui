@@ -171,9 +171,7 @@ function size() {
     viewportHeight = innerHeight
     available = innerWidth
   }
-  // The root clientWidth excludes a classic scrollbar only after the
-  // page overflows. The body already reflects the reserved gutter.
-  available = Math.min(available, document.body.clientWidth || innerWidth)
+  available = Math.min(available, document.documentElement.clientWidth || innerWidth)
   // Keep the layout width on pinch, but fit sticky groups to the visible height.
   const visibleHeight = Math.round(window.visualViewport?.height || innerHeight)
   return { width: available, height: innerHeight, visibleHeight, density:pixelRatio() }
