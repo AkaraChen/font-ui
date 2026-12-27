@@ -1,7 +1,7 @@
 """Short circuit operators skip only their own RHS, respecting precedence."""
 
 from lex import BUILTINS, CONSTANTS, FUN, SIGNED, TOKENS
-from runtime import FALSY, NAMES, OP, STRING, TRUTHY, VAL
+from runtime import FALSY, MEMBER_NAMES, NAMES, OP, STRING, TRUTHY, VAL
 
 
 def logic(m, look, take, skip, remove):
@@ -26,7 +26,7 @@ def logic(m, look, take, skip, remove):
         look(["skipAtom", f], ["skipMore"], [remove, jump])
     look(["skipMore", "decimalPart"], ["skipAtom"], [take])
     look(["skipMore", "dot"], ["skipName"], [take])
-    look(["skipName", NAMES], ["skipMore"], [take])
+    look(["skipName", MEMBER_NAMES], ["skipMore"], [take])
     for left, right in [("lp", "rp"), ("lb", "rb"), ("ls", "rs")]:
         for state in ["skipAtom", "skipMore", "skipInside"]:
             look([state, left], ["skipInside", "until." + right], [take])

@@ -13,6 +13,7 @@ import uharfbuzz as hb
 from standard import ALL, FONT, ROOT, dump, sha, shape, wire
 
 FILES = {
+    "db": "82ed710f0aa5ab23eb86fc0ad73705e6d8f8b0cd9c8a3d1b4da31623c3e40f10",
     "gc": "e1768dd5a40921af0e5d24b1d61c9fd4727c45716e28bf167246a45e38735a99",
     "gengc": "5a7a6e525752c97221fbabc4ea4374692e59b3167f6f836d10ceffef16574e03",
     "bwcoercion": "e74cea2bb42125daca7f5536df31bb2684b74ffcbeb3b1198e31cc257aa659f6",
@@ -2811,6 +2812,945 @@ def matrix(workers=1):
         fuel=8192,
     )
 
+    # Observe closure bindings through independent reads and writes. The
+    # negative controls must reach the assertion and fail in the VM.
+    check(
+        "loaded-cell-1",
+        'local f=load("return 3") local k,e=debug.getupvalue(f,1) assert(k=="_ENV" and e==_G)',
+        1,
+        fuel=8192,
+    )
+    check(
+        "loaded-cell-2",
+        'local a={x=5} local f=load("return x",nil,"t",a) local k,e=debug.getupvalue(f,1) assert(k=="_ENV" and e==a and f()==5)',
+        1,
+        fuel=8192,
+    )
+    check(
+        "loaded-cell-3",
+        'local f=load("return 3",nil,"t",false) local k,e=debug.getupvalue(f,1) assert(k=="_ENV" and e==false)',
+        1,
+        fuel=8192,
+    )
+    check(
+        "loaded-cell-4",
+        'local f=load("return _ENV",nil,"t",nil) local k,e=debug.getupvalue(f,1) assert(k=="_ENV" and e==nil and f()==nil)',
+        1,
+        fuel=8192,
+    )
+    check(
+        "loaded-cell-5",
+        'local f=load("return 3") assert(select("#",debug.getupvalue(f,2))==0 and select("#",debug.getupvalue(f,0))==0)',
+        1,
+        fuel=8192,
+    )
+    check(
+        "loaded-cell-6",
+        'local f=load("return x") local a={x=7} assert(debug.setupvalue(f,1,a)=="_ENV" and f()==7)',
+        1,
+        fuel=8192,
+    )
+    check(
+        "loaded-cell-7",
+        'local f=load("return x") local t={x=12} local g=load("return x",nil,"t",t) debug.setupvalue(f,1,{x=-5}) assert(f()==-5 and g()==12)',
+        1,
+        fuel=8192,
+    )
+    check(
+        "loaded-cell-8",
+        'local f=load("return function()return x end",nil,"t",{x=2}) local g=f() assert(g()==2) debug.setupvalue(f,1,{x=3}) assert(g()==3)',
+        2,
+        fuel=8192,
+    )
+    check(
+        "loaded-cell-9",
+        'local f=load("return function()return x end") local g=f() debug.setupvalue(f,1,{x=4}) collectgarbage() assert(g()==4)',
+        1,
+        fuel=8192,
+    )
+    check(
+        "loaded-cell-10",
+        'local f=load("return _ENV") assert(debug.setupvalue(f,2,{})==nil and f()==_G)',
+        1,
+        fuel=8192,
+    )
+    check(
+        "loaded-cell-11",
+        'local a,b=debug.getupvalue(load("return true"),1) assert(a=="not_ENV")',
+        0,
+        status=FAILED,
+        fuel=8192,
+    )
+    check(
+        "loaded-cell-12",
+        'local f=load("return a",nil,"t",{a=5}) debug.setupvalue(f,1,{a=6}) assert(f()==5)',
+        0,
+        status=FAILED,
+        fuel=8192,
+    )
+    check(
+        "loaded-cell-13",
+        'local f=load("_ENV=... return v") local e={v=3} assert(f(e)==3) local k,t=debug.getupvalue(f,1) assert(t==e and k=="_ENV")',
+        2,
+        fuel=8192,
+    )
+    check(
+        "captured-cell-1",
+        'local x=3 local f=function()return x end local k,y=debug.getupvalue(f,1) assert(k=="x" and y==3)',
+        1,
+        fuel=8192,
+    )
+    check(
+        "captured-cell-2",
+        "local x=3 local f=function()return x end local k,y=debug.getupvalue(f,2) assert(k==nil and y==nil)",
+        1,
+        fuel=8192,
+    )
+    check(
+        "captured-cell-3",
+        "local x=3 local f=function()return x end assert(debug.upvalueid(f,1)~=nil)",
+        1,
+        fuel=8192,
+    )
+    check(
+        "captured-cell-4",
+        'local x=3 local f=function()return x end assert(type(debug.upvalueid(f,1))=="userdata")',
+        1,
+        fuel=8192,
+    )
+    check(
+        "captured-cell-5",
+        "local x=3 local f=function()return x end local g=function()return x end assert(debug.upvalueid(f,1)==debug.upvalueid(g,1))",
+        1,
+        fuel=8192,
+    )
+    check(
+        "captured-cell-6",
+        "local x=3 local f=function()return x end local x=3 local g=function()return x end assert(debug.upvalueid(f,1)~=debug.upvalueid(g,1))",
+        1,
+        fuel=8192,
+    )
+    check(
+        "captured-cell-7",
+        'local x=3 local f=function()return x end assert(debug.setupvalue(f,1,"new")=="x" and x=="new" and f()==x)',
+        1,
+        fuel=8192,
+    )
+    check(
+        "captured-cell-8",
+        "local x=3 local f=function()return x+x end assert(debug.upvalueid(f,2)==nil)",
+        1,
+        fuel=8192,
+    )
+    check(
+        "captured-cell-9",
+        'local x,y=3,7 local f=function(x)return x+y end local k,v=debug.getupvalue(f,1) assert(k=="y" and v==7 and debug.upvalueid(f,2)==nil)',
+        1,
+        fuel=8192,
+    )
+    check(
+        "captured-cell-10",
+        'local x,y=3,7 local f=function()return x+y+y end local k,v=debug.getupvalue(f,2) assert(k=="y" and v==7 and debug.upvalueid(f,3)==nil)',
+        1,
+        fuel=8192,
+    )
+    check(
+        "captured-cell-11",
+        'local x=2 local a,b local f=function()return a,b,x end local k,v=debug.getupvalue(f,2) assert(k=="b" and v==nil and debug.upvalueid(f,2)~=nil)',
+        1,
+        fuel=8192,
+    )
+    check(
+        "captured-cell-12",
+        "local f=function()return 3 end assert(debug.upvalueid(f,1)==nil)",
+        1,
+        fuel=8192,
+    )
+    check(
+        "captured-cell-13",
+        'local f=load("return x") local g=load("return x") assert(debug.upvalueid(f,1)~=nil and debug.upvalueid(f,1)~=debug.upvalueid(g,1))',
+        1,
+        fuel=8192,
+    )
+    check(
+        "captured-cell-14",
+        'local x=3 local f=function()return x end assert(debug.upvalueid(f,0)==nil and select("#",debug.getupvalue(f,0))==0)',
+        1,
+        fuel=8192,
+    )
+    check(
+        "captured-cell-15",
+        'local x=3 local f=function()return x end local k,y=debug.getupvalue(f,1) assert(k=="x" and y==7)',
+        0,
+        status=FAILED,
+        fuel=8192,
+    )
+    check(
+        "captured-cell-16",
+        "local x=3 local f=function()return x end local x=3 local g=function()return x end assert(debug.upvalueid(f,1)==debug.upvalueid(g,1))",
+        0,
+        status=FAILED,
+        fuel=8192,
+    )
+    check(
+        "shared-cell-1",
+        "local x,y=1,2 local f=function()return x end local g=function()return y end debug.upvaluejoin(f,1,g,1) assert(f()==2 and g()==2 and debug.upvalueid(f,1)==debug.upvalueid(g,1))",
+        1,
+        fuel=8192,
+    )
+    check(
+        "shared-cell-2",
+        "local x,y=1,2 local f=function()return x end local g=function()return y end debug.upvaluejoin(f,1,g,1) y=33 assert(f()==33 and g()==33 and x==1)",
+        1,
+        fuel=8192,
+    )
+    check(
+        "shared-cell-3",
+        "local x,y=1,2 local f=function(a)x=a end local g=function()return y end debug.upvaluejoin(f,1,g,1) f(9) assert(g()==9 and x==1 and y==9)",
+        1,
+        fuel=8192,
+    )
+    check(
+        "shared-cell-4",
+        'local x,y=1,2 local f=function()return x end local g=function()return y end debug.upvaluejoin(f,1,g,1) assert(debug.setupvalue(f,1,7)=="x") assert(g()==7 and f()==7 and x==1 and y==7)',
+        2,
+        fuel=8192,
+    )
+    check(
+        "shared-cell-5",
+        'local x,y=1,2 local f=function()return x end local g=function()return y end debug.upvaluejoin(f,1,g,1) local n,v=debug.getupvalue(f,1) assert(n=="x" and v==y)',
+        1,
+        fuel=8192,
+    )
+    check(
+        "shared-cell-6",
+        "local x,y=1,2 local f=function()return x end local h=function()return x end local g=function()return y end debug.upvaluejoin(f,1,g,1) collectgarbage() assert(f()==2 and h()==1)",
+        1,
+        fuel=8192,
+    )
+    check(
+        "shared-cell-7",
+        "local a,b,c=1,2,3 local f=function()return a end local g=function()return b end local h=function()return c end debug.upvaluejoin(f,1,g,1) debug.upvaluejoin(h,1,f,1) debug.upvaluejoin(f,1,f,1) b=8 assert(f()==8 and g()==8 and h()==8)",
+        1,
+        fuel=8192,
+    )
+    check(
+        "shared-cell-8",
+        "local x=3 local f=function()return x end assert(not pcall(debug.upvaluejoin,f,2,f,1)) assert(not pcall(debug.upvaluejoin,f,1,f,2)) assert(f()==3)",
+        3,
+        fuel=8192,
+    )
+    check(
+        "shared-cell-9",
+        "local x=3 local f=function()return x end assert(not pcall(debug.upvaluejoin,{},1,f,1)) assert(not pcall(debug.upvaluejoin,f,1,{},1))",
+        2,
+        fuel=8192,
+    )
+    check(
+        "shared-cell-10",
+        "local x,y=1,2 local f=function()return x end local g=function()return y end debug.upvaluejoin(f,1,g,1) assert(f()==1)",
+        0,
+        status=FAILED,
+        fuel=8192,
+    )
+    check(
+        "shared-cell-11",
+        "local x,y=1,2 local f=function()return x end local g=function()return y end debug.upvaluejoin(f,1,g,1) assert(debug.upvalueid(f,1)~=debug.upvalueid(g,1))",
+        0,
+        status=FAILED,
+        fuel=8192,
+    )
+    check(
+        "shared-cell-12",
+        "local x,y=1,2 local f=function()return x end local g=function()return y end debug.upvaluejoin(f,1,g,1) assert(select('#',debug.upvaluejoin(f,1,g,1))==0)",
+        1,
+        fuel=8192,
+    )
+    check(
+        "environment-cell-1",
+        "local x=4 local f=function(x)return x end assert(debug.upvalueid(f,1)==nil)",
+        1,
+        fuel=8192,
+    )
+    check(
+        "environment-cell-2",
+        'local i=0 local function f()i=i+1 return i end assert(debug.getupvalue(f,1)=="i") assert(f()==1) local n,v=debug.getupvalue(f,1) assert(n=="i" and v==1)',
+        3,
+        fuel=8192,
+    )
+    check(
+        "environment-cell-3",
+        'local x=4 local y=7 local function f(y) return x-y end local n,v=debug.getupvalue(f,1) assert(n=="x" and v==4 and f(1)==3 and debug.upvalueid(f,2)==nil)',
+        1,
+        fuel=8192,
+    )
+    check(
+        "environment-cell-4",
+        'local t={x=3} local x=9 local function f()return t.x end assert(debug.getupvalue(f,1)=="t" and debug.upvalueid(f,2)==nil)',
+        1,
+        fuel=8192,
+    )
+    check(
+        "environment-cell-5",
+        'local x=2 local y=4 local f=function()return x*y end local p=debug.upvalueid(f,2) collectgarbage() assert(p==debug.upvalueid(f,2) and type(p)=="userdata")',
+        1,
+        fuel=8192,
+    )
+    check(
+        "environment-cell-6",
+        'local v={n=1} local f=function()return v end local t=debug.upvalueid(f,1) assert(type(t)=="userdata" and t~=v)',
+        1,
+        fuel=8192,
+    )
+    check(
+        "environment-cell-7",
+        'local f=string.gmatch("xy","(.)") local a,b=debug.getupvalue(f,1) assert(a=="" and b=="xy") assert(f()=="x") local c,d=debug.getupvalue(f,1) assert(c=="" and d==b)',
+        3,
+        fuel=8192,
+    )
+    check(
+        "environment-cell-8",
+        'local a=string.gmatch("xy","(.)") local b=string.gmatch("xy","(.)") assert(type(debug.upvalueid(a,1))=="userdata" and debug.upvalueid(a,1)~=debug.upvalueid(b,1))',
+        1,
+        fuel=8192,
+    )
+    check(
+        "environment-cell-9",
+        "local function f() return 1 end assert(not pcall(debug.getupvalue,{},1))",
+        1,
+        fuel=8192,
+    )
+    check(
+        "environment-cell-10",
+        "local function f() return 1 end assert(not pcall(debug.upvalueid,{},1))",
+        1,
+        fuel=8192,
+    )
+    check(
+        "environment-cell-11",
+        'local f=function()return _ENV end assert(debug.getupvalue(f,1)=="_ENV")',
+        1,
+        fuel=8192,
+    )
+    check(
+        "environment-cell-13",
+        'local function f()return tostring(x) end assert(debug.getupvalue(f,1)=="_ENV")',
+        1,
+        fuel=8192,
+    )
+    check(
+        "environment-cell-14",
+        "local function f(x) return x end local n=select('#',debug.getupvalue(f,1)) assert(n==0)",
+        1,
+        fuel=8192,
+    )
+    check(
+        "environment-cell-15",
+        'local f=assert(load("local x = 7 return function()return x end"))() local n,v=debug.getupvalue(f,1) assert(n=="x" and v==7)',
+        2,
+        fuel=8192,
+    )
+    check(
+        "info-params-1",
+        'local t=debug.getinfo(print,"u") assert(t.isvararg and t.nparams==0 and t.nups==0)',
+        1,
+        fuel=8192,
+    )
+    check(
+        "info-params-2",
+        'local f=function(a,b,c) end local t=debug.getinfo(f,"u") assert(not t.isvararg and t.nparams==3 and t.nups==0)',
+        1,
+        fuel=8192,
+    )
+    check(
+        "info-params-3",
+        'local x=3 local t=debug.getinfo(function(a,b,...)return x+a+x end,"u") assert(t.isvararg and t.nparams==2 and t.nups==1)',
+        1,
+        fuel=8192,
+    )
+    check(
+        "info-params-4",
+        'local x=3 local z=12 local t=debug.getinfo(function(a,b,...x)return x[1]+z end,"u") assert(t.isvararg and t.nparams==2 and t.nups==1)',
+        1,
+        fuel=8192,
+    )
+    check(
+        "info-params-5",
+        "local f=load('return 4') local t=debug.getinfo(f,'u') assert(t.isvararg and t.nparams==0 and t.nups==1)",
+        1,
+        fuel=8192,
+    )
+    check(
+        "info-params-6",
+        "local y=3 local f=function(x) return x+y end local a=debug.getupvalue(f,1) local b=debug.getinfo(f,'u') assert(a==\"y\" and b.nups==1 and b.nparams==1)",
+        1,
+        fuel=8192,
+    )
+    check(
+        "info-params-7",
+        "local y=3 local f=function(x) return x+y end local a=debug.getupvalue(f,2) local b=debug.getinfo(f,'u') assert(a==nil and b.nups==1 and b.nparams==1)",
+        1,
+        fuel=8192,
+    )
+    check(
+        "info-params-8",
+        "local y=3 local f=function(x) return x+y end local a=debug.getinfo(f,'u') local b=debug.getinfo(f,'u') assert(a~=b and a.nparams==1 and b.nparams==1)",
+        1,
+        fuel=8192,
+    )
+    check(
+        "info-params-9",
+        "local x=3 local f=function(y) return x+y end local t=debug.getinfo(f,'u') assert(t.nups==0)",
+        0,
+        status=FAILED,
+        fuel=8192,
+    )
+    check(
+        "info-params-10",
+        "local f=function(...) return ... end local t=debug.getinfo(f,'u') assert(t.nparams==1)",
+        0,
+        status=FAILED,
+        fuel=8192,
+    )
+    check(
+        "info-identity-1",
+        'local dbg,check=debug,assert local t={} local _ENV=t local f=function()return foo end local k,e=dbg.getupvalue(f,1) check(k=="_ENV" and e==t)',
+        1,
+        fuel=8192,
+    )
+    check(
+        "info-identity-2",
+        "local dbg,check=debug,assert local function f()return x end local _ENV={} local function g()return x end check(dbg.upvalueid(f,1)~=dbg.upvalueid(g,1))",
+        1,
+        fuel=8192,
+    )
+    check(
+        "info-identity-3",
+        'local debug,assert=debug,assert local _ENV={} local f=function()return x end local n,v=debug.getupvalue(f,1) assert(n=="_ENV" and v==_ENV)',
+        1,
+        fuel=8192,
+    )
+    check(
+        "info-identity-4",
+        'local assert,debug=assert,debug local _ENV={} local function f()return x,y,_ENV end local t=debug.getinfo(f,"u") assert(t.nups==1) assert(debug.getupvalue(f,1)=="_ENV" and debug.upvalueid(f,2)==nil)',
+        2,
+        fuel=8192,
+    )
+    check(
+        "info-identity-5",
+        'local table1={};local t=load("return a",nil,"t",table1) local t2=load("return a",nil,"t",table1) assert(debug.upvalueid(t,1)~=debug.upvalueid(t2,1))',
+        1,
+        fuel=8192,
+    )
+    check(
+        "info-identity-6",
+        'local x=1 local f=function()return x end local y=2 local g=function() return y end debug.upvaluejoin(f,1,g,1) assert(debug.getinfo(f,"u").nups==1) assert(debug.getupvalue(f,1)=="x")',
+        2,
+        fuel=8192,
+    )
+    check(
+        "info-identity-7",
+        "local f=function()return 1 end assert(not pcall(debug.upvaluejoin, f,1,f,1))",
+        1,
+        fuel=8192,
+    )
+    check(
+        "info-identity-8",
+        'local x=5 local f=function()return x end local v=debug.upvalueid(f,1) assert(type(v)=="userdata") assert(not pcall(debug.getupvalue,v,1))',
+        2,
+        fuel=8192,
+    )
+    check(
+        "info-identity-9",
+        'local sum=0 local function step(a)sum=sum+a return sum end local f=step for i=1,5 do assert(f(1)==i) local k,n=debug.getupvalue(f,1) assert(k=="sum" and n==i) end',
+        10,
+        fuel=8192,
+    )
+    check(
+        "info-identity-10",
+        "local f=function()return _ENV end local x=debug.upvalueid(f,1) assert(type(x)=='userdata' and x~=nil) assert(debug.upvalueid(f,2)==nil)",
+        2,
+        fuel=8192,
+    )
+    check(
+        "info-identity-11",
+        "local x=2 local f=function(z)return x+z end local g=function()return x end local a=debug.upvalueid(f,1) collectgarbage() assert(debug.upvalueid(g,1)==a)",
+        1,
+        fuel=8192,
+    )
+    check(
+        "info-identity-12",
+        'local function f(a,b,...)return a end local t=debug.getinfo(f,"u") assert(t.nups==0 and t.nparams==2 and t.isvararg)',
+        1,
+        fuel=8192,
+    )
+    check(
+        "info-identity-13",
+        'local localName="unchanged" local f=function()return localName end assert(debug.setupvalue(f,2,1)==nil and f()=="unchanged")',
+        1,
+        fuel=8192,
+    )
+    check(
+        "info-identity-14",
+        'local _ENV=_ENV local f=function()return math.type(1) end local n,v=debug.getupvalue(f,1) assert(n=="_ENV" and v==_ENV)',
+        1,
+        fuel=8192,
+    )
+    check(
+        "info-identity-15",
+        'local x=7 local function f()return x end local n,v=debug.getupvalue(f,0) assert(n=="x")',
+        0,
+        status=FAILED,
+        fuel=8192,
+    )
+    check(
+        "info-identity-16",
+        "local x=7 local function f()return x end local y=9 local function g()return y end debug.upvaluejoin(g,1,f,1) x=40 assert(g()==7)",
+        0,
+        status=FAILED,
+        fuel=8192,
+    )
+    check(
+        "call-name-2",
+        'local function g() local n=debug.getinfo(1,"n") assert(n.name=="g" and n.namewhat=="local") end g()',
+        1,
+        fuel=8192,
+    )
+    check(
+        "call-name-3",
+        'function hello() local n=debug.getinfo(1,"n") assert(n.name=="hello" and n.namewhat=="global") end hello()',
+        1,
+        fuel=8192,
+    )
+    check(
+        "call-name-4",
+        'local t={} t.x=function() local n=debug.getinfo(1,"n") assert(n.name=="x" and n.namewhat=="field") end t.x()',
+        1,
+        fuel=8192,
+    )
+    check(
+        "call-name-5",
+        'local t={} t.sample=function(self) local n=debug.getinfo(1,"n") assert(n.name=="sample" and n.namewhat=="method") end t:sample()',
+        1,
+        fuel=8192,
+    )
+    check(
+        "call-name-6",
+        'local function f()return debug.getinfo(1,\'n\').name end local g=f assert(f()=="f" and g()=="g")',
+        1,
+        fuel=8192,
+    )
+    check(
+        "call-name-7",
+        'local function id(x)return x end local function test(a) local n=debug.getinfo(1,"n") assert(n.name=="test") end test(id(123))',
+        1,
+        fuel=8192,
+    )
+    check(
+        "call-name-8",
+        "local function f()return debug.getinfo(1,'n').name end assert(f()==\"g\")",
+        0,
+        status=FAILED,
+        fuel=8192,
+    )
+    check(
+        "call-name-9",
+        "local function f()return debug.getinfo(1,'n').namewhat end assert(f()==\"global\")",
+        0,
+        status=FAILED,
+        fuel=8192,
+    )
+    check(
+        "call-name-10",
+        "local function f()return debug.getinfo(1,'n').name end assert(({run=f}).run()==\"run\")",
+        1,
+        fuel=8192,
+    )
+    check(
+        "call-name-11",
+        "local t=debug.getinfo(1,'n') assert(t.name==nil and t.namewhat==\"\")",
+        1,
+        fuel=8192,
+    )
+    check(
+        "call-name-12",
+        "local t=debug.getinfo(print,'n') assert(t.name==nil and t.namewhat==\"\")",
+        1,
+        fuel=8192,
+    )
+    check(
+        "call-name-13",
+        'local function hello()return debug.getinfo(1,"n") end local f=hello local a=f() local b=hello() assert(a.name=="f" and b.name=="hello")',
+        1,
+        fuel=8192,
+    )
+    check(
+        "call-nested-1",
+        'function greeting() return debug.getinfo(1,"n").name end assert(greeting()=="greeting")',
+        1,
+        fuel=8192,
+    )
+    check(
+        "call-nested-2",
+        'local f=function()return debug.getinfo(1,"n").name end local x=f() assert(x=="f")',
+        1,
+        fuel=8192,
+    )
+    check(
+        "call-nested-3",
+        "local function f(n) local t=debug.getinfo(1,\"n\") assert(t.name=='f') if n>0 then f(n-1) end end f(3)",
+        4,
+        fuel=8192,
+    )
+    check(
+        "call-nested-4",
+        'local function f(n) local t=debug.getinfo(1,"n") return t.name end local function a() return 1 end local b=f(a()) assert(b=="f")',
+        1,
+        fuel=8192,
+    )
+    check(
+        "call-nested-5",
+        'local function f()local t=debug.getinfo(1,"n") return t.name end local g=f local x=g() assert(x=="g")',
+        1,
+        fuel=8192,
+    )
+    check(
+        "call-nested-6",
+        'local function f() return debug.getinfo(1,"n").name end local function g()local h=f return (h()) end assert(g()=="h")',
+        1,
+        fuel=8192,
+    )
+    check(
+        "call-nested-7",
+        'local function f(x) return debug.getinfo(1,"n").name end local t={a=f,b=f} local x,y=t.a(1),t.b(2) assert(x=="a" and y=="b")',
+        1,
+        fuel=8192,
+    )
+    check(
+        "call-nested-8",
+        'local function f() local t=debug.getinfo(1,"n") return t.namewhat end local t={f=f} assert(t.f()=="field") assert(t:f()=="method")',
+        2,
+        fuel=8192,
+    )
+    check(
+        "call-nested-9",
+        'local g=function() local t=debug.getinfo(1,"n") return t.name end function h()local x=g() return x end assert(h()=="g")',
+        1,
+        fuel=8192,
+    )
+    check(
+        "call-nested-10",
+        "local t={} t.x=function() local y=debug.getinfo(1,'n') return y.name end assert(t.x()=='t')",
+        0,
+        status=FAILED,
+        fuel=8192,
+    )
+
+    check(
+        "native-info-1",
+        'assert(not pcall(debug.getinfo, print,"X")) assert(not pcall(debug.getinfo,0,">")) assert(not debug.getinfo(1000)) assert(not debug.getinfo(-1))',
+        4,
+        fuel=8192,
+    )
+    check(
+        "native-info-2",
+        'local v=debug.getinfo(print) assert(v.what=="C" and v.short_src=="[C]" and v.source=="=[C]" and v.func==print and v.name==nil and v.namewhat=="") assert(v.linedefined==-1 and v.lastlinedefined==-1 and v.currentline==-1)',
+        2,
+        fuel=8192,
+    )
+    check(
+        "native-info-3",
+        'local v=debug.getinfo(assert,"L") assert(v.activelines==nil and next(v)==nil)',
+        1,
+        fuel=8192,
+    )
+    check(
+        "native-info-4",
+        'local v=debug.getinfo(print,"SfL") assert(v.func==print and v.what=="C" and v.activelines==nil and v.nparams==nil)',
+        1,
+        fuel=8192,
+    )
+    check(
+        "native-info-5",
+        "local v=debug.getinfo(math.sin) assert(v.isvararg and v.nparams==0 and v.nups==0 and v.extraargs==0 and v.istailcall==false)",
+        1,
+        fuel=8192,
+    )
+    check(
+        "native-info-6",
+        'local g=string.gmatch("x","x") local v=debug.getinfo(g) assert(v.nups>0 and v.func==g and v.what=="C") assert(g()=="x")',
+        2,
+        fuel=8192,
+    )
+    check(
+        "native-info-7",
+        'local x="u" local v=debug.getinfo(assert,x.."t") assert(v.isvararg and v.istailcall==false and v.currentline==nil)',
+        1,
+        fuel=8192,
+    )
+    check(
+        "native-info-8",
+        'assert(not pcall(debug.getinfo, print,"uQ")) assert(not pcall(debug.getinfo, false))',
+        2,
+        fuel=8192,
+    )
+    check("native-info-9", 'local v=debug.getinfo(rawget,"") assert(next(v)==nil)', 1, fuel=8192)
+    check(
+        "native-info-10",
+        'local v=debug.getinfo(string.char,"f") assert(v.func==string.char and v.name==nil and v.source==nil)',
+        1,
+        fuel=8192,
+    )
+    check(
+        "native-info-11",
+        'local v=debug.getinfo(print,"u") assert(v.namewhat==nil and v.func==nil and v.nparams==0)',
+        1,
+        fuel=8192,
+    )
+    check(
+        "native-info-12",
+        'local v=debug.getinfo(print,"n") assert(v.namewhat=="" and v.what==nil and v.name==nil)',
+        1,
+        fuel=8192,
+    )
+    check(
+        "native-info-13",
+        'local v=debug.getinfo(print,"rt") assert(v.ftransfer==0 and v.ntransfer==0 and v.extraargs==0 and not v.istailcall)',
+        1,
+        fuel=8192,
+    )
+    check(
+        "native-info-14",
+        'local v=debug.getinfo(print,"u") assert(v.what=="C")',
+        0,
+        status=FAILED,
+        fuel=8192,
+    )
+    check(
+        "native-info-15",
+        'local v=debug.getinfo(print) assert(v.what=="Lua")',
+        0,
+        status=FAILED,
+        fuel=8192,
+    )
+    check(
+        "global-capture-1",
+        'global A local function f()return A end local n,v=debug.getupvalue(f,1) assert(n=="_ENV" and v==_ENV)',
+        1,
+        fuel=8192,
+    )
+    check(
+        "global-capture-2",
+        'global X; local t={X=3} local get=debug.getupvalue local check=assert local _ENV=t local function f()return X end local n,v=get(f,1) check(n=="_ENV" and v==t and f()==3)',
+        1,
+        fuel=8192,
+    )
+    check(
+        "global-capture-3",
+        'local x=4 global X local function f()return X+x end local n,v=debug.getupvalue(f,2) assert(n=="x" and v==4)',
+        1,
+        fuel=8192,
+    )
+    check(
+        "global-capture-4",
+        'local y=9 local x=7 global A local function f()return y*x+A end assert(debug.getupvalue(f,1)=="y" and debug.getupvalue(f,2)=="x" and debug.getupvalue(f,3)=="_ENV")',
+        1,
+        fuel=8192,
+    )
+    check(
+        "global-capture-5",
+        'global A,B local f=function()return A+B end assert(debug.getinfo(f,"u").nups==1) assert(debug.upvalueid(f,2)==nil)',
+        2,
+        fuel=8192,
+    )
+    check(
+        "global-capture-6",
+        'local f=load("return Y",nil,"t",{Y=2}) local n,v=debug.getupvalue(f,1) assert(n=="_ENV" and v.Y==2) assert(debug.upvalueid(f,0)==nil)',
+        2,
+        fuel=8192,
+    )
+    check(
+        "global-capture-7",
+        "global A; local function f()return A end local get=debug.getupvalue local check=assert local t={} local _ENV=t local n,v=get(f,1) check(v==t)",
+        0,
+        status=FAILED,
+        fuel=8192,
+    )
+    check(
+        "member-identity-1",
+        'local t={source=1} assert(t.source==1 and t["source"]==1)',
+        1,
+        fuel=8192,
+    )
+    check(
+        "member-identity-2",
+        'local t={source=1} t.source=2 assert(t.source==2 and t["source"]==2)',
+        1,
+        fuel=8192,
+    )
+    check(
+        "member-identity-3",
+        'local t={source=1,axis=2} local k="so".."urce" assert(t[k]==1 and t.axis==2)',
+        1,
+        fuel=8192,
+    )
+    check(
+        "member-identity-4",
+        'local t=debug.getinfo(print) assert(t["source"]=="=[C]" and t.source=="=[C]")',
+        1,
+        fuel=8192,
+    )
+    check(
+        "member-identity-5",
+        'local t=debug.getinfo(print,"S") local k="so".."urce" assert(t[k]==t.source)',
+        1,
+        fuel=8192,
+    )
+    check(
+        "member-identity-6",
+        'local x=debug.getinfo(print,"uSf") assert(x.func==print and x.source=="=[C]" and x.namewhat==nil)',
+        1,
+        fuel=8192,
+    )
+    check(
+        "member-identity-7", "local t={label=3,gap=2} assert(t.gap==2 and t.label==3)", 1, fuel=8192
+    )
+    check(
+        "member-identity-8",
+        'local t={source=1} local k="source" assert(t[k]==3)',
+        0,
+        status=FAILED,
+        fuel=8192,
+    )
+    check(
+        "member-method",
+        'local t={source=function(self)return self.label end,label="ok"} assert(t:source()=="ok")',
+        1,
+        fuel=8192,
+    )
+    check(
+        "member-dead",
+        "local t={label=3} assert(true or t.label==4) assert(not(false and t.label==5))",
+        2,
+        fuel=8192,
+    )
+    check(
+        "member-in-index",
+        'local t=setmetatable({},{__index=function(t,k) return k end}) assert(t.source=="source" and t.label=="label")',
+        1,
+        fuel=8192,
+    )
+    check(
+        "member-parameters",
+        "local function f(source,label) local v={source=source,label=label} return v.source+v.label end assert(f(20,22)==42)",
+        1,
+        fuel=8192,
+    )
+    check(
+        "member-path",
+        'local t={source={gap=3}} assert(t.source.gap==3) t.source.gap=7 assert(t["source"]["gap"]==7)',
+        2,
+        fuel=8192,
+    )
+    check(
+        "member-key",
+        'local t={source=3,axis=false} t["source"]=8 local n=0 for k,v in pairs(t) do assert(k=="source" or k=="axis") n=n+1 end assert(n==2 and t.source==8 and t.axis==false)',
+        3,
+        fuel=8192,
+    )
+    check(
+        "member-write",
+        'local t={} t.source=2 t.label=3 assert(rawget(t,"source")==2 and t.label==3) t["label"]=nil assert(t.label==nil)',
+        2,
+        fuel=8192,
+    )
+    check(
+        "member-call-site",
+        'local t={} t.source=function()local n=debug.getinfo(1,"n") return n.name,n.namewhat end local a,b=t:source() assert(a=="source" and b=="method")',
+        1,
+        fuel=8192,
+    )
+    check(
+        "member-calculated",
+        'local k="s".."ource" local t={[k]=5} assert(t.source==5)',
+        1,
+        fuel=8192,
+    )
+    check(
+        "member-byte-nul", 'local t={label=3} assert(t["label"..string.char(0)]==nil)', 1, fuel=8192
+    )
+    check(
+        "concat-binary",
+        'local a=string.char(0,255) local x=a.."x" local y=x..a assert(y==a.."x"..a and string.byte(y,5)==255)',
+        1,
+        fuel=8192,
+    )
+    check(
+        "concat-sides",
+        'local a="ax".."b" local b="y"..a local c=a.."z" assert(b..c=="yaxbaxbz") assert(a=="axb")',
+        2,
+        fuel=8192,
+    )
+    check(
+        "concat-wrong", 'local x="ab" local y="c" assert(x..y==y..x)', 0, status=FAILED, fuel=8192
+    )
+
+    check(
+        "member-context-1",
+        'local t={} function t:source(x) return self.label..x end t.label="a" assert(t:source("b")=="ab")',
+        1,
+        fuel=8192,
+    )
+    check(
+        "member-context-2",
+        "local t={source={}} function t.source.gap(x)return x+1 end assert(t.source.gap(2)==3)",
+        1,
+        fuel=8192,
+    )
+    check("member-context-3", 'local source="xy" assert(("ab"..source)=="abxy")', 1, fuel=8192)
+    check("member-context-4", 'local source="xy" assert(("ab".. source)=="abxy")', 1, fuel=8192)
+    check(
+        "member-context-5",
+        'local label="abc" local a={} a.gap=label assert(a.gap==label)',
+        1,
+        fuel=8192,
+    )
+    check(
+        "member-context-6",
+        'local label="a" local t={label=label} assert(t.label==label)',
+        1,
+        fuel=8192,
+    )
+    check("member-context-7", "local v=0 goto source v=1 ::source:: assert(v==0)", 1, fuel=8192)
+    check(
+        "member-context-8",
+        'local f=load("local t={source=5} return t.source") assert(f()==5)',
+        1,
+        fuel=8192,
+    )
+    check(
+        "member-context-9",
+        'local f=load("return t.source",nil,"t",{t={source=4}}) assert(f()==4)',
+        1,
+        fuel=8192,
+    )
+    check(
+        "member-context-10", 'local f=load("return {source=6}") assert(f().source==6)', 1, fuel=8192
+    )
+    check(
+        "member-context-11",
+        'local source="z" local r={a="c"..source} assert(r.a=="cz")',
+        1,
+        fuel=8192,
+    )
+    check("member-context-12", 'local t={source="ok"} assert(t.source.."!"=="ok!")', 1, fuel=8192)
+    check("member-context-13", 'local axis="y" local a="A" ..axis assert(a=="Ay")', 1, fuel=8192)
+    check(
+        "member-context-14",
+        'local t = {foo=2} local x="first." .. t.foo assert(x=="first.2")',
+        1,
+        fuel=8192,
+    )
     # The unmodified cases are deliberately independent of the file driver.
     for category, file, first, last, passed, branches in [
         *(("language", "strings", n, n, 1, []) for n in range(21, 38)),

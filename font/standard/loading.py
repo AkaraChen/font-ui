@@ -50,6 +50,12 @@ def loader(m, register, promote, take, push, pop, remove, getenv, registry, copy
     r(["received", COUNT[2], U, U, "textMode", ENV, VAL], ["loadInput", 6, 7])
     r(["got", U, "textMode", ENV, VAL], ["loadInput", 4, 5])
     r(["got", "nil", "textMode", ENV, VAL], ["received", COUNT[2], "textDenied", "nil"])
+    # A main chunk owns a single _ENV upvalue, even if the body
+    # never refers to it. Create a fresh cell per load, shared by
+    # nested closures but independent of other main chunks.
+    r(["loadInput", "nil", VAL], ["find", "nil", "readBinding", "_ENV", "chunkOuterEnv", 3])
+    r(["got", PTR, "chunkOuterEnv", VAL], ["new", "nil", 2, "_ENV", "withEnv", "boundRoot", 4])
+    r(["withEnv", PTR, "boundRoot", VAL], ["loadInput", 2, 4])
     move(["loadInput", ENV, VAL], ["loadType", 3, 2])
     r(["loadType", VAL], ["call", COUNT[1], 2, "type", "readerType", 2])
     r(["got", "kind.function", "readerType", VAL], ["readerBody", 4, "emptyString"])

@@ -1,0 +1,398 @@
+"""Inspect closure bindings and call sites inside the GSUB interpreter.
+
+The capture walk borrows the caller's source cursor. It never evaluates
+the body. A returned identifier denotes the binding cell, not a copy of
+its current value. The temporary name stack uses the loop prologue's
+registers only between prologues, where no loop name is pending.
+"""
+
+from lex import END, ENTRIES, FUN, TOKENS
+from lex import INTEGERS as U
+from machine import rename, reorder
+from runtime import BUILTINS, COUNT, DATA, ENV, KEY_STRINGS, NAMES, PTR, STRING, VAL
+
+
+def visit(m, register, promote, take, push, pop, remove, enter, look, copy, drop):
+
+    r = m.rule
+    move = reorder(m, *register("target", DATA), promote)
+
+    modes = ["setChunkEnv", "inspectEnv", "idEnv", "joinEnv"]
+    r(["classOf", ENV, VAL, NAMES], ["got", "kind.userdata"])
+    move(["call", COUNT[2], U, PTR, "debug.upvalueid"], ["read", 4, "inspectClosure", "idEnv", 3])
+    r(["inspectClosure", "closure", PTR, ENTRIES, "idEnv", U[1]], ["got", 3])
+    r(["inspectClosure", "closure", PTR, ENTRIES, "idEnv", U], ["got", "nil"])
+    tags = ["iterFirst", "iterNext"]
+    r(["inspectClosure", tags, PTR, U, "inspectEnv", U[1]], ["read", 3, "gmatchSubject"])
+    r(["gmatchSubject", PTR, ENV, [*STRING, *PTR]], ["received", COUNT[2], 4, "emptyString"])
+    r(["inspectClosure", tags, PTR, U, "idEnv", U[1]], ["got", 3])
+    r(["classOf", PTR, ENV, [*STRING, *PTR]], ["got", "kind.userdata"])
+    r(["inspectClosure", tags, PTR, U, modes, [U[2], U[3]]], ["unsupported.iteratorUpvalue"])
+    r(["inspectClosure", tags, PTR, U, "idEnv", U], ["got", "nil"])
+    r(["inspectClosure", tags, PTR, U, "inspectEnv", U], ["received", COUNT[0]])
+    r(["call", COUNT[2], U, BUILTINS, "debug.upvalueid"], ["got", "nil"])
+    r(["call", COUNT[2], U, BUILTINS, "debug.getupvalue"], ["received", COUNT[0]])
+    r(["call", COUNT[3], VAL, U, BUILTINS, "debug.setupvalue"], ["received", COUNT[0]])
+    # Resolve the source first. A join aliases the actual lexical cell,
+    # including later writes, without replacing the recipient's siblings.
+    join = "debug.upvaluejoin"
+    move(["call", COUNT[4], U, PTR, U, PTR, join], ["read", 4, "joinSource", 3, 4, 5, 6])
+    r(["call", COUNT[4], VAL, VAL, VAL, VAL, join], ["raise", "handlerExpected"])
+    r(
+        ["joinSource", "closure", ENV, [*FUN, *ENTRIES], U, PTR, U, PTR],
+        ["call", COUNT[2], 5, 6, "debug.upvalueid", "joinTarget", 7, 8],
+    )
+    r(["joinSource", DATA, DATA, DATA, U, PTR, U, PTR], ["raise", "handlerExpected"])
+    r(["got", "nil", "joinTarget", U, PTR], ["raise", "boundsExpected"])
+    move(["got", PTR, "joinTarget", U, PTR], ["read", 5, "inspectClosure", "joinEnv", 4, 5, 2])
+    r(
+        ["inspectClosure", "closure", ENV, ENTRIES, "joinEnv", U, PTR, PTR],
+        ["unsupported.joinChunk"],
+    )
+    # The indirect binding stores the destination name separately from
+    # the source cell. Reassigning it preserves the source's own name.
+    move(["found", ENV, "upAlias", PTR, PTR], ["read", 4, "aliasQuery", 2])
+    for n in NAMES:
+        r(
+            ["aliasQuery", "upAlias", n, PTR, ENV, "readBinding", n],
+            ["read", 4, "aliasValue", "loadAlias"],
+        )
+        r(
+            ["aliasQuery", "upAlias", n, PTR, ENV, "set", VAL, n],
+            ["read", 4, "aliasValue", "storeAlias", 4, 7],
+        )
+    r(["aliasQuery", "upAlias", NAMES, PTR, ENV], ["find", 5])
+    r(["aliasValue", ENV, VAL, NAMES, "loadAlias"], ["got", 3])
+    move(["aliasValue", ENV, VAL, NAMES, "storeAlias", PTR, VAL], ["update", 2, 6, 7, 4])
+    from lex import SIGNED, SINGLE, SPELL
+
+    # Inspect the formal parameter list without invoking the function.
+    # The body walk used by getupvalue counts distinct closed cells.
+    inspect_builtin(m, register, promote)
+    inspect_names(m, register, take, push, pop, remove, look, copy, drop, promote)
+    move(
+        ["call", COUNT[2], [*STRING, *PTR], VAL, "debug.getinfo"],
+        ["compare", 3, SINGLE[ord("u")], "infoOption", 4],
+    )
+    r(["different", "infoOption", VAL], ["unsupported.debugOptions"])
+    r(["sameValue", "infoOption", BUILTINS], ["functionInfo", U[0], U[0], "true"])
+    r(["sameValue", "infoOption", PTR], ["read", 3, "infoShape"])
+    r(["sameValue", "infoOption", [*SIGNED[: -len(U)], *U[16:]]], ["got", "nil"])
+    r(["infoShape", tags, PTR, U], ["functionInfo", U[3], U[0], "true"])
+    r(["infoShape", "closure", ENV, ENTRIES], ["functionInfo", U[1], U[0], "true"])
+    r(["infoShape", "closure", ENV, FUN], ["inspectClosure", "closure", 3, 4, "infoEnv", U[0]])
+    r(["infoShape", DATA, DATA, DATA], ["raise", "handlerExpected"])
+    # The same entry labels are used for static and loaded definitions.
+    for f, seek in zip(FUN, enter):
+        r(["inspectClosure", "closure", ENV, f], ["upArgs", "upStop", 3], after=[push, seek])
+    r(["inspectClosure", DATA, DATA, DATA, "joinEnv", U, PTR, PTR], ["raise", "handlerExpected"])
+    r(["inspectClosure", DATA, DATA, DATA, "idEnv", U], ["raise", "handlerExpected"])
+    loaded_cells(r, move)
+    look(["upArgs"], ["upLP"])
+    look(["upLP", "lp"], ["upForm"], [take])
+    formal, read_param = register("paramCount", U[:2])
+    look(["upForm", NAMES], ["upForm", 2, formal[U[0]]], [take])
+    look(["upForm", "comma"], ["upForm"], [take])
+    look(["upForm", "varargs"], ["upRest"], [take])
+    look(["upRest", NAMES], ["upVararg", 2], [take])
+    look(["upRest", "rp"], ["upBody", formal[U[1]]], [take])
+    look(["upVararg", "rp", NAMES], ["upBody", 3, formal[U[1]]], [take])
+    look(["upForm", "rp"], ["upBody"], [take])
+    # Track arity under the visited names, marking parameters as a
+    # separate set so they shadow references but never count as captures.
+    r(["upBody", END], ["upExhausted"], after=[remove, pop])
+    r(["upExhausted", NAMES], ["upExhausted"])
+    r(["upExhausted", "upStop", ENV, "infoEnv", U], ["infoArgs", U[0], "false", 5])
+    r(["infoArgs", U, ["true", "false"], U], ["infoTake", "?", 2, 3, 4], after=read_param)
+    r(["infoTake", U[1], U, "false"], ["infoArgs", 3, "true"])
+    r(["infoTake", U[0], U[:-1]], ["infoArgs", (3, rename(U[:-1], U[1:]))])
+    move(["infoTake", "?", U, ["true", "false"], U], ["functionInfo", 5, 3, 4])
+    r(
+        ["functionInfo", U, U, ["true", "false"]],
+        ["new", 2, SPELL["nups"], "nil", "infoCount", 3, 4],
+    )
+    move(["infoCount", PTR, U, ["true", "false"]], ["new", 3, SPELL["nparams"], 2, "infoVararg", 4])
+    move(["infoVararg", PTR, ["true", "false"]], ["new", 3, SPELL["isvararg"], 2, "infoHead"])
+    r(["infoHead", PTR], ["new", "table", 2, U[0], "got"])
+    r(["upExhausted", "upStop", ENV, "inspectEnv", U], ["discardArity", "received", COUNT[0]])
+    r(["upExhausted", "upStop", ENV, "setChunkEnv", U, VAL], ["discardArity", "received", COUNT[0]])
+    r(["upExhausted", "upStop", ENV, "idEnv", U], ["discardArity", "got", "nil"])
+    r(
+        ["upExhausted", "upStop", ENV, "joinEnv", U, PTR, PTR],
+        ["discardArity", "raise", "boundsExpected"],
+    )
+    # Do not mistake function-local declarations or nested closure
+    # captures for references to the outer environment.
+    r(["upBody", ["local", "global", "lb", *FUN]], ["unsupported.closureUpvalues"])
+    look(["upBody", ["dot", "colon"]], ["upField"], [take])
+    look(["upField", TOKENS], ["upBody"], [take])
+    r(["upBody", NAMES], ["upCandidate", 2], [take])
+    look(["upBody", TOKENS], ["upBody"], [take])
+    saved, undo = register("loopName", NAMES)
+    for n in NAMES:
+        r(["upCandidate", n, n], ["upRestore", 3])
+    r(["upCandidate", NAMES, NAMES], ["upCandidate", 2, (3, saved)])
+    r(["upRestore"], ["upAgain", "?"], after=undo)
+    r(["upAgain", NAMES], ["upRestore", 2])
+    look(["upAgain", "?"], ["upBody"])
+    r(["upCandidate", NAMES, "upStop", ENV], ["upSeek", 2, 4, 4])
+    move(["upSeek", NAMES, PTR], ["read", 3, "captureBinding", 2, 3])
+    for n in NAMES:
+        # An explicit global refers to the current _ENV, not the
+        # declaration record or an older local with the same spelling.
+        r(["captureBinding", ENV, "globalRef", n, n, PTR], ["upGlobal", "upStop"])
+        r(["captureBinding", ENV, VAL, n, n, PTR], ["upMatch", 2, 3, 4, 6])
+    move(["captureBinding", ENV, "upAlias", PTR, NAMES, PTR], ["read", 4, "upMeta", 5, 2])
+    for n in NAMES:
+        r(["upMeta", "upAlias", n, PTR, n, ENV], ["read", 4, "upCell", 4, 5])
+    r(["upMeta", "upAlias", NAMES, PTR, NAMES, ENV], ["upSeek", 5, 6])
+    move(["upCell", ENV, VAL, NAMES, PTR, NAMES], ["upMatch", 2, 3, 6, 5])
+    move(["captureBinding", ENV, [*VAL, "globalRef"], NAMES, NAMES, PTR], ["upSeek", 5, 2])
+    r(["upSeek", "_ENV", "nil"], ["unsupported.closureUpvalues"])
+    # All unresolved names refer to the same _ENV cell. Traverse the
+    # already visited names again so a second global does not count twice.
+    r(["upSeek", NAMES, "nil"], ["upGlobal", "upStop"])
+    r(["upGlobal"], ["upResume", "?"], after=undo)
+    r(["upResume", NAMES], ["upGlobal", 2])
+    r(["upResume", "?"], ["upCandidate", "_ENV"])
+
+    r(
+        ["upMatch", ENV, VAL, NAMES, PTR, ENV, "infoEnv", U[:-1]],
+        ["upRestore", 4, "upStop", 6, 7, (8, rename(U[:-1], U[1:]))],
+    )
+    r(["upMatch", ENV, VAL, NAMES, PTR, ENV, modes, U[0]], ["upRestore", 4, "upStop", 6, 7, 8])
+    r(
+        ["upMatch", ENV, VAL, NAMES, PTR, ENV, "inspectEnv", U[1]],
+        ["upLeave", "received", COUNT[2], 3, (4, KEY_STRINGS)],
+    )
+    r(["upMatch", ENV, VAL, NAMES, PTR, ENV, "idEnv", U[1]], ["upLeave", "got", 5])
+    move(
+        ["upMatch", ENV, VAL, NAMES, PTR, ENV, "setChunkEnv", U[1], VAL],
+        ["upLeave", "read", 5, "setCaptured", 5, 9, (4, KEY_STRINGS)],
+    )
+    move(["setCaptured", ENV, VAL, NAMES, PTR, VAL, STRING], ["replace", 5, 2, 6, 4, "got", 7])
+    move(
+        ["upMatch", ENV, VAL, NAMES, PTR, ENV, "joinEnv", U[1], PTR, PTR],
+        ["upLeave", "new", "upAlias", 4, 10, "aliasMeta", 6, 9],
+    )
+    move(["aliasMeta", PTR, ENV, PTR], ["new", 3, "upAlias", 2, "aliasEnv", 4])
+    move(["aliasEnv", PTR, PTR], ["read", 3, "relinkClosure", 3, 2])
+    move(
+        ["relinkClosure", "closure", ENV, FUN, PTR, PTR],
+        ["replace", 5, "closure", 6, 4, "received", COUNT[0]],
+    )
+    r(
+        ["upMatch", ENV, VAL, NAMES, PTR, ENV, modes, U[2:]],
+        ["upRestore", 4, "upStop", 6, 7, (8, rename(U[2:], U[1:-1]))],
+    )
+    r(["upLeave"], ["upEmpty"], after=[remove, pop])
+    r(["upEmpty"], ["upFlush", "?"], after=undo)
+    r(["upFlush", NAMES], ["upEmpty"])
+    r(["upFlush", "?"], ["discardArity"])
+    r(["discardArity"], ["discardParam", "?"], after=read_param)
+    r(["discardParam", U[:2]], ["discardArity"])
+    r(["discardParam", "?"], [])
+
+
+def inspect_names(m, register, take, push, pop, remove, look, copy, drop, promote):
+    """Read the lexical call site at the saved return cursor, without re-evaluating arguments."""
+    from lex import PC, SINGLE, SOURCE, SPELL
+    from runtime import DEPTH, MEMBER_NAMES, RET
+
+    a = m.a
+    r = m.rule
+    proj = m.projection
+    boundary = "inspectionBoundary"
+    fence = "src." + boundary
+    mark = proj(
+        [
+            (["H", depth], [(0, proj([(["H", ret], [(1, a.change({ret: [fence, ret]}))])]))])
+            for depth, ret in zip(DEPTH[1:], RET)
+        ]
+    )
+    depth = proj(
+        [
+            (
+                ["H", DEPTH],
+                [
+                    (
+                        1,
+                        a.change(
+                            {
+                                d: [d, "bus." + ("true" if i else "false")]
+                                for i, d in enumerate(DEPTH)
+                            }
+                        ),
+                    )
+                ],
+            )
+        ]
+    )
+    # Insert at the first source token, not at H. An advance across the
+    # stack would invalidate the slots of the rule doing the first read.
+    start = proj([(["H", SOURCE], [(1, a.change({t: [PC, t] for t in SOURCE}))])])
+    erase = proj([(["H", fence], [(1, a.change({fence: []}))])])
+    caller, recall = register("caller", ENV)
+    option = SINGLE[ord("n")]
+    r(
+        ["call", COUNT[2], option, U[1], "debug.getinfo"],
+        ["infoLevel", "?"],
+        after=[depth, copy, drop],
+    )
+    r(["infoLevel", "false"], ["nameUnknown"])
+    r(["infoLevel", "true"], ["nameFirst", "nameRoot"], after=[mark, push, start])
+    look(["nameFirst"], ["walkName"])
+    # The open parentheses constitute a stack of pending call sites. At
+    # a closing parenthesis keep the candidate only until the next token.
+    kinds = ["fieldKind", "methodKind", "directName", "emptyString"]
+    labels = [*MEMBER_NAMES, "nil"]
+    for token, kind in [("dot", "fieldKind"), ("colon", "methodKind")]:
+        look(["walkName", token], ["walkField", kind], [take])
+    look(["walkField", MEMBER_NAMES, kinds], ["walkId", 2, 3], [take])
+    r(["walkField", TOKENS, kinds], ["walkName", 2])
+    look(["walkName", NAMES], ["walkId", 2, "directName"], [take])
+    look(["walkId", "lp", MEMBER_NAMES, kinds], ["walkName", 3, 4], [take])
+    r(["walkId", TOKENS, MEMBER_NAMES, kinds], ["walkName", 2])
+    look(["walkName", "lp"], ["walkName", "nil", "emptyString"], [take])
+    look(["walkName", "rp", labels, kinds], ["closedName", 3, 4], [take])
+    r(["closedName", boundary, labels, kinds], ["nameSaved", 3, 4], after=[remove, erase, pop])
+    r(["closedName", TOKENS, labels, kinds], ["walkName", 2])
+    r(["walkName", boundary], ["unsupported.callsite"])
+    look(["walkName", TOKENS], ["walkName"], [take])
+    r(["nameSaved", labels, kinds, labels, kinds], ["nameSaved", 2, 3])
+    r(["nameSaved", NAMES, "directName", "nameRoot"], ["scopeCaller", "?", 2], after=recall)
+    r(["scopeCaller", ENV, NAMES], [(2, caller), "nameScope", 2, 3])
+    r(["nameScope", PTR, NAMES], ["read", 2, "infoScope", 3])
+    for n in NAMES:
+        r(["infoScope", ENV, "globalRef", n, n], ["nameResult", 4, "globalKind"])
+        r(["infoScope", ENV, VAL, n, n], ["nameResult", 4, "localKind"])
+    r(["infoScope", ENV, [*VAL, "globalRef"], NAMES, NAMES], ["nameScope", 2, 5])
+    r(["nameScope", "nil", NAMES], ["nameResult", 3, "globalKind"])
+    r(["nameSaved", MEMBER_NAMES, kinds, "nameRoot"], ["nameResult", 2, 3])
+    r(["nameSaved", "nil", kinds, "nameRoot"], ["nameUnknown"])
+    r(["nameUnknown"], ["new", "emptyString", SPELL["namewhat"], "nil", "infoHead"])
+    r(
+        ["nameResult", MEMBER_NAMES, ["globalKind", "localKind", "methodKind", "fieldKind"]],
+        ["new", (2, KEY_STRINGS), SPELL["name"], "nil", "infoNameTag", 3],
+    )
+    move = reorder(m, *register("target", VAL), promote)
+    move(["infoNameTag", PTR, VAL], ["new", 3, SPELL["namewhat"], 2, "infoHead"])
+
+
+def loaded_cells(r, move):
+    """Loaded main chunks always have one addressable environment cell."""
+    move(
+        ["call", COUNT[2], U, PTR, "debug.getupvalue"],
+        ["read", 4, "inspectClosure", "inspectEnv", 3],
+    )
+    move(
+        ["call", COUNT[3], VAL, U, PTR, "debug.setupvalue"],
+        ["read", 5, "inspectClosure", "setChunkEnv", 4, 3],
+    )
+    r(["inspectClosure", "closure", PTR, ENTRIES, "inspectEnv", U[1]], ["read", 3, "loadUpvalue"])
+    r(["loadUpvalue", "nil", VAL, "_ENV"], ["received", COUNT[2], 3, "key._ENV"])
+    r(
+        ["inspectClosure", "closure", PTR, ENTRIES, "setChunkEnv", U[1], VAL],
+        ["replace", 3, "nil", 7, "_ENV", "got", "key._ENV"],
+    )
+    r(["inspectClosure", "closure", PTR, ENTRIES, "inspectEnv", U], ["received", COUNT[0]])
+    r(["inspectClosure", "closure", PTR, ENTRIES, "setChunkEnv", U, VAL], ["received", COUNT[0]])
+    r(["inspectClosure", "closure"], ["unsupported.closureUpvalues"])
+    r(["inspectClosure", DATA, DATA, DATA, "inspectEnv", U], ["raise", "handlerExpected"])
+    r(["inspectClosure", DATA, DATA, DATA, "setChunkEnv", U, VAL], ["raise", "handlerExpected"])
+
+
+def inspect_builtin(m, register, promote):
+    """Build the fields requested by the option string for primitive functions."""
+    from lex import BYTES, SIGNED, SINGLE, SPELL
+
+    r = m.rule
+    text, read = register("text", [*BYTES, "close"])
+    move = reorder(m, *register("target", DATA), promote)
+    options = [*STRING, *PTR]
+    flags = "flnSrtu"
+    level = [*SIGNED[: -len(U)], *U[16:]]
+    zero = U[0]
+    minus = SIGNED[-len(U) - 1]
+    scalar = ["false", "true", "nil"]
+    r(["call", COUNT[1], level, "debug.getinfo"], ["got", "nil"])
+    r(["call", COUNT[1], scalar, "debug.getinfo"], ["raise", "handlerExpected"])
+    r(["call", COUNT[2], SINGLE[ord(">")], VAL, "debug.getinfo"], ["raise", "invalidOptionError"])
+    r(["call", COUNT[2], options, level, "debug.getinfo"], ["got", "nil"])
+    invalid = [g for i, g in enumerate(SINGLE) if chr(i) not in flags + "L\0"]
+    r(["call", COUNT[2], invalid, VAL, "debug.getinfo"], ["raise", "invalidOptionError"])
+    # Native functions have no source line table. An iterator is itself
+    # a closure over the subject, pattern, and the mutable match state.
+    for prefix, start in [
+        ([], ["defaultInfo"]),
+        (["nil"], ["defaultInfo"]),
+        ([options], ["explicitInfo", 3]),
+    ]:
+        offset = len(prefix)
+        r(
+            ["call", COUNT[1 + offset], *prefix, BUILTINS, "debug.getinfo"],
+            [*start, 3 + offset, zero],
+        )
+    r(["call", COUNT[1], PTR, "debug.getinfo"], ["read", 3, "nativeShape", 3])
+    r(["nativeShape", ["iterFirst", "iterNext"], PTR, U, PTR], ["defaultInfo", 5, U[3]])
+    r(["nativeShape", "closure"], ["unsupported.debugOptions"])
+    r(["nativeShape", DATA, DATA, DATA, PTR], ["raise", "handlerExpected"])
+    subjects = [*BUILTINS, *PTR]
+    r(
+        ["defaultInfo", subjects, U],
+        [*[text[BYTES[ord(c)]] for c in flags], text["close"], "nativeOptions", "nil", 2, 3],
+    )
+    r(
+        ["explicitInfo", options, subjects, U],
+        ["print", 2, text["close"], "nativeOptions", "nil", 3, 4],
+    )
+    r(["nativeOptions", ENV, subjects, U], ["nativeNext", "?", 2, 3, 4], after=read)
+    r(["nativeNext", "close", ENV, subjects, U], ["new", "table", 3, zero, "got"])
+    r(["nativeNext", BYTES[ord("L")]], ["nativeOptions"])
+
+    # Only requested fields are added, using the usual heap entry format.
+    def key(s):
+        return "source" if s == "source" else SPELL[s]
+
+    groups = {
+        "S": [
+            ("source", "builtinSource"),
+            ("short_src", "builtinShort"),
+            ("linedefined", minus),
+            ("lastlinedefined", minus),
+            ("what", SINGLE[ord("C")]),
+        ],
+        "n": [("namewhat", "emptyString")],
+        "l": [("currentline", minus)],
+        "u": [("nups", 5), ("nparams", zero), ("isvararg", "true")],
+        "t": [("istailcall", "false"), ("extraargs", zero)],
+        "r": [("ftransfer", zero), ("ntransfer", zero)],
+        "f": [("func", 4)],
+    }
+    for flag, fields in groups.items():
+        move(
+            ["nativeNext", BYTES[ord(flag)], ENV, subjects, U],
+            [
+                "nativeFill",
+                3,
+                *[x for field, value in fields for x in (value, key(field))],
+                "nativeEnd",
+                4,
+                5,
+            ],
+        )
+    move(
+        [
+            "nativeFill",
+            ENV,
+            VAL,
+            list(map(key, [field for items in groups.values() for field, _ in items])),
+        ],
+        ["new", 3, 4, 2, "nativeField"],
+    )
+    r(["nativeField", PTR], ["nativeFill", 2])
+    r(["nativeFill", PTR, "nativeEnd"], ["nativeOptions", 2])
+    r(["nativeNext", BYTES, ENV, subjects, U], ["nativeInvalid"])
+    r(["nativeInvalid"], ["nativeSkip", "?"], after=read)
+    r(["nativeSkip", BYTES], ["nativeInvalid"])
+    r(["nativeSkip", "close"], ["raise", "invalidOptionError"])

@@ -5,7 +5,18 @@ the table header at its original address. All aliases observe the new head.
 from lex import INTEGERS as INT
 from lex import METHODS, TOKENS
 from machine import rename, reorder
-from runtime import DATA, ENV, FIELDS, KEY_STRINGS, NAMES, OP, PTR, STRING, VAL
+from runtime import (
+    DATA,
+    ENV,
+    FIELDS,
+    KEY_STRINGS,
+    MEMBER_NAMES,
+    NAMES,
+    OP,
+    PTR,
+    STRING,
+    VAL,
+)
 
 
 def assignment_continuations(m, argc, look, register, promote):
@@ -107,7 +118,7 @@ def tables(m, look, take, register, get_target, target, promote, argc):
     )
     hooks = m.projection([(["H", "withMeta"], [(0, redirect)])])
     look(["post", "dot", PTR], ["named", 3], [take])
-    r(["named", NAMES, PTR], ["indexed", 2, 3], [take], after=[hooks])
+    r(["named", MEMBER_NAMES, PTR], ["indexed", 2, 3], [take], after=[hooks])
     r(["post", "ls", PTR], ["expr", "index", 3], [take])
     r(["post", "rs", VAL, "index", PTR], ["indexed", 3, 5], [take], after=[hooks])
     # Preserve the receiver itself, including false and nil. Dot access
@@ -115,7 +126,7 @@ def tables(m, look, take, register, get_target, target, promote, argc):
     r(["post", "ls", VAL], ["expr", "basicKey", 3], [take])
     r(["post", "rs", VAL, "basicKey", VAL], ["basicIndex", 3, 5], [take])
     r(["post", "dot", VAL], ["call", argc[1], 3, "debug.getmetatable", "basicDot", 3])
-    r(["basicName", NAMES, PTR, VAL], ["basicIndex", 2, 4], [take])
+    r(["basicName", MEMBER_NAMES, PTR, VAL], ["basicIndex", 2, 4], [take])
     look(["indexed", keys, PTR, "lvalue"], ["destination", 2, 3])
     # Keep a reversed list of variable names or evaluated (key, table)
     # pairs below the RHS. In particular, assigning a new value to i or

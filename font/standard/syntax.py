@@ -11,6 +11,7 @@ from lex import (
     CONSTANTS,
     ELSE,
     END,
+    ENV_ACCESS,
     FI,
     FIELDS,
     FOR,
@@ -91,7 +92,12 @@ def syntax(m, look, take, remove, ops):
     # Give a chunk that can observe or replace its environment an ordinary
     # outer upvalue. This includes closures created before a reassignment.
     start = m.projection(
-        [(["H", "stmt", "src._ENV"], [(1, m.a.change({"stmt": "startEnvironment"}))])]
+        [
+            (
+                ["H", "stmt", ["src." + key for key in ENV_ACCESS]],
+                [(1, m.a.change({"stmt": "startEnvironment"}))],
+            )
+        ]
     )
     # require and package.loaded also expose the initial table through
     # computed keys, even if the spelling _G never appears as a token.

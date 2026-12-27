@@ -93,8 +93,11 @@ GC_OPTIONS = [
     "generational",
     "param",
 ]
+# Only source-level member keys have visible string spellings. The
+# private child link added to heap fields below is not a Lua member.
+MEMBER_NAMES = [*NAMES, *FIELDS]
 KEY_STRINGS = dict(zip(NAMES, IDENTIFIERS))
-KEY_STRINGS.update({k: "key." + k for k in [*NAMES, *FIELDS] if k not in KEY_STRINGS})
+KEY_STRINGS.update({k: "key." + k for k in MEMBER_NAMES if k not in KEY_STRINGS})
 STRING = [
     *ERRORS,
     *KEY_STRINGS.values(),
@@ -106,6 +109,12 @@ STRING = [
     *COLORS,
     "luaVersion",
     "preloadOrigin",
+    "builtinSource",
+    "builtinShort",
+    "localKind",
+    "globalKind",
+    "fieldKind",
+    "methodKind",
     "packageConfig",
     "utf8Pattern",
 ]
@@ -147,6 +156,7 @@ DATA = [
     *FIELDS,
     "metaSlot",
     "globalRef",
+    "upAlias",
     "baseSlot",
     "libraryField",
     "iterFirst",
@@ -513,6 +523,20 @@ def runtime(m):
         "rangeBound",
         "wideShift",
         "wideChar",
+        "nativeShape",
+        "infoScope",
+        "inspectClosure",
+        "captureBinding",
+        "infoShape",
+        "gmatchSubject",
+        "joinSource",
+        "aliasQuery",
+        "aliasValue",
+        "upMeta",
+        "upCell",
+        "setCaptured",
+        "relinkClosure",
+        "loadUpvalue",
         "readRandom",
         "rndFirst",
         "rndSecond",
@@ -795,6 +819,13 @@ def runtime(m):
         "upFrame",
         "delimiterUnit",
         "newIterator",
+        "nativeField",
+        "infoNameTag",
+        "infoCount",
+        "infoVararg",
+        "infoHead",
+        "aliasMeta",
+        "aliasEnv",
         "newLoop",
         "modfPart",
         "subJoin",
@@ -968,7 +999,7 @@ def runtime(m):
     modules(m, register, promote)
     builtin = {SPELL[s]: s for s in BASE}
     r(["defaultValue", list(builtin)], ["got", (2, builtin)])
-    global_key, read_key = register("globalKey", NAMES)
+    global_key, read_key = register("target", NAMES)
     global_address, read_address = register("target", PTR)
     # The global pointer is a single registry slot. Reuse its address
     # alphabet so that increasing heap size does not duplicate this bank.
@@ -1149,7 +1180,11 @@ def runtime(m):
         after=get_target,
     )
 
-    # Expression parsing. Only completed operands enter the operator stack.
+    # Capture inspection shares the execution cursors with the text loader.
+    from inspect_up import visit as inspect_captures
+
+    inspect_captures(m, register, promote, take, push, pop, remove, enter, look, copy, drop)
+
     from loading import loader
 
     loader(m, register, promote, take, push, pop, remove, getenv, registry, copy, drop)
@@ -1313,7 +1348,7 @@ def runtime(m):
                 read_receiver,
             )
     look(["post", "colon", PTR], ["namedMethod", 3], [take])
-    r(["namedMethod", NAMES, PTR], ["metaRead", 2, 3, "methodReceiver", 3], [take])
+    r(["namedMethod", MEMBER_NAMES, PTR], ["metaRead", 2, 3, "methodReceiver", 3], [take])
     r(["post", "lp", VAL], ["arguments", COUNT[0], 3], [take])
     r(
         ["post", "lb", [*PTR, *[b for b in BUILTINS if b not in ("Column", "Row")]]],

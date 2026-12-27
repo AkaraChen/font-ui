@@ -44,6 +44,7 @@ TYPES = [
         "thread",
         "running",
         "suspended",
+        "userdata",
         "dead",
     )
 ]
@@ -71,6 +72,11 @@ BUILTINS = [
     "table.concat",
     "rawget",
     "require",
+    "debug.getupvalue",
+    "debug.getinfo",
+    "debug.upvalueid",
+    "debug.upvaluejoin",
+    "debug.setupvalue",
     "debug.getmetatable",
     "debug.setmetatable",
     "select",
@@ -152,6 +158,21 @@ SPELL = {
         "config",
         *(s.split(".")[1] for s in MEMBERS),
         "maxinteger",
+        "nparams",
+        "nups",
+        "isvararg",
+        "name",
+        "namewhat",
+        "short_src",
+        "linedefined",
+        "lastlinedefined",
+        "currentline",
+        "func",
+        "ftransfer",
+        "ntransfer",
+        "istailcall",
+        "extraargs",
+        "what",
         "huge",
         "mininteger",
         "none",
@@ -251,6 +272,14 @@ FIELDS += PROPERTIES
 # Keep one spelling for every interned identifier. Dynamic table keys
 # use ordinary string equality and the same byte reader as literals.
 IDENTIFIERS = ["key." + n for n in NAMES]
+# When debug operations can observe closed cells, keep their original
+# spellings and the lexical _ENV reference, including implicit globals.
+UPVALUE_FIELDS = ["getinfo", "upvalueid", "upvaluejoin", "getupvalue", "setupvalue"]
+ENV_ACCESS = [
+    "_ENV",
+    *("debug." + field for field in UPVALUE_FIELDS),
+    *(SPELL[field] for field in UPVALUE_FIELDS),
+]
 ROOT_ACCESS = ["_G", "require", SPELL["require"], SPELL["package"]]
 SPELLINGS = ["spell." + n for n in IDENTIFIERS[: -len(DYNAMIC)]]
 LETTERS = [BYTES[ord(c)] for c in ascii_letters + "_" + digits] + ["close"]
@@ -286,6 +315,7 @@ SYMS = dict(
     )
 )
 TOKENS = [
+    "inspectionBoundary",
     *SPELL.values(),
     *LABELS,
     *JUMPS,
@@ -747,7 +777,8 @@ def lex(a):
         }
     )
     # Field names are ordinary identifiers in parameters and expressions.
-    # Preserve only the named keys of a constructor.
+    # A constructor key and its dot/colon uses must have the same
+    # identity. Keep the compact field token in all three positions.
     once(
         [
             (
@@ -755,10 +786,30 @@ def lex(a):
                 [(0, a.change({k: "field." + k for k in FIELDS}))],
                 [[raw[c] for c in "{,;"]],
                 [raw["="]],
-            )
+            ),
+            # A label uses the same interned name as its goto.
+            ([FIELDS], [], [[raw[":"]], [raw[":"]]], []),
+            (
+                [FIELDS],
+                [(0, a.change({k: "field." + k for k in FIELDS}))],
+                [[raw["."], raw[":"]]],
+                [],
+            ),
         ],
         visible=[
             *FIELDS,
+            *("field." + k for k in FIELDS),
+            *SPELL.values(),
+            *METHODS,
+            "varargs",
+            "shl",
+            "shr",
+            "concat",
+            "equal",
+            "unequal",
+            "le",
+            "ge",
+            "floorDiv",
             *(raw[c] for c in CHARS if not c.isspace()),
             *tail,
             *WORDS,
@@ -857,6 +908,8 @@ def lex(a):
     # Spelling cannot be observed without iteration or computed keys.
     # Discard the private copies in that case, before the two cursor walks.
     dynamic = [
+        *ENV_ACCESS,
+        SPELL["debug"],
         "load",
         SPELL["load"],
         "_ENV",
@@ -969,13 +1022,13 @@ def lex(a):
 
     for s in BASE:
         # A lexical environment may shadow even an unassigned primitive.
-        indirect({s: SPELL[s]}, [SPELL[s], "_ENV", *ROOT_ACCESS])
+        indirect({s: SPELL[s]}, [SPELL[s], *ENV_ACCESS, *ROOT_ACCESS])
     # Keep module reads compact only when the table cannot be aliased.
     members = {s: [SPELL[s.split(".")[0]], "dot", SPELL[s.split(".")[1]]] for s in MEMBERS}
     mutable = {"mutable." + k: v for k, v in members.items()}
     indirect(
         members,
-        [*(SPELL[s] for s in LIBRARIES), *mutable, "require", SPELL["require"], "_G", "_ENV"],
+        [*(SPELL[s] for s in LIBRARIES), *mutable, "require", SPELL["require"], "_G", *ENV_ACCESS],
     )
     change(mutable)
     names = [*NAMES, *SPELL.values(), "_VERSION", "_G", "_ENV", "self", "n"]
@@ -990,10 +1043,11 @@ def lex(a):
     )
     # Method declarations desugar to field assignments. Only the colon
     # form introduces self. Leave the body and its environment untouched.
+    members = [*names, *FIELDS]
     once(
         [
             (
-                ["function", names, *(["dot", names] * depth), sep, names, "lp"],
+                ["function", names, *(["dot", members] * depth), sep, members, "lp"],
                 [
                     (4 + 2 * depth, sub("lp", ["eq", "function", "lp", *extra])),
                     (2 + 2 * depth, sub(sep, "dot")),

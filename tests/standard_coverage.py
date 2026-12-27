@@ -23,20 +23,21 @@ from standard import FONT, ROOT, dump, sha, shape, wire
 OPEN_RANGES = [
     (
         "library",
+        "db",
+        732,
+        734,
+        1,
+        "stack-level main function identity and outer environment",
+        [(6, 6), (732, 734)],
+    ),
+    (
+        "library",
         "math",
         863,
         876,
         3,
         "random word and upper bits scaled to float precision",
         [(14, 16), (23, 30), (72, 80), (844, 844), (853, 877)],
-    ),
-    (
-        "library",
-        "constructs",
-        305,
-        311,
-        4,
-        "function name observed by the debug library in comparisons",
     ),
     (
         "library",
@@ -76,15 +77,6 @@ OPEN_RANGES = [
     ("library", "literals", 282, 295, 256, "generated four-byte strings in bracketed load inputs"),
     ("library", "math", 545, 545, 1, "signed scientific conversion to a large float"),
     (
-        "library",
-        "locals",
-        77,
-        89,
-        6,
-        "environment upvalue of a loaded chunk",
-        [(8, 8), (77, 89)],
-    ),
-    (
         "language",
         "closure",
         16,
@@ -117,7 +109,6 @@ OPEN_RANGES = [
         360,
         "integer floor division in nested loops with subtype conversions",
     ),
-    ("library", "closure", 239, 277, 20, "upvalue identity and joining"),
     ("library", "pm", 125, 151, 11, "charset construction with 128 return values"),
     ("library", "pm", 262, 272, 4, "large repetitions and backtracking"),
     (
@@ -149,6 +140,63 @@ SYNTAX_RANGES = [
 ]
 
 RANGES = [
+    (
+        "library",
+        "db",
+        33,
+        40,
+        6,
+        "reject bad options, check unavailable stack levels and native function metadata",
+        [(6, 6), (33, 40)],
+    ),
+    (
+        "library",
+        "db",
+        736,
+        740,
+        2,
+        "arity of a primitive and a stateful iterator",
+        [(6, 6), (736, 740)],
+    ),
+    (
+        "library",
+        "locals",
+        169,
+        169,
+        8,
+        "observe the defining environment through an explicit global declaration",
+        [(8, 8), (77, 81), (155, 181)],
+    ),
+    (
+        "library",
+        "locals",
+        77,
+        89,
+        6,
+        "environment upvalue of a loaded chunk",
+        [(8, 8), (77, 89)],
+    ),
+    ("library", "closure", 239, 277, 20, "upvalue identity and joining"),
+    (
+        "library",
+        "constructs",
+        305,
+        311,
+        4,
+        "function name observed by the debug library in comparisons",
+    ),
+    ("language", "goto", 166, 227, 39, "jumps into fresh scopes retain distinct captured locals"),
+    (
+        "library",
+        "db",
+        571,
+        595,
+        12,
+        "inspect, enumerate and update shared cells",
+        [(6, 6), (571, 595)],
+    ),
+    ("library", "db", 597, 597, 1, "unnamed iterator upvalue", [(6, 6), (597, 597)]),
+    ("library", "db", 720, 730, 4, "parameter, vararg and upvalue counts", [(6, 6), (720, 730)]),
     (
         "library",
         "literals",
@@ -1720,10 +1768,7 @@ def utf8_cases():
         )
 
 
-UTF8_GAPS = {"247-full"}
-for case in utf8_cases():
-    destination = OPEN_RANGES if case[2] in UTF8_GAPS else RANGES
-    destination.append(case)
+RANGES.extend(utf8_cases())
 
 
 def run_probe(case):

@@ -61,7 +61,7 @@ def library(m, register, text, read_text, promote):
     # Length and extraction are separate walks. Normalize a relative
     # position by incrementing it once per byte in the first walk.
     position, read_position = register("position", UINT)
-    source, read_source = register("slice", [*BYTES, "close"])
+    source, read_source = register("left", [*BYTES, "close"])
     shifted = {v: SIGNED[i + 1] if i < len(SIGNED) - 1 else v for i, v in enumerate(SIGNED)}
     fixed = {v: v for v in SIGNED}
     # Clamp full-width integer positions before normalizing relative

@@ -17,7 +17,7 @@ def search(m, register, text, read_text):
     modes = ["plain", "pattern"]
     alphabet = [*BYTES, "close"]
     hold, fetch = register("subject", S)
-    pattern, read_pattern = register("needle", alphabet)
+    pattern, read_pattern = register("left", alphabet)
     r(["call", COUNT[2], S, S, "string.find"], ["search", "pattern", one, 3, 4])
     r(["call", COUNT[3], SIGNED, S, S, "string.find"], ["search", "pattern", 3, 4, 5])
     for flag, mode in ((FALSY, "pattern"), (TRUTHY, "plain")):

@@ -137,8 +137,16 @@ def output(m, proj, copy, drop, register, promote):
         ["print", 4, "read", 5, "joined"],
     )
     r(["joined", "longFraction", INTEGERS, VAL], ["print", 3])
-    r(["printed", "pair", VAL, VAL, PTR], ["print", 4, "read", 5, "joined"])
-    r(["joined", "pair", VAL, VAL], ["print", 3])
+    # Pair records store the suffix first. Keep both immutable values
+    # from this read instead of looking up the same node twice. A
+    # single-byte suffix can go directly after the pending prefix.
+    emit, fetch = register("target", VAL)
+    r(
+        ["printed", "pair", SINGLE, VAL, PTR],
+        ["print", "?", (3, rename(SINGLE, [text[c] for c in BYTES])), (4, emit)],
+        after=fetch,
+    )
+    r(["printed", "pair", VAL, VAL, PTR], ["print", "?", "print", 3, (4, emit)], after=fetch)
     r(["printed", "string", VAL, "nil", PTR], ["print", 3])
     # Whole and fractional limbs have the same sign, including -0.x.
     from arithmetic import VALUES
@@ -173,6 +181,10 @@ def output(m, proj, copy, drop, register, promote):
             [(2, {g: [char(c) for c in spelling] for g, spelling in zip(items, spellings)})],
         )
     # A separate cursor walks the literal's glyphs in the original code.
+    r(["print", "builtinSource"], [char(c) for c in "=[C]"])
+    r(["print", "builtinShort"], [char(c) for c in "[C]"])
+    for form in ("local", "global", "field", "method"):
+        r(["print", form + "Kind"], [char(c) for c in form])
     r(["print", "preloadOrigin"], [char(c) for c in ":preload:"])
     r(["print", "packageConfig"], [text[BYTES[b]] for b in b"/\n;\n?\n!\n-\n"])
     r(["print", "utf8Pattern"], [text[BYTES[b]] for b in b"[\x00-\x7f\xc2-\xfd][\x80-\xbf]*"])

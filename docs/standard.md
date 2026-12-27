@@ -31,11 +31,15 @@ python3 tests/standard_inventory.py --workers 2
 SKIP_FONT=1 bash standard/dashboard/build.sh
 cmp dist/standard/Standard.ttf dist/standard-dashboard/Standard.ttf
 python3 tests/standard-dashboard.py
+python3 tests/standard-dashboard-layout.py --control
 npm ci
 npx playwright install chromium
 node tests/standard.mjs
 node tests/standard-dashboard.mjs
 python3 tests/standard-dashboard-native.py
+node tests/standard-dashboard-layout.mjs
+python3 tests/standard-dashboard-layout.py
+node tests/standard-dashboard-scroll.mjs
 ```
 
 [Dashboard 联调](../tests/standard-dashboard.mjs)在页面断网后，分别粘贴 #1337 原程序、当前条件版和只改条件的版本。每一步同时核对 Range 输入、事件序列、独立 ot 的输出、目标标签与可见文字。桌面点击和移动触摸都要求 isTrusted。ABA 后三份程序分别得到 2 / 5、0 / 5、2 / 5。后两份再按 B 分别得到 0 / 0、2 / 10。
@@ -169,6 +173,12 @@ python3 tests/standard_limits.py --font dist/long/Standard.ttf --output limits-l
 
 ### 库、作用域和多值
 
+- [闭包调试](../font/standard/inspect_up.py)在字体内借用源码游标，按函数体中第一次使用的顺序查找实际捕获的单元。形参会遮蔽外层同名变量，点号后的字段名不参与计数。未绑定的名字共享环境单元。每次文本装载产生独立的 `_ENV` 单元，修改它会影响已经创建的子闭包。检查不执行函数体。
+- `debug.upvaluejoin` 保存目标函数中的原名，读写转到源单元。同一作用域的其他闭包继续使用原单元。closure.lua 第 239–277 行同时验证单元身份、重新绑定及错误下标。db.lua 第 571–597 行检查读取、枚举、写回以及 gmatch 的首个上值。
+- `debug.getinfo` 的 u 选项检查函数形参与上值。n 选项通过保存的返回位置查找直接调用使用的名字，相关对照覆盖别名、字段、方法与嵌套实参。内建函数的默认信息和 `flnSrtu` 选项由实际实参决定。db.lua 第 33–40、736–740 行另测无效选项、栈层和迭代器的上值数。复杂函数体中的局部声明、嵌套定义、尾调用、多层栈和完整行号信息仍有缺口。程序中断不算调试接口成功。
+- 属性名在构造器、点号及冒号访问中使用相同的字符串键。赋值、计算得到的键和遍历共享同一条记录。方法声明可以包含多层字段。相同拼写的形参、比较运算符后的局部变量以及跳转标签仍按各自的作用域解析。
+- 拼接树的输出保留单次读取的前缀和后缀。单字节后缀可以直接排在前缀之后。完整 UTF-8 原文检查仍逐项执行动态装载、重建、偏移、迭代与断言，耗尽预算时单独列出。
+
 - 初始化表达式末尾的字面量与可继续调用的前缀表达式遵循不同的语法。字体预检为前者之后起始独立语句的左括号打标，执行器据此结束前一表达式。用表作为唯一参数的调用仍能接更多参数列表。
 
 - 当原始环境暴露给程序时，字体在执行前建立可写的全局表。即使源文没有直接取用环境变量，require 和 package.loaded 也能通过计算出来的字符串取得此表。内置函数、`_G` 自引用和 `_VERSION` 支持直接取值、按字符串查键、替换和清除。带初始化的全局声明在右侧求值后检测非 nil 的已有值，错误消息包含实际键名。在多目标赋值中，若后续目标替换 `_ENV`，则提前保存较早的自由名字所指向的环境。
@@ -177,7 +187,7 @@ python3 tests/standard_limits.py --font dist/long/Standard.ttf --output limits-l
 - [多个返回值](../font/standard/results.py)在被调用函数结束时保留实际个数。空 return 和自然结束返回零项，显式 nil 占一项。作为最后一个返回表达式时，调用的各项结果可以接到之前的值后面。常规结果栈最多保存 12 项。table.unpack 需要第 13 项时把已读结果移入私有表，再继续逐项读取。有副作用的 __index 每项只触发一次。具名可变参数表按当前 n 读取原始整数键，超出栈长时用独立的稀疏表保存快照，按前缀长度平移索引。缺项计入个数，避免为每个 nil 分配堆记录。该路径支持尾返回、table.pack、部分 select、math.max 和 math.min、列表末尾展开及 Lua 函数调用。固定形参只取所需位置，转发其余项时平移原始整数键。具名可变参数只读，仍允许修改表项及内层同名局部变量。20 个展开实参在 vararg.lua 的两个原文区间中分别传入普通和可变参数函数、math.max。另用自制的稀疏参数表转发 10,000 项。仍有限制，包括显式实参数目、长索引、递归深度、内建函数接收的结果个数和堆容量。表构造器检查分隔符后是否还有下一字段，保留末尾调用的所有结果。非末尾、括号和逻辑运算只取一个值。直接调用的实参数、赋值目标数和单条 return 的显式表达式个数仍有限制。
 - constructs.lua 第 133–146 行组合递归调用、分号和表构造，第 221–236 行检验多值在括号、and、or 中的调整。vararg.lua 第 82–101 行核对递归传参和缺参，另测第 152–159 行正负索引的 select。反例故意把被调整掉的第二项当作存在，或忽略结尾分号前的第二项，均须得到 assert.fail。
 
-- [模块规则](../font/standard/modules.py)用字符串内容查询已提供的库。string、math、table、utf8、coroutine 和 debug 各有独立身份，按需用普通表项构造。别名共享修改。debug 目前仅有部分元表操作。`package.loaded` 和 `package.preload` 通过独立的注册表槽保持身份。即使全局 package 被覆盖，require 仍能按运行时字符串查找加载器，传入模块名与 `:preload:`。首次加载返回模块值和来源，再次命中只返回模块值。attrib.lua 第 316–332 行检验整个过程。在这个环境中 path 和 cpath 初始为空，没有文件搜索器与外部加载器，找不到模块时保留 `unsupported.module`。同一个全局名可以被局部名称遮蔽。常用未发生绑定的内建调用保留紧凑词元，尚未完整处理所有动态重绑定。
+- [模块规则](../font/standard/modules.py)用字符串内容查询已提供的库。string、math、table、utf8、coroutine 和 debug 各有独立身份，按需用普通表项构造。别名共享修改。debug 支持部分元表、闭包和调用信息操作。`package.loaded` 和 `package.preload` 通过独立的注册表槽保持身份。即使全局 package 被覆盖，require 仍能按运行时字符串查找加载器，传入模块名与 `:preload:`。首次加载返回模块值和来源，再次命中只返回模块值。attrib.lua 第 316–332 行检验整个过程。在这个环境中 path 和 cpath 初始为空，没有文件搜索器与外部加载器，找不到模块时保留 `unsupported.module`。同一个全局名可以被局部名称遮蔽。常用未发生绑定的内建调用保留紧凑词元，尚未完整处理所有动态重绑定。
 - `bwcoercion.lua` 原件共 1792 字节，负责安装六个字符串位运算元方法，自身没有断言。完整源文件的返回以及辅助对照分列记录。对照在原文前保存 assert 引用，后面执行运算并检查结果，其中故意改错的一项必须出现 `assert.fail`。所有对照都不计入原文覆盖。
 - `global none`、可写和只读全局的作用域、声明前的局部绑定、函数递归、并行赋值和可变参数各有原文检查。全局绑定通过环境表读写。结果仍受实参、记录数和递归深度限制。入口以外的独立载荷按原文给入，拒绝无效的独立载荷不能证明 load 可用。
 - 新增的连续区间保留原声明和依赖。它们和早先单独核实的片段有交叠。统计按区间或载荷计，断言数按执行次数计，均不表示互不重叠的测试总量。
