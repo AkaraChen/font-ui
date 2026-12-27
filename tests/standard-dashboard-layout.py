@@ -109,10 +109,13 @@ selectors = Counter()
 samples = {}
 hits = set()
 series = set()
+references = {}
+measures = {}
 for r in trace["probes"] + trace["queries"]:
     char, fuel = ("\u01b2", "\u01b0") if "source" in r else ("\ue811", "\ue813")
-    text = char * r["cells"] + r["input"] + fuel * r["fuel"]
+    text = r["prefix"] + r["input"] + fuel * r["fuel"]
     expected = list(enumerate([129, *(1 + x for x in r["marks"]), 130]))
+    expected = [(i, w if r["prefix"][i] == char else 128 * w + 2) for i, w in expected]
     assert read(text) == expected, r["input"][:55]
     port = ord(r["input"][0]) - 0xF9100
     if port < 1:
@@ -131,14 +134,24 @@ for r in trace["probes"] + trace["queries"]:
         hits.add(tuple(output))
     if port == 14:
         series.add(args[1])
-assert set(selectors) == set(range(1, 21)), selectors
+    if port == 21 and output[:1] == [2]:
+        assert not read(text, other)
+        references[args[3]] = output
+    if port == 23:
+        measures[tuple(args[1:])] = output
+assert set(selectors) == set(range(1, 28)), selectors
 assert {90, 17, 30} <= series
+assert references[10] == [2, 9] and references[11] == [2, 10]
+assert measures[(10,)] == [9]
+assert measures[2, 3] == [1, 2] and measures[2, 3, 2, 3, 2] == [1, 2, 1, 2, 1]
 summary = dict(
     sha256=sha(FONT),
     harfbuzz=hb.version_string(),
     selectors=selectors,
     series=sorted(series),
     disabled=len(samples) - 1,
+    references=references,
+    measures={str(k): v for k, v in measures.items()},
     frames={},
 )
 for f in frames["frames"]:

@@ -1,4 +1,10 @@
-const pad = '\u01b0'.repeat(16384)
+let pad = '\u01b0'.repeat(2048)
+// After the short transport probe, ask this face for its Lua run budget.
+export function readBudget() {
+  const units = advance('\ue815')
+  if (!Number.isInteger(units) || units < 1 || units > 16) throw Error('Invalid font budget')
+  pad = '\u01b0'.repeat(units * 1024)
+}
 // Some text engines word-segment even preformatted source. Use a
 // reversible, one-codepoint Latin transport only if the probe needs it.
 let latin = false
@@ -29,47 +35,52 @@ function width(i, j) {
   return range.getBoundingClientRect().width
 }
 
-// These substitutions may share one cluster. Prefix one independent cell
-// per output byte instead of trying to split ligatures with a DOM Range.
-// Keep Latin and private-use probes in the script run of their payload.
+// Alternate ordinary and weighted cells. The first and last cells stay
+// independent, so an exhausted budget cannot masquerade as an empty row.
 function* read(input, count, incremental) {
   const control = input.startsWith('\ue800') || input.codePointAt(0) >= 0xf9100
   const cell = control ? '\ue811' : '\u01b2'
+  const pair = cell + (control ? '\ue814' : '\u01b3')
   count ??= control ? 130 : latin ? 64 : 320
-  let run = cell.repeat(count) + input
-  node.data = run
-  const result = []
   let start = incremental && performance.now()
-  for (let i = 0; ; i++) {
-    if (i === count) {
-      if (count === 4096) throw Error('Unterminated OpenType record')
-      count = Math.min(4096, count * 2)
-      run = cell.repeat(count) + input
-      node.data = run
-      if (width(0, 1) !== 129) throw Error('Incomplete extended OpenType record')
-      // Reconfirm the prefix when a variable-length packet grows.
-      if (control)
-        for (let j = 0; j < result.length; j++)
-          if (width(j + 1, j + 2) !== result[j] + 1) throw Error('Changed OpenType prefix')
-    }
-    const raw = width(i, i + 1)
+  function sample(i, length) {
+    const raw = width(i, i + length)
     const n = Math.round(raw)
     if (Math.abs(n - raw) > 0.125) throw Error('Imprecise OpenType record at ' + i + ' (width ' + raw + ')')
-    if (i === 0 && n === 129) continue
-    if (i && n === 130) return result
-    if (!i || n < 1 || n > 128) {
-      const error = Error('Incomplete OpenType record at ' + i + ' (width ' + raw + ')')
-      error.emptyPrefix = i === 0 && raw === 0
-      throw error
+    if (!i ? n === 129 : n === 130 || (n >= 131 && n < 131 + 130 * 128)) return n
+    const error = Error('Incomplete OpenType record at ' + i + ' (width ' + raw + ')')
+    error.emptyPrefix = i === 0 && raw === 0
+    throw error
+  }
+  let prefix = []
+  for (;;) {
+    const run = cell + pair.repeat(count / 2 - 1) + cell + input
+    node.data = run
+    sample(0, 1)
+    const result = []
+    for (let i = 1; i < count; i += 2) {
+      if (i === count - 1) {
+        if (width(i,i+1) === 130) return result
+        break
+      }
+      const n = sample(i, 2)
+      if (n === 130) return result
+      const word = n - 131
+      result.push(word & 127)
+      if ((word >> 7) === 129) return result
+      if ((word >> 7) === 128) throw Error('Unexpected OpenType start')
+      result.push(word >> 7)
+      if (i < prefix.length && (result[i-1] !== prefix[i-1] || result[i] !== prefix[i]))
+        throw Error('Changed OpenType prefix')
+      if (incremental && performance.now() - start >= 1000) {
+        yield result.length
+        node.data = run
+        start = performance.now()
+      }
     }
-    result.push(n - 1)
-    // Some engines re-shape the entire source for every single Range.
-    // The caller restores visible text before returning to the event loop.
-    if (incremental && performance.now() - start >= 1000) {
-      yield result.length
-      node.data = run
-      start = performance.now()
-    }
+    if (count === 4096) throw Error('Unterminated OpenType record')
+    prefix = result
+    count = Math.min(4096, count * 2)
   }
 }
 
@@ -106,9 +117,7 @@ const codes = (value, base) =>
     return String.fromCharCode(base + i)
   }).join('')
 
-export function transition(prior, op, candidate) {
-  const kind = ['push', 'pop', 'choose', 'toggle', 'all'].indexOf(op)
-  if (kind < 0) throw Error('Invalid transition')
+export function transition(prior, kind, candidate) {
   return String.fromCharCode(
     ...measure(
       '\ue800' +
@@ -165,6 +174,6 @@ export function layout(op, args, size = 8, fuel = 512) {
 }
 
 export function tuples(words, stride) {
-  if (words.length % stride) throw Error('Invalid record size')
+  if (words.length % stride) throw Error('Invalid record size ' + words.length + '/' + stride + ' ' + words.slice(0,12))
   return Array.from({ length: words.length / stride }, (_, i) => words.slice(i * stride, (i + 1) * stride))
 }
