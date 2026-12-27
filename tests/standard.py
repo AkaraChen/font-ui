@@ -100,6 +100,53 @@ def wire(src, events, pad=0):
     return src + (port + "\u01b0" * pad).encode()
 
 
+def direct(src, args, pad=0):
+    """Call the returned closure with independent byte strings, without Action replay."""
+    if len(args) > 8:
+        raise ValueError("the direct port takes up to eight byte strings")
+    fields = "".join("\u01b5" + "".join(chr(0x1E00 + b) for b in arg) for arg in args)
+    return src + ("\u01b4" + fields + "\u01b6" + "\u01b0" * pad).encode()
+
+
+def direct_inputs():
+    # Keep every data byte out of the lexer, including Latin code points
+    # encoding port separators, NUL, quotes and non-UTF-8 byte sequences.
+    one = b'return function(v) if v==nil then return Text("none") end return Text(v) end'
+    join = b'return function(a,b,c) return Text(a.."|"..b.."|"..c) end'
+    count = b'return function(...) return Text(tostring(select("#", ...))) end'
+    echo = b'return function(v) assert(#v==256 and v:byte(1)==0 and v:byte(256)==255) return Text("ok") end'
+    binary = b'return function(v) assert(v==string.char(0,10,1,255,13)) return Text("ok") end'
+    data = b"""") end error("not code") -- : /|;.+,""" + b"'"
+    cases = [
+        (one, [], b"none"),
+        (one, [b""], b""),
+        (one, [b"007"], b"007"),
+        (one, [data], data),
+        (join, [b"0", b"", b"24rr"], b"0||24rr"),
+        (count, [], b"0"),
+        (count, [b""], b"1"),
+        (count, [b"x"] * 8, b"8"),
+        (binary, [bytes([0, 10, 1, 255, 13])], b"ok"),
+        (echo, [bytes(range(256))], b"ok"),
+    ]
+    for i, (src, args, want) in enumerate(cases):
+        record = shape(direct(src, args, 8192), lua_bytes=len(src))
+        dump(
+            f"direct-{i}.json",
+            dict(record, source=src.decode(), args=[x.hex() for x in args], padding=8192),
+        )
+        assert record["complete"] and record["output"] == [3, 0, 20, 15, *want, 12, 0], (
+            i,
+            record["status"],
+            record["output"],
+        )
+    wrong = b'return function(v) assert(v=="120") return Text(v) end'
+    assert shape(direct(wrong, [b"0120"], 8192))["status"] == "assertion-failed"
+    for record in ("\u01b4\u01b5", "\u01b4" + "\u01b5" * 9 + "\u01b6"):
+        bad = shape(one + (record + "\u01b0" * 8192).encode())
+        assert not bad["complete"] and not bad["output"]
+
+
 def label_limits():
     # Exceed each bank by more than one item. The old numbering skipped
     # the first overflow, then silently aliased the first label again.
@@ -439,6 +486,7 @@ return function() return Text(tostring(n)) end""",
     pair("toggle-changed", modified, a, ("B", "Votes", 10), "ABAB")
     assert cases[-1]["trace"] == ["compare.equal.false", "if0.false.else"] * 4
     dump("cases.json", cases)
+    direct_inputs()
     label_limits()
 
     # No separator, fuel, flags, source changes or prior tokenization here.
@@ -512,7 +560,9 @@ return function() return Text(tostring(n)) end""",
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--input", type=Path)
-    parser.add_argument("--events", default=None)
+    port = parser.add_mutually_exclusive_group()
+    port.add_argument("--events", default=None)
+    port.add_argument("--args", nargs="*", help="call the returned closure with UTF-8 strings")
     parser.add_argument("--pad", type=int, default=0)
     opts = parser.parse_args()
     ROOT.mkdir(parents=True, exist_ok=True)
@@ -521,7 +571,9 @@ if __name__ == "__main__":
         # Only the source payload uses the byte cmap. Events and padding
         # are transport code points, even when the Lua input is non-ASCII.
         source_size = len(program)
-        if opts.events is not None or opts.pad:
+        if opts.args is not None:
+            program = direct(program, [arg.encode() for arg in opts.args], opts.pad)
+        elif opts.events is not None or opts.pad:
             program = wire(program, opts.events, opts.pad)
         result = shape(program, lua_bytes=source_size)
         print(json.dumps(result))

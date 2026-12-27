@@ -46,6 +46,20 @@ node tests/standard-dashboard-scroll.mjs
 
 [浏览器测试](../tests/standard.mjs)也可传入以斜杠结尾的静态预览 URL。它核对所有响应与本地文件，检查主线程和 Worker 的 WebAssembly 都为 undefined，加载后断网，再触摸、粘贴、旋转式改变宽度，记录测量和原生送字，比较独立字形。TTF 大于 Chromium 默认的单响应调试缓存时也要核对原件。[测试观测器](../tests/standard-font-response.mjs)在 Worker 的独立调试会话增大响应缓存，待会话启用后原样放行首次字体请求。测试从此会话读取浏览器实际收到的二进制响应，没有向 Worker 注入字体或另行下载。结果在 test-results/standard。单节点 Dashboard 在页面会话读取原响应。另在 test-results/standard-dashboard/replay.json 核对浏览器实际使用的字形簇和 GPOS 坐标，去掉 GPOS 后定位偏移应全部为零。CI 中 [Standard OpenType](../.github/workflows/standard.yml) 的通过条件包括复现官方入口的已知中断。
 
+### 用独立字节串调用返回的闭包
+
+保持 Lua 原文字节不变。只执行原件时不加入口。`U+0100` 仍逐键查找 Action。传入应用状态和操作名时，另用 `U+01B4`，随后对每个实参先写一个 `U+01B5`，再把实参的每个字节 b 写成一个码点 `U+1E00 + b`。全体实参之后写一个 `U+01B6`，最后可以补 `U+01B0`。浏览器按 UTF-8 编码文本实参。零个实参没有 `U+01B5`，一个空串有一个 `U+01B5`。前导零、引号、分隔符和 NUL 都只占数据字节。
+
+字体在词法处理完毕后才将这些字节映射到私有字符串区。主块返回闭包后按完整参数序列进入原有调用栈。当前支持 0 至 8 项。缺少结束标记或超过 8 项不会调用前缀或产出完整帧。应用仍用 Lua 自行判断命令、组合状态、选路和返回显示树。`Text` 的显示字母表仍受输出端限制，二进制实参可以用 `string.byte` 等在 Lua 内部消费。
+
+```sh
+python3 tests/standard.py --input input.lua --pad 8192 --args
+python3 tests/standard.py --input input.lua --pad 8192 --args ''
+python3 tests/standard.py --input router.lua --pad 8192 --args 420 r
+python3 tests/standard.py --input replay.lua --pad 8192 --events 24r
+```
+
+
 ## 官方用例与对照
 
 本分支还没有通过官方完整测试。CI 绿灯仅说明构建可复现、锁定的回归满足预期、已知阻碍和未支持项有记录。请核实 `test-results/standard` 的以下文件。

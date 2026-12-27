@@ -218,6 +218,11 @@ def output(m, proj, copy, drop, register, promote):
         group = LIT[start : start + width]
         begin = a.lookup(6, [page], visible=["H", *cols, *headers(group)])
         r(["print", group], ["letters", (2, rename(group, cols[: len(group)]))], after=[begin])
+    # Arguments have stable independent byte runs, like source literals.
+    for value, header in zip(lex.ARG_TEXT, lex.ARG_HEADERS):
+        place_arg = a.change({header: [header, "letter"]})
+        begin = proj([(["H", header], [(1, place_arg)])])
+        r(["print", value], ["letters"], after=[begin])
     stored = {t: "spell." + t for t in lex.IDENTIFIERS[: -len(lex.DYNAMIC)]}
     place_letter = a.change({src: [src, "letter"] for src in stored.values()})
     for lit, src in stored.items():

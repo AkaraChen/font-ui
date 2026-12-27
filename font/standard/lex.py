@@ -393,6 +393,10 @@ SCAN_SPACE = ["heap." + v for v in [*SIGNED, *LIT, *NAMES]]
 EVENT = bank("event", len(KEYS))
 SOURCE = ["src." + s for s in TOKENS]
 PC = "cursor"
+# Separate data port. Bytes stay in a disjoint alphabet until the last
+# source token is sealed. These slots alias the (then unused) read bus.
+ARG_TEXT = bank("externalString", 8)
+ARG_HEADERS = bank("externalHeader", len(ARG_TEXT))
 SEP = 0x100
 QUERY = bank("query", 128)
 
@@ -410,6 +414,11 @@ def lex(a):
         use = name in latin and (c.isalpha() or ord(c) >= 160)
         raw[c] = name if use else f"u{ord(c):04X}"
     a.cmap.update({ord(c): g for c, g in raw.items()})
+    data = ["bus." + g for g in BYTES]
+    a.cmap[0x1B4] = "directRequest"
+    a.cmap[0x1B5] = "directField"
+    a.cmap[0x1B6] = "directEnd"
+    a.cmap.update({0x1E00 + i: g for i, g in enumerate(data)})
     a.cmap[SEP] = "events"
     a.cmap.update({SEP + 1 + i: g for i, g in enumerate(QUERY)})
     # Canvas normalizes ASCII line breaks. These aliases preserve them for
@@ -1172,6 +1181,14 @@ def lex(a):
     )
     resolve(a, NAMES[:NAME_COUNT], TOKENS, once, change, sub)
     change(rename(TOKENS, SOURCE) | {"boot": ["init", PC]})
+    # Keep these headers outside the token stream. A neighbouring header
+    # or the end of the record closes the previous string, even if empty.
+    number(a, "directField", ARG_HEADERS)
+    change(
+        rename(data, BYTES)
+        | {h: ["close", h] for h in ARG_HEADERS}
+        | {"directEnd": ["close", "directEnd"]}
+    )
 
 
 def numbered_actions(a, item, labels):

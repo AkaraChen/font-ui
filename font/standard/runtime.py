@@ -6,6 +6,8 @@ The heap is a list of tagged triples. References are shared by closures.
 import itertools
 
 from lex import (
+    ARG_HEADERS,
+    ARG_TEXT,
     BASE,
     BUILTINS,
     BYTES,
@@ -105,6 +107,7 @@ STRING = [
     *SINGLE,
     "emptyString",
     *TYPES,
+    *ARG_TEXT,
     *LIT,
     *STYLES,
     *COLORS,
@@ -1619,13 +1622,30 @@ def runtime(m):
     r(["returnTo", "eof", VAL, "got"], ["discard", "?", 3, "got"], after=[remove, pop, *getenv])
     r(["returnTo", "eof", VAL, "main"], ["unwind", 3, "main"])
     # A heap reference can be a string, a number, a table or even a
-    # callable object. Invoke it only when the input includes the event
+    # callable object. Invoke it only when the input includes a call
     # port. A bare chunk has no implicit call on its return value.
-    m.hide("frameRequest")
+    m.hide("frameRequest", "directRequest", "directEnd", "directField", ARG_HEADERS)
+    # Enter the same ordinary call as an event handler. Arguments lie
+    # last to first on the value stack. Match the entire field sequence
+    # so a ninth input or a missing terminator cannot invoke a prefix.
+    finish_arg = a.change({p: [p, "final"] for p in PTR})
+    direct = proj(
+        [
+            (
+                ["H", "returnedRef", PTR, "directRequest", *ARG_HEADERS[:n], "directEnd"],
+                [
+                    (2, finish_arg),
+                    (1, a.change({"returnedRef": ["call", COUNT[n], *reversed(ARG_TEXT[:n])]})),
+                ],
+            )
+            for n in range(len(ARG_HEADERS) + 1)
+        ],
+        visible=["directField"],
+    )
     request = proj(
         [(["H", "returnedRef", "frameRequest"], [(1, const(["returnedRef"], "events"))])]
     )
-    r(["unwind", PTR, "main"], ["returnedRef", 2], after=[request])
+    r(["unwind", PTR, "main"], ["returnedRef", 2], after=[request, direct])
     r(["returnedRef", PTR], ["chunk.done", 2])
     r(["unwind", VAL, "main"], ["chunk.done", 2])
     # Handler lookup uses the key value, independently of presentation order.
