@@ -45,7 +45,9 @@ class PackedAssembler(Assembler):
 
     def change(self, mapping, **opts):
         index = super().change(mapping, **opts)
-        if not opts and len(mapping) <= 2048:
+        # Include the entire signed immediate domain (2559 glyphs).
+        # Only context-restricted substitutions may share coverage.
+        if not opts and len(mapping) <= 4096:
             self.candidates[index] = mapping
         return index
 
@@ -83,7 +85,9 @@ class PackedAssembler(Assembler):
             for group, members in groups:
                 # The caller already restricts the input alphabet. Overlap
                 # is safe only when both maps give the same substitution.
-                if len(group) + len(mapping) <= 4096 and all(
+                # Keep the merged index small. Multiple substitutions
+                # with long outputs still split at their own Offset16.
+                if len(group) + len(mapping) <= 7500 and all(
                     k not in group or group[k] == v for k, v in mapping.items()
                 ):
                     group.update(mapping)
