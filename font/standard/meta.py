@@ -69,22 +69,25 @@ def meta(m, register, promote, remove, pop, env, getenv, getcaller):
 
     # Protected calls use the same call and result paths. Only failures
     # explicitly raised by the machine may become a false result.
-    for i, c in enumerate(COUNT[1:], 1):
-        r(["call", c, *([VAL] * i), "pcall"], ["call", COUNT[i - 1], *range(3, i + 3), "protected"])
+    for i, c in enumerate(RESULTS[1:], 1):
+        r(
+            ["call", c, *([VAL] * i), "pcall"],
+            ["call", RESULTS[i - 1], *range(3, i + 3), "protected"],
+        )
     # xpcall forwards the supplied argument vector and preserves the
     # handler as a Lua value while the callee runs or suspends.
     send, transfer = register("target", VAL)
-    for i, c in enumerate(COUNT[:-2]):
+    for i, c in enumerate(RESULTS[:-2]):
         tail = [VAL] * i
-        n = COUNT[i + 2]
+        n = RESULTS[i + 2]
         r(
             ["call", n, *tail, [*BUILTINS, *PTR], VAL, "xpcall"],
             ["call", c, *range(3, i + 3), "?", "xprotected", 3 + i, (4 + i, send)],
             after=transfer,
         )
         r(["call", n, *tail, VAL, VAL, "xpcall"], ["raise", "handlerExpected"])
-    r(["call", COUNT[1], VAL, "xpcall"], ["raise", "handlerExpected"])
-    r(["call", COUNT[0], "xpcall"], ["raise", "handlerExpected"])
+    r(["call", RESULTS[1], VAL, "xpcall"], ["raise", "handlerExpected"])
+    r(["call", RESULTS[0], "xpcall"], ["raise", "handlerExpected"])
     for i, c in enumerate(RESULTS[:-1]):
         r(
             ["received", c, *([VAL] * i), "xprotected", VAL],
@@ -135,6 +138,9 @@ def meta(m, register, promote, remove, pop, env, getenv, getcaller):
     r(["errorFrame", ENV, VAL], ["errorCaller", "?", 3], after=getcaller)
     r(["errorCaller", ENV, VAL], [(2, env), "raise", 3])
     for i, c in enumerate(RESULTS):
+        # An error in argument evaluation aborts this application before
+        # the callee can run. Discard only the already evaluated values.
+        r(["raise", VAL, "arg", c, *([VAL] * i), VAL], ["raise", 2])
         r(["raise", VAL, "returnMore", c, *([VAL] * i)], ["raise", 2])
 
 
@@ -410,6 +416,9 @@ def operators(m, register, promote, args):
         ["methodInfo", "table", ENV, DATA, PTR, depth[:-1]],
         [(5, args), "indexed", "metaSlot", 5, "callMeta", (6, dict(itertools.pairwise(depth)))],
     )
+    from lex import FUN
+
+    r(["methodInfo", "closure", ENV, FUN, PTR, depth], ["callViaTable", 3, 4, 5, 6])
     r(["methodInfo", DATA, DATA, DATA, PTR, depth], ["invoke", 2, 3, 4, 5, "got"])
     # Pack accepts the complete open vector, including a long prefix of
     # table receivers. Other builtins consume the usual fixed call frame.

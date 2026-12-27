@@ -133,7 +133,9 @@ COUNT = bank("argc", 9)
 # A list of return values can be longer than a call's argument vector.
 RESULTS = bank("argc", 13)
 ARG_SLOTS = len(RESULTS) - 1 + 15
+CALL_SITE = bank("callSite", 32)
 DATA = [
+    *CALL_SITE,
     "rightPad",
     "leftPad",
     "zeroPad",
@@ -548,7 +550,7 @@ def runtime(m):
     # The allocator assigns low addresses first. Spend a bounded part
     # of the LookupList on direct selection there and use sparse pages
     # for the rest. Both forms use the same live tags and GC protocol.
-    direct = 104
+    direct = 192
     single = a.classified([(["H", tag], [(1, choose)])])
     fast = [a.lookup(6, [single], visible=["H", t]) for t in tag[:direct]]
     pages = [
@@ -703,6 +705,7 @@ def runtime(m):
         "fractionOther",
         "shorterRight",
         "ratioRight",
+        "orderPeer",
         "integerPeer",
         "wordPeer",
         "scaledRight",
@@ -824,8 +827,53 @@ def runtime(m):
             )
         ]
     )
+    # Old addresses are stable across replacement. A minor pass uses
+    # every old record as a root, including its current children. A
+    # major pass discards the age list and follows only actual roots.
+    old = "oldAddress"
+    policy = ["gcIncremental", "gcGenerational"]
+    names = [KEY_STRINGS["name." + x] for x in ("incremental", "generational")]
+    m.hide(old, policy)
+    m.start.append(policy[0])
+
+    def gc_mode(mode):
+        return proj(
+            [
+                (
+                    ["H", policy],
+                    [
+                        (
+                            1,
+                            a.change({v: [mode or v, "bus." + n] for v, n in zip(policy, names)}),
+                        )
+                    ],
+                )
+            ]
+        )
+
+    get_mode = gc_mode(None)
+    old_refs = ["heap." + p for p in PTR]
+
+    def previous(keep):
+        deliver = a.change({q: ["bus." + p] if keep else [] for q, p in zip(old_refs, PTR)})
+        return a.context(
+            [([old, old_refs], [(1, deliver), (0, const([old], []))])],
+            visible=[old, *old_refs],
+        )
+
+    r(["gcMajor"], ["gcRoots"], after=each(old, previous(False), "gcDiscardOld"))
+    r(["gcDiscardOld"], [], after=each(old, previous(False), "gcDiscardOld"))
+    r(["gcStep"], ["gcPolicy", "?"], after=[get_mode, copy, drop])
+    r(["gcPolicy", names[0]], ["gcMajor"])
+    r(["gcPolicy", names[1]], ["gcMinor"])
+    r(
+        ["gcMinor"],
+        ["gcOlder", "?"],
+        after=[proj([(["H", old], [(1, previous(True))])]), copy, drop],
+    )
+    r(["gcOlder", "?"], ["gcRoots"])
     r(["allocated", "?"], ["gcCheck", "?"], after=[status, copy, drop])
-    r(["gcCheck", "true"], ["gcRoots", "gcRetry"])
+    r(["gcCheck", "true"], ["gcMajor", "gcRetry"])
     r(["gcCheck", "false"], ["heapFull"])
     # Match the option by Lua string contents, including computed names.
     text = [*STRING, *PTR]
@@ -841,6 +889,44 @@ def runtime(m):
         after=fetch_option,
     )
     r(["different", "gcMatch", text, options], ["gcOption", 3])
+    # Report live payload in KiB. Each heap record is exactly four
+    # OpenType glyph IDs (address and three fields). Read the issued
+    # address count and subtract each free-list entry, without consuming
+    # a free address or crossing a collection point during measurement.
+    for_count = "countedHole"
+    m.hide(for_count)
+    high_water = proj(
+        [
+            (
+                ["H", free],
+                [(1, a.change({k: [k, "bus." + n] for k, n in zip(free, INTEGERS)}))],
+            )
+        ]
+    )
+    hole = proj([(["H", vacant], [(1, a.change({vacant: [for_count, "bus.true"]}))])])
+    r(["gcCount", INTEGERS], ["gcHole", "?", 2], after=[hole, copy, drop])
+    r(
+        ["gcHole", "true", INTEGERS[1:]],
+        ["gcCount", (3, rename(INTEGERS[1:], INTEGERS[:-1]))],
+    )
+    r(["gcHole", "?", INTEGERS], ["gcPutBack", "gcKiB", 3])
+    r(["gcPutBack"], [], after=each(for_count, const([for_count], vacant), "gcPutBack"))
+    from arithmetic import VALUES
+
+    unit = 1024 // (4 * 2)
+    kilobytes = {}
+    for i in range(len(free)):
+        j = i
+        scale = 0
+        while j % 2 == 0 and scale < 7:
+            j //= 2
+            scale += 1
+        kilobytes[INTEGERS[i]] = (
+            ["decimalValue", INTEGERS[0], INTEGERS[i // unit]]
+            if scale == 7
+            else ["dyadic", INTEGERS[j], VALUES[scale - 7]]
+        )
+    r(["gcKiB", list(kilobytes)], ["new", (2, kilobytes), "got"])
     for i, op in enumerate(GC_OPTIONS):
         match = ["sameValue", "gcMatch", text, *options[i:]]
         if op in ("restart", "stop"):
@@ -848,14 +934,27 @@ def runtime(m):
             r(match, ["got", NUM[0]], after=[proj([(["H", modes], [(1, const(modes, mode))])])])
         elif op == "isrunning":
             r(match, ["got", "?"], after=[status, copy, drop])
+        elif op == "count":
+            r(match, ["gcCount", "?"], after=[high_water, copy, drop])
         elif op == "step":
-            r(match, ["gcRoots", "got", "true"], after=[pause])
+            r(match, ["gcStep", "got", "true"], after=[pause])
+        elif op in ("incremental", "generational"):
+            j = int(op == "generational")
+            r(
+                match,
+                ["gcChange", "?", names[j]],
+                after=[gc_mode(policy[j]), copy, drop],
+            )
         elif op == "collect":
             r(match, ["gcExplicit"])
         else:
             r(match, ["unsupported.gcOption", op])
+    for n in names:
+        r(["gcChange", n, n], ["got", n])
+    r(["gcChange", names, names[1]], ["gcMajor", "got", 2], after=[pause])
+    r(["gcChange", names, names[0]], ["gcDiscardOld", "got", 2])
     r(["gcOption", text], ["raise", "invalidOptionError"])
-    r(["gcExplicit"], ["gcRoots", "got", NUM[0]], after=[pause])
+    r(["gcExplicit"], ["gcMajor", "got", NUM[0]], after=[pause])
     r(["gcRoots"], ["gcVisit", "?"], after=[proj(save_roots), copy, drop])
     # The page selector borrows the entire selected bank for a single
     # access. Queue an address as a tagged field before the next visit
@@ -865,6 +964,7 @@ def runtime(m):
     enqueue = a.change({g: [pending, s] for g, s in zip(selected, slots)})
     queue = proj([(["H", selected], [(1, enqueue)])])
 
+    r(["gcOlder", PTR], ["gcMinor"], [indirect], [queue])
     r(["gcVisit", PTR], ["gcRoots"], [indirect], [queue])
     r(["gcVisit", "?"], ["gcUnmask", "gcWalk"])
     r(["gcUnmask"], [], after=[*each(masks, bring_back, "gcUnmask")])
@@ -893,7 +993,7 @@ def runtime(m):
     ptr_set = set(PTR)
     r(["gcCell", [g for g in DATA if g not in ptr_set]], ["gcCell"])
     r(["gcCell", "gcEnd"], ["gcWalk"])
-    r(["gcCell", "?", "?", "?", "gcEnd"], ["gcSweep", "gcLive", "gcRestore"])
+    r(["gcCell", "?", "?", "?", "gcEnd"], ["gcSweep", "gcAge", "gcRestore"])
     release_slot = a.change({g: [vacant, s] for g, s in zip(tag, slots)})
     erase = discard
     sweep = a.context(
@@ -901,6 +1001,11 @@ def runtime(m):
         visible=tag + stored,
     )
     r(["gcSweep"], [], after=[*each(tag, sweep, "gcSweep")])
+    age = a.change({g: [old, ref, t] for g, ref, t in zip(reusable, old_refs, tag)})
+    r(["gcAge"], ["gcPromote", "?"], after=[get_mode, copy, drop])
+    r(["gcPromote", names[0]], ["gcLive"])
+    r(["gcPromote", names[1]], ["gcMature"])
+    r(["gcMature"], [], after=each(reusable, age, "gcMature"))
     r(["gcLive"], [], after=[*each(reusable, ch(reusable, tag), "gcLive")])
     r(["gcRestore"], [], after=[resume])
     r(["gcRetry"], ["gcResume", "?"], after=[alloc, copy, drop])
@@ -1158,7 +1263,7 @@ def runtime(m):
     r(["assign", "eq", NAMES], ["expr", "set", 3], [take])
     r(["statement", "return"], ["expr", "ret"], [take])
     r(["statement", END], ["exitList", COUNT[0]])
-    r(["let", VAL, NAMES], ["binding", "?", 2, 3, "stmt"], after=getenv)
+    r(["let", VAL, NAMES], ["new", "?", 2, 3, "bind", "stmt"], after=getenv)
     # Bindings are (parent, value, name). Environment is restored immediately
     # after peeking it, except when installing a new head.
     r(["binding", ENV, VAL, NAMES], ["new", 2, 3, 4, "bind"])
@@ -1412,6 +1517,22 @@ def runtime(m):
         after=get_target,
     )
 
+    # On a tail or metatable call, save the call-site kind on the
+    # continuation itself, beside its return marker. This field belongs
+    # to the suspended Lua frame and travels through coroutine.yield.
+    for i, c in enumerate(RESULTS):
+        r(["received", c, *([VAL] * i), CALL_SITE], ["received", c, *range(3, i + 3)])
+    # An open list is (length, table). Fresh constructor results
+    # still carry (table, length) until the n field has been written.
+    snapshot = [[*SIGNED, *PTR], PTR]
+    for tag, cells in (
+        ("got", [VAL]),
+        ("raise", [VAL]),
+        ("spread", snapshot),
+        ("freshList", [PTR, INTEGERS]),
+        ("linkedResult", [PTR, INTEGERS, *snapshot]),
+    ):
+        r([tag, *cells, CALL_SITE], [tag, *range(2, 2 + len(cells))])
     # Capture inspection shares the execution cursors with the text loader.
     from inspect_up import visit as inspect_captures
 
@@ -1441,7 +1562,7 @@ def runtime(m):
         ["atom", [*END, *ELSE, *FI, *UNTIL, *NEXT, "endDo", "semi", "eof"], "ret"],
         ["exitList", COUNT[0]],
     )
-    r(["atom", NAMES], ["readBinding", 2], [take])
+    r(["atom", NAMES], ["envRead", "?", "readBinding", 2], [take], getenv)
     r(["atom", "lb"], ["fields", "nil", "table", NUM[0]], [take])
     r(["atom", "lp"], ["expr", "group"], [take])
     for f, j in zip(FUN, skip):
@@ -1637,6 +1758,10 @@ def runtime(m):
     )
     # The terminator is already on the stack. Hand it straight to the
     # caller instead of fetching the very same source token a second time.
+    # Consume a completed actual directly when the delimiter is known.
+    for c, n in itertools.pairwise(RESULTS):
+        r(["post", "comma", VAL, "arg", c], ["expr", "arg", n, 3], [take])
+        r(["post", "rp", VAL, "arg", c], ["call", n, 3], [take])
     for continuation, mode in [
         ("test", "decide"),
         ("arg", "argEnd"),
@@ -1644,7 +1769,7 @@ def runtime(m):
         ("group", "closeGroup"),
     ]:
         r(["post", TOKENS, VAL, continuation], [mode, 2, 3])
-    r(["post", TOKENS, VAL, "let", NAMES], ["binding", "?", 3, 5, "stmt"], after=getenv)
+    r(["post", TOKENS, VAL, "let", NAMES], ["new", "?", 3, 5, "bind", "stmt"], after=getenv)
     r(["post", TOKENS, VAL, "ignore"], ["stmt"])
 
     r(["post", TOKENS, VAL], ["done", 3])
@@ -1658,20 +1783,23 @@ def runtime(m):
     r(["nextArg", "rp", COUNT[1], VAL, [*BUILTINS, *PTR]], ["call", 3, 4, 5], [take])
     r(["nextArg", "rp", COUNT[0]], ["call", COUNT[0]], [take])
     r(["nextArg", TOKENS], ["atom", 2, "arg"])
-    for c, n in itertools.pairwise(COUNT):
+    for c, n in itertools.pairwise(RESULTS):
         r(["argEnd", "comma", VAL, c], ["expr", "arg", n, 3], [take])
         r(["argEnd", "rp", VAL, c], ["call", n, 3], [take])
-    r(["call", COUNT[0], "Space"], ["new", "Space", "nil", "nil", "got"])
-    r(["call", COUNT[1], NUM, "Space"], ["new", "Space", 3, "nil", "got"])
+    r(["call", RESULTS[0], "Space"], ["new", "Space", "nil", "nil", "got"])
+    r(["call", RESULTS[1], NUM, "Space"], ["new", "Space", 3, "nil", "got"])
     m.hide("assert.pass")
-    for i in range(2, len(COUNT)):
+    for i in range(2, len(RESULTS)):
         tail = [VAL] * (i - 1)
         r(
-            ["call", COUNT[i], *tail, TRUTHY, "assert"],
-            ["assert.pass", "received", COUNT[i], *range(3, i + 3)],
+            ["call", RESULTS[i], *tail, TRUTHY, "assert"],
+            ["assert.pass", "received", RESULTS[i], *range(3, i + 3)],
         )
-        r(["call", COUNT[i], *tail, FALSY, "assert", "protected"], ["raise", 1 + i, "protected"])
-        r(["call", COUNT[i], *tail, FALSY, "assert"], ["assert.fail", 2 + i])
+        r(
+            ["call", RESULTS[i], *tail, FALSY, "assert", "protected"],
+            ["raise", 1 + i, "protected"],
+        )
+        r(["call", RESULTS[i], *tail, FALSY, "assert"], ["assert.fail", 2 + i])
     r(["call", COUNT[1], TRUTHY, "assert"], ["assert.pass", "got", 3])
     r(["call", COUNT[1], FALSY, "assert"], ["assert.fail", 3])
     r(["call", COUNT[1], [*CONSTANTS, *coercible], "tostring"], ["new", "string", 3, "nil", "got"])
@@ -1713,32 +1841,101 @@ def runtime(m):
     deliver = a.change({h: [h, refs[p]] for p, h in handles.items()})
     for k, h in zip(KEY, actions):
         r(["handler", "closure", ENV, FUN, PTR, k], [h, (5, handles), "got", k])
-    # Only a lexical function may consume arbitrary argument expressions.
-    for i, c in enumerate(COUNT[1:], 1):
-        r(["call", c, *([VAL] * i), PTR], [(3, args), "call", COUNT[i - 1], *range(4, 4 + i)])
-    r(["call", COUNT[0], PTR], ["read", 3, "invoke", 3, "got"])
+    # The entire argument vector has been evaluated. Move its fields
+    # to the private stack in one step, keeping the first formal on top.
+    for i, c in enumerate(RESULTS):
+        target_index = i + 3
+        r(
+            ["call", c, *([VAL] * i), PTR],
+            [
+                *((j, args) for j in range(3, target_index)),
+                "read",
+                target_index,
+                "invoke",
+                target_index,
+                "got",
+            ],
+        )
+    look(
+        ["invoke", "closure", ENV, FUN, PTR, "got", "ret"],
+        ["maybeTail", 3, 4, 5, INTEGERS[0], "ret"],
+    )
+    look(
+        ["callViaTable", ENV, FUN, PTR, INTEGERS, "ret"],
+        ["maybeTail", 2, 3, 4, 5, "ret"],
+    )
+    plain = rename(INTEGERS[:16], CALL_SITE[:16])
+    tail = rename(INTEGERS[:16], CALL_SITE[16:])
+    # A pending close in this activation prevents a tail call. The
+    # caller's pending closes are separated by the return marker.
+    closing_here = proj(
+        [(["H", "toClose"], [(1, a.change({"toClose": ["toClose", "bus.true"]}))])],
+        visible=["got"],
+    )
+    r(
+        [
+            "maybeTail",
+            [*END, *ELSE, *FI, *UNTIL, "endDo", "semi", "eof"],
+            ENV,
+            FUN,
+            PTR,
+            INTEGERS[:16],
+        ],
+        ["tailGuard", "?", 3, 4, 5, 6],
+        after=[closing_here, copy, drop],
+    )
+    for guard, site in [("true", plain), ("?", tail)]:
+        r(
+            ["tailGuard", guard, ENV, FUN, PTR, INTEGERS[:16]],
+            ["invoke", "closure", 3, 4, 5, "got", (6, site)],
+        )
+    r(
+        ["maybeTail", TOKENS, ENV, FUN, PTR, INTEGERS[:16]],
+        ["invoke", "closure", 3, 4, 5, "got", (6, plain)],
+    )
+    r(
+        ["callViaTable", ENV, FUN, PTR, INTEGERS[:16]],
+        ["invoke", "closure", 2, 3, 4, "got", (5, plain)],
+    )
     for f, j in zip(FUN, enter):
         r(["invoke", "closure", ENV, f, PTR], ["switch", "?", 3], after=[push, j, *getenv])
     # Surplus arguments cannot be left for another call to consume.
     # Lua would discard them. Clear the scratch stack at the end of the
     # parameter list (the caller has already bound its own arguments).
     argmarks = list(args.values())
-    discard_arg = proj([(["H", argmarks], [(1, const(argmarks, []))])])
+    # The arguments are one private stack, separate from the caller.
+    # Erase the entire surplus in bounded groups. A nearly empty stack
+    # should not scan the full glyph buffer once per possible argument.
+    erase_arg = const(argmarks, [])
+    batch = 8
+    discard_args = [
+        proj(
+            [
+                (["H", *([argmarks] * n)], [(j, erase_arg) for j in range(n, 0, -1)])
+                for n in range(batch, 0, -1)
+            ]
+        )
+    ] * ((ARG_SLOTS + batch - 1) // batch)
     # Save the caller and activate the captured chain.
     r(["switch", ENV, ENV], [(2, callers), (3, env), "argsOpen"])
     look(["argsOpen"], ["argsLP"])
     look(["argsLP", "lp"], ["formal"], [take])
-    r(["formal", "rp"], ["stmt"], [take], [discard_arg] * ARG_SLOTS)
+    r(["formal", "rp"], ["stmt"], [take], discard_args)
     r(["formal", NAMES], ["param", "?", 2], [take], getarg)
-    r(["param", "?", NAMES], ["param", "nil", 3])
-    r(["param", VAL, NAMES], ["binding", "?", 2, 3, "moreParams"], after=getenv)
+    r(["param", "?", NAMES], ["new", "?", "nil", 3, "bind", "moreParams"], after=getenv)
+    r(["param", VAL, NAMES], ["new", "?", 2, 3, "bind", "moreParams"], after=getenv)
     look(["moreParams"], ["formalSep"])
     look(["formalSep", "comma"], ["formal"], [take])
-    r(["formalSep", "rp"], ["stmt"], [take], [discard_arg] * ARG_SLOTS)
+    r(["formalSep", "rp"], ["stmt"], [take], discard_args)
     look(["ret", VAL], ["returnTo", 2])
     r(["returnTo", "semi", VAL], ["ret", 3], [take])
     # A return exits all active arms of this invocation. The caller
     # stack, not the intervening block environments, supplies the new head.
+    r(
+        ["returnTo", [*ELSE, *FI], VAL, "block", ENV, "got"],
+        ["discard", "?", 3, "got"],
+        after=[remove, pop, *getenv],
+    )
     r(["returnTo", [*ELSE, *FI], VAL, "block", ENV], ["unwind", 3])
     r(["unwind", VAL, "block", ENV], ["unwind", 2])
     r(["returnTo", END, VAL], ["discard", "?", 3], after=[remove, pop, *getenv])

@@ -63,6 +63,7 @@ def run_case(
     branches=None,
     fuel=0,
     required_glyph=None,
+    glyph_counts=None,
     tail=None,
     inspect_heap=False,
 ):
@@ -87,6 +88,10 @@ def run_case(
     assert not value["output"] and not value["complete"]
     if required_glyph is not None:
         assert any(g == required_glyph for _, g, _ in value["glyphs"]), name
+    if glyph_counts is not None:
+        stream = [g for _, g, _ in value["glyphs"]]
+        for glyph, count in glyph_counts.items():
+            assert stream.count(glyph) == count, (name, glyph, count, stream.count(glyph))
     if tail is not None:
         stream = [x for _, x, _ in value["glyphs"]]
         start = stream.index("chunk.done") + 1
@@ -549,6 +554,738 @@ def matrix(workers=1):
             fuel=fuel,
         )
 
+    # Expanded arguments, thread boundaries and open snapshots. Keep the
+    # original arity across nil holes and tail calls.
+    for i, (src, count, status, fuel) in enumerate(
+        [
+            (
+                'local function f(...) return select("#", ...) end assert(f(1,2,3,4,5,6,7,8,9)==9)',
+                1,
+                RETURNED,
+                8192,
+            ),
+            (
+                'local function f(...) return select("#", ...) end assert(f(1,2,3,4,5,6,7,8,9,nil,nil,nil)==12)',
+                1,
+                RETURNED,
+                8192,
+            ),
+            (
+                "local function f(a,b,c,d,e,g,h,i,j,k,l,m) return a+j+k+l+m end assert(f(1,2,3,4,5,6,7,8,9,10,11,12)==43)",
+                1,
+                RETURNED,
+                0,
+            ),
+            (
+                "local a=table.pack(1,nil,3,nil,nil,nil,7,8,9,10,nil,nil) assert(a.n==12 and a[1]==1 and a[2]==nil and a[7]==7 and a[9]==9 and a[10]==10 and a[12]==nil)",
+                1,
+                RETURNED,
+                0,
+            ),
+            (
+                'local t={1,2,3,4,5,6,7,8,9,10} assert(select("#", table.unpack(t))==10)',
+                1,
+                RETURNED,
+                8192,
+            ),
+            (
+                "local function f(...)return ... end local a=table.pack(f(1,2,3,4,5,6,7,8,9,10,11,nil)) assert(a.n==12 and a[10]==10 and a[12]==nil)",
+                1,
+                RETURNED,
+                8192,
+            ),
+            (
+                'local t={1,2,3,4,5,6,7,8,9,10} local ok,n=pcall(select,"#",table.unpack(t)) assert(ok and n==10)',
+                1,
+                RETURNED,
+                8192,
+            ),
+            (
+                'local function f(...)return select("#",...) end local a,b=pcall(f,nil,2,3,4,5,6,7,8,9,10,11) assert(a and b==11)',
+                1,
+                RETURNED,
+                8192,
+            ),
+            (
+                'local a,b=xpcall(function(...)error(select("#",...))end,function(n)return n+5 end,1,2,3,4,5,6,7,8,9,10) assert(not a and b==15)',
+                1,
+                RETURNED,
+                8192,
+            ),
+            (
+                'local a,b=pcall(assert,false,"bad",3,4,5,6,7,8,9,10) assert(not a and b=="bad")',
+                1,
+                RETURNED,
+                0,
+            ),
+            (
+                "local function f()return 9,10,11,12 end local t=table.pack(1,2,3,4,5,6,7,8,f()) assert(t.n==12 and t[9]==9 and t[12]==12)",
+                1,
+                RETURNED,
+                0,
+            ),
+            (
+                "local function f(x)return x end assert(f(1,2,3,4,5,6,7,8,9,10)==1 and f(11)==11)",
+                1,
+                RETURNED,
+                0,
+            ),
+            (
+                "local function f(a,b,c) return a,b,c end local a,b,c=f(5,6,7,8,9,0,1,2,3,4,5,nil) assert(a==5 and b==6 and c==7)",
+                1,
+                RETURNED,
+                0,
+            ),
+            (
+                "local function f() return 9,10 end assert(select(9,1,2,3,4,5,6,7,8,f())==9)",
+                1,
+                RETURNED,
+                0,
+            ),
+            (
+                'local function f()return 9,10 end assert(select("#",1,2,3,4,5,6,7,8,f())==10)',
+                1,
+                RETURNED,
+                0,
+            ),
+            (
+                'local function f()return 9,10 end assert(select("#",1,2,3,4,5,6,7,8,f(),nil)==10)',
+                1,
+                RETURNED,
+                0,
+            ),
+            (
+                "local n=0 local function f(i)n=n+1 return i end local function g()end g(f(1),f(2),f(3),f(4),f(5),f(6),f(7),f(8),f(9),f(10),f(11)) assert(n==11)",
+                1,
+                RETURNED,
+                8192,
+            ),
+            (
+                'local ok,e=pcall(function() return assert(true,2,3,4,5,6,7,8,9,error("no")) end) assert(not ok and e=="no")',
+                1,
+                RETURNED,
+                0,
+            ),
+            (
+                'local function f(...)return select("#",...)end assert(f(1,2,3,4,5,6,7,8,9,10)==8)',
+                0,
+                FAILED,
+                8192,
+            ),
+            ('assert(select("#",1,2,3,4,5,6,7,8,9,10,11)==10)', 0, FAILED, 0),
+            ("local t=table.pack(1,2,3,4,5,6,7,8,9,nil) assert(t.n==9)", 0, FAILED, 0),
+        ],
+        1,
+    ):
+        check(f"vector-{i}", src, count, status=status, fuel=fuel)
+    for i, (src, count, status, fuel) in enumerate(
+        [
+            (
+                "local function f()return 1,2,3,4,5,6,7,8,9,10 end local t={coroutine.wrap(f)()} assert(t[1]==1 and t[10]==10 and #t==10)",
+                1,
+                RETURNED,
+                8192,
+            ),
+            (
+                "local function f() return 1,2,3,4,5,6,7,8,9,10,11 end local t=table.pack(coroutine.resume(coroutine.create(f))) assert(t.n==12 and t[1]==true and t[12]==11)",
+                1,
+                RETURNED,
+                8192,
+            ),
+            (
+                "local f=coroutine.wrap(function(...)return ... end) local a=table.pack(f(1,2,3,4,5,6,7,8,9,nil,nil)) assert(a.n==11 and a[1]==1 and a[9]==9 and a[11]==nil)",
+                1,
+                RETURNED,
+                8192,
+            ),
+            (
+                "local f=coroutine.wrap(function()local a,b=coroutine.yield(1,nil,3,4,5,6,7,nil,9,nil) return a,b end) local t=table.pack(f()) local a,b=f(91,92) assert(t.n==10 and t[9]==9 and a==91 and b==92)",
+                1,
+                RETURNED,
+                0,
+            ),
+            (
+                "local f=coroutine.wrap(function(...)local a=table.pack(...)return a[1],a[11] end) local a,b=f(1,2,3,4,5,6,7,8,9,10,11) assert(a==1 and b==11)",
+                1,
+                RETURNED,
+                8192,
+            ),
+            (
+                "local x=coroutine.create(function()return coroutine.yield()end) local ok=coroutine.resume(x) local t=table.pack(coroutine.resume(x,1,2,3,4,5,6,7,8,9,nil)) assert(ok and t.n==11 and t[10]==9)",
+                1,
+                RETURNED,
+                0,
+            ),
+            (
+                "local function f()return 1,2,3,4,5,6,7,8,9,10 end local t={coroutine.wrap(f)()} assert(t[10]==9)",
+                0,
+                FAILED,
+                8192,
+            ),
+            (
+                "local function f() return 1,2,3,4,5,6,7,8,9,10,11 end local t=table.pack(coroutine.resume(coroutine.create(f))) assert(t.n==11)",
+                0,
+                FAILED,
+                8192,
+            ),
+            (
+                'local co=coroutine.create(function(a,b,...)return a,b,select("#",...) end) local ok,a,b,n=coroutine.resume(co,1,2,3,4,5,6,7,8,9,10,11) assert(ok and a==1 and b==2 and n==9)',
+                1,
+                RETURNED,
+                0,
+            ),
+            (
+                'local t={pcall(pcall,pcall,pcall,pcall,pcall,pcall,pcall,error,"hi")} assert(t[1] and t[8]==false and t[9]=="hi")',
+                1,
+                RETURNED,
+                0,
+            ),
+            (
+                'local co=coroutine.wrap(function()local t={pcall(pcall,pcall,pcall,pcall,pcall,pcall,pcall,error,"msg")} return pcall(assert,table.unpack(t)) end) local t={co()} assert(t[10]=="wrong")',
+                1,
+                FAILED,
+                8192,
+            ),
+        ],
+        1,
+    ):
+        check(f"co-vector-{i}", src, count, status=status, fuel=fuel)
+    for i, (src, count, status, fuel) in enumerate(
+        [
+            (
+                "local function f()return 1,2,3,4,5,6,7,8,9,10 end local function g()return f() end local t=table.pack(g()) assert(t.n==10 and t[10]==10)",
+                1,
+                RETURNED,
+                0,
+            ),
+            (
+                "local f=setmetatable({},{__call=function()return 1,2,3,4,5,6,7,8,9,10 end}) local t=table.pack(f()) assert(t.n==10 and t[10]==10)",
+                1,
+                RETURNED,
+                0,
+            ),
+            (
+                'local function f()return 1,nil,3,4,5,6,7,8,9,10,nil end local function g()return f() end assert(select("#",g())==11)',
+                1,
+                RETURNED,
+                0,
+            ),
+            (
+                "local function f()return 1,nil,3,4,5,6,7,8,9,10,nil end local function g()return f() end local t={pcall(g)} assert(t[1] and t[11]==10 and t[3]==nil)",
+                1,
+                RETURNED,
+                8192,
+            ),
+            (
+                "local f=coroutine.wrap(function()return 1,2,3,4,5,6,7,8,9,nil,nil,nil,13,nil end) local a=table.pack(f()) assert(a.n==14 and a[1]==1 and a[13]==13 and a[14]==nil and not pcall(f))",
+                1,
+                RETURNED,
+                0,
+            ),
+            (
+                'local c=coroutine.create(function()return 1,2,3,4,5,6,7,8,9,nil,nil,nil,13,nil end) local t=table.pack(coroutine.resume(c)) assert(coroutine.status(c)=="dead" and t.n==15 and t[1] and t[14]==13 and t[15]==nil)',
+                1,
+                RETURNED,
+                8192,
+            ),
+            (
+                "local c=coroutine.create(function()return 1,2,3,4,5,6,7,8,9,nil,nil,nil,13,nil end) local t=table.pack(coroutine.resume(c)) assert(t[14]==12)",
+                0,
+                FAILED,
+                8192,
+            ),
+            (
+                "local f=setmetatable({},{__call=function()return 1,2,3,4,5,6,7,8,9,10 end}) local t=table.pack(f()) assert(t.n==1)",
+                0,
+                FAILED,
+                0,
+            ),
+            (
+                "local function f()return 1,2,3,4,5,6,7,8,9,10 end local g=coroutine.wrap(function()return f()end) local t=table.pack(g()) assert(t.n==10 and t[10]==10)",
+                1,
+                RETURNED,
+                0,
+            ),
+            (
+                "local function f()return 1,2,3,4,5,6,7,8,9,10 end local a=table.pack(f()) assert(a.n==10 and a[10]==10)",
+                1,
+                RETURNED,
+                0,
+            ),
+            (
+                "local function f()return table.unpack({1,2,3,4,5,6,7,8,9,10,11,12,13,14}) end local function g()return f() end local t=table.pack(g()) assert(t.n==14 and t[14]==14)",
+                1,
+                RETURNED,
+                8192,
+            ),
+            (
+                "local function f(...)return ... end local function g()return f(table.unpack({1,2,3,4,5,6,7,8,9,10,11,12,13,14})) end local t=table.pack(g()) assert(t.n==14 and t[14]==14)",
+                1,
+                RETURNED,
+                8192,
+            ),
+            (
+                'local function f()return table.unpack({1,2,3,4,5,6,7,8,9,10,11,12,13,14}) end local c=coroutine.create(f) local t=table.pack(coroutine.resume(c)) assert(coroutine.status(c)=="dead" and t.n==15 and t[1] and t[15]==14)',
+                1,
+                RETURNED,
+                8192,
+            ),
+            (
+                "local f=setmetatable({},{__call=function()return table.unpack({1,2,3,4,5,6,7,8,9,10,11,12,13,14}) end}) local t=table.pack(f()) assert(t.n==14 and t[14]==14)",
+                1,
+                RETURNED,
+                8192,
+            ),
+        ],
+        1,
+    ):
+        check(f"open-vector-{i}", src, count, status=status, fuel=fuel)
+    # rational-order
+    for i, (src, expected, fuel) in enumerate(
+        [
+            ("assert(-1/3<0 and -1/3~=-0.333)", 1, 0),
+            (
+                'local function f() error("stop") end assert(not pcall(function() math.sin(0,f()) end))',
+                1,
+                0,
+            ),
+            ("assert(1/3>0 and 1/3<1 and 0<1/3 and 1>1/3)", 1, 0),
+            ("assert(1/3<2/3 and 1/3<=1/3 and 1/3>=1/3)", 1, 0),
+            ("assert(1/3<0.5 and 1/3>0.25 and 0.25<1/3 and 0.5>=1/3)", 1, 0),
+            ("assert(1/3>=0.5)", -1, 0),
+            ("assert(1/3>2/3)", -1, 0),
+            ("assert(1/3>1/3)", -1, 0),
+            ("assert(-1/3<0 and -0.5 < -1/3 and -1/3>=-1/3)", 1, 0),
+            ("assert(-1/3<-1/2)", -1, 0),
+            ("assert(-0.75<-2/3 and 0.125>1/9)", 1, 0),
+            ("assert(0.375<=3/8 and 0.375>=3/8)", 1, 0),
+            ("assert(1/3<1.0 and 1.0>1/3)", 1, 0),
+            (
+                "local function g() error(17) end local ok,msg=pcall(function() math.abs(g()) end) assert(not ok and msg==17)",
+                1,
+                0,
+            ),
+            (
+                'local run=false local function g()error("stop")end local function f()run=true end local ok,msg=pcall(function() f(g()) end) assert(not ok and msg=="stop" and not run)',
+                1,
+                0,
+            ),
+            (
+                'local function g() error(17) end local ok,msg=pcall(function() print("before",g()) end) assert(ok)',
+                -1,
+                0,
+            ),
+        ],
+        1,
+    ):
+        check(
+            f"rational-order-{i}",
+            src,
+            max(expected, 0),
+            status=FAILED if expected < 0 else RETURNED,
+            fuel=fuel,
+        )
+
+    # callsite
+    for i, (src, expected, fuel) in enumerate(
+        [
+            ('assert(debug.getinfo(1,"t").extraargs==0)', 1, 8192),
+            (
+                'local function f()local t=debug.getinfo(1,"t") return t.extraargs==0 and not t.istailcall end assert(f())',
+                1,
+                8192,
+            ),
+            (
+                'local function f(...)return debug.getinfo(1,"t").extraargs end local t=setmetatable({},{__call=f}) assert(t("a","b")==1)',
+                1,
+                8192,
+            ),
+            (
+                'local function f(...)local t=debug.getinfo(1,"t") return t.extraargs end local t=setmetatable({},{__call=f}) local q=setmetatable({},{__call=t}) assert(q(1)==2)',
+                1,
+                8192,
+            ),
+            (
+                'local function f() return debug.getinfo(1,"t").istailcall end local function g() return f() end assert(g())',
+                1,
+                8192,
+            ),
+            (
+                'local function f() return debug.getinfo(1,"t").istailcall end local function g() return (f()) end assert(not g())',
+                1,
+                8192,
+            ),
+            (
+                'local function f() return debug.getinfo(1,"t").extraargs end local t=setmetatable({},{__call=f}) local function g() return t() end assert(g()==1)',
+                1,
+                8192,
+            ),
+            (
+                'local function f() return debug.getinfo(1,"t").istailcall end local t=setmetatable({},{__call=f}) local function g() return t() end assert(g())',
+                1,
+                8192,
+            ),
+            (
+                'local function f()local v=debug.getinfo(1,"t") return v.extraargs end local function g()local x=f() return x+debug.getinfo(1,"t").extraargs end local t=setmetatable({},{__call=g}) assert(t()==1)',
+                1,
+                8192,
+            ),
+            (
+                "local function f() return 1,2,3 end local t=setmetatable({},{__call=f}) local a,b,c=t() assert(a==1 and b==2 and c==3)",
+                1,
+                0,
+            ),
+            (
+                'local function f() end local t=setmetatable({},{__call=f}) assert(select("#",t())==0)',
+                1,
+                0,
+            ),
+            (
+                "local function f() error(44) end local t=setmetatable({},{__call=f}) local ok,n=pcall(t) assert(not ok and n==44)",
+                1,
+                0,
+            ),
+            (
+                'local function f()return debug.getinfo(1,"t").extraargs end local t=setmetatable({},{__call=f}) assert(t()==0)',
+                -1,
+                8192,
+            ),
+            ('local function f()return debug.getinfo(1,"t").istailcall end assert(f())', -1, 8192),
+            (
+                "local function f() return debug.getinfo(1,'t').istailcall and 1 or 0 end local function g() return f()+2 end assert(g()==2)",
+                1,
+                8192,
+            ),
+            (
+                'local function f() local a=debug.getinfo(1,"t").extraargs coroutine.yield(a) return debug.getinfo(1,"t").extraargs end local t=setmetatable({},{__call=f}) local co=coroutine.wrap(function()local a=t() return a end) assert(co()==1 and co()==1)',
+                1,
+                8192,
+            ),
+            (
+                'local function f()return debug.getinfo(1,"t").extraargs end local t=setmetatable({},{__call=f}) assert(t()==1 and f()==0 and debug.getinfo(1,"t").extraargs==0)',
+                1,
+                8192,
+            ),
+            (
+                'local function f()return debug.getinfo(1,"t").istailcall end local function g() return f(); end assert(g())',
+                1,
+                8192,
+            ),
+            (
+                'local function f(...) local t=debug.getinfo(1,"t") return t.extraargs==select("#",...) end for i=0,5 do assert(f()) f=setmetatable({},{__call=f}) end',
+                6,
+                8192,
+            ),
+        ],
+        1,
+    ):
+        check(
+            f"callsite-{i}",
+            src,
+            max(expected, 0),
+            status=FAILED if expected < 0 else RETURNED,
+            fuel=fuel,
+        )
+
+    # generations
+    for i, (src, expected, fuel) in enumerate(
+        [
+            (
+                'local old=collectgarbage("generational") assert(old=="incremental" or old=="generational")',
+                1,
+                8192,
+            ),
+            (
+                'local a=collectgarbage("incremental") local b=collectgarbage("generational") local c=collectgarbage("generational") assert(b=="incremental" and c=="generational")',
+                1,
+                8192,
+            ),
+            (
+                'local f=collectgarbage f("genera".."tional") assert(f("incremental")=="generational")',
+                1,
+                8192,
+            ),
+            (
+                'local f=collectgarbage f("incremental") assert(f("incre".."mental")=="incremental")',
+                1,
+                8192,
+            ),
+            (
+                'local f=collectgarbage f("stop") f("generational") assert(not f("isrunning"))',
+                1,
+                8192,
+            ),
+            (
+                'local f=collectgarbage f("stop") f("generational") f("step") assert(not f("isrunning"))',
+                1,
+                8192,
+            ),
+            (
+                'local f=collectgarbage f("generational") f("incremental") assert(f("isrunning"))',
+                1,
+                8192,
+            ),
+            (
+                'local f=collectgarbage f("incremental") assert(f("generational")=="generational")',
+                -1,
+                8192,
+            ),
+            (
+                'local f=collectgarbage f("generational") assert(f("incremental")=="incremental")',
+                -1,
+                8192,
+            ),
+            (
+                'local f=collectgarbage local t={a=1} f("generational") t.b={x=12} f("step") assert(t.a==1 and t.b.x==12)',
+                1,
+                8192,
+            ),
+            (
+                'local f=collectgarbage local t={7} f("generational") t[1]=t f("step") f("step") assert(t[1]==t)',
+                1,
+                8192,
+            ),
+            (
+                'local f=collectgarbage f("generational") local t={1} f("step") t[1]=2 f("collect") assert(t[1]==2)',
+                1,
+                8192,
+            ),
+            (
+                'local f=collectgarbage local t={1} f("generational") t[1]=nil f("step") local a={45} f("incremental") f() assert(t[1]==nil and a[1]==45)',
+                1,
+                8192,
+            ),
+            (
+                'local f=collectgarbage local function g()local x=0 return function() x=x+1 return x end end local c=g() f("generational") local a=c() f("step") assert(a==1 and c()==2)',
+                1,
+                8192,
+            ),
+            (
+                'local f=collectgarbage f("generational") local t={} for i=1,20 do t[i]={q=i} end f() t[17].q=88 f("step") assert(t[17].q==88 and t[3].q==3)',
+                1,
+                8192,
+            ),
+            (
+                'local f=collectgarbage f("generational") assert(not pcall(f,"bad") and f("generational")=="generational")',
+                1,
+                8192,
+            ),
+            (
+                'local f=collectgarbage f("generational") local t={x=5} f("collect") f("step") assert(t.x==6)',
+                -1,
+                8192,
+            ),
+        ],
+        1,
+    ):
+        check(
+            f"generations-{i}",
+            src,
+            max(expected, 0),
+            status=FAILED if expected < 0 else RETURNED,
+            fuel=fuel,
+        )
+
+    # scaled-decimal
+    for i, (src, expected, fuel) in enumerate(
+        [
+            ("assert(tonumber('+1.23E18') == 1.23*10.0^18)", 1, 32768),
+            ("assert(1.23*10.0^18==1230000000000000000)", 1, 16384),
+            ("assert(1230000000000000000==10.0^18*1.23)", 1, 32768),
+            ("assert(1.23*10000==12300)", 1, 8192),
+            ("assert(1.25*2000==2500)", 1, 8192),
+            ("assert(1.23*10.0^5==123000)", 1, 8192),
+            ("assert(tonumber('+1.23E18')==1230000000000000000)", 1, 8192),
+            ("assert(0.125*8000==1000)", 1, 8192),
+            ("assert(0.125*8001==1000.125)", 1, 8192),
+            ("assert(-2.5*10000==-25000)", 1, 8192),
+            ("assert(0.125*-8001==-1000.125)", 1, 8192),
+            ("assert(1.25*2000==2000)", -1, 8192),
+            ("assert(1.23*10.0^18==1000000000000000000)", -1, 16384),
+            ("assert(10.0^18==1000000000000000000)", 1, 16384),
+            ("assert(1.25*1000000000000.0==1250000000000)", 1, 8192),
+            ("assert(1.234*10000000==12340000)", 1, 8192),
+            ("assert(-2.75*-40000==110000)", 1, 8192),
+            ("assert(1.25*4000.0==5000)", 1, 8192),
+            ("assert(4000.0*1.25==5000)", 1, 8192),
+            ("assert(0.5*4001==2000.5)", 1, 8192),
+            ("assert(0.5*4001==2000)", -1, 8192),
+            ("assert(-0.5*4001==-2000.5)", 1, 8192),
+            ("assert(4001*0.5==2000.5)", 1, 8192),
+            ("assert(-0.5*-4001==2000.5)", 1, 8192),
+            ("assert(123.25*2001==246623.25)", 1, 8192),
+            ("assert(10001*0.125==1250.125)", 1, 8192),
+            ("assert(1.23*10000~=12301)", 1, 8192),
+            ("assert(1.25*10.0^18 > 1200000000000000000)", 1, 16384),
+            ('assert(math.type(2.5*8000)=="float")', 1, 8192),
+            ("assert(3.125*1001.0==3128.125)", 1, 8192),
+            ("assert(2048*0.125==256)", 1, 8192),
+        ],
+        1,
+    ):
+        check(
+            f"scaled-decimal-{i}",
+            src,
+            max(expected, 0),
+            status=FAILED if expected < 0 else RETURNED,
+            fuel=fuel,
+        )
+
+    # closing-frame
+    for i, (src, expected, fuel) in enumerate(
+        [
+            (
+                'local function f()return debug.getinfo(1,"t").istailcall end local function g()local x <close> = setmetatable({},{__close=function() end}) return f() end assert(not g())',
+                1,
+                8192,
+            ),
+            (
+                'local function f()return debug.getinfo(1,"t").istailcall end local function g()local x <close> = setmetatable({},{__close=function() end}) do return f() end end assert(not g())',
+                1,
+                8192,
+            ),
+            (
+                'local function f()return debug.getinfo(1,"t").istailcall end local function g()local x <close> = nil return f() end assert(not g())',
+                1,
+                8192,
+            ),
+            (
+                'local function f()return debug.getinfo(1,"t").istailcall end local function g()return f() end local x <close> = setmetatable({},{__close=function() end}) assert(g())',
+                1,
+                8192,
+            ),
+            (
+                'local function f()return debug.getinfo(1,"t").istailcall end local function g()return f() end local x <close> = nil assert(g())',
+                1,
+                8192,
+            ),
+            (
+                'local function f()return debug.getinfo(1,"t").istailcall end local function g()do local x <close> = nil end return f() end assert(g())',
+                1,
+                8192,
+            ),
+            (
+                'local function f()return debug.getinfo(1,"t").istailcall end local function g()if true then return f() end end assert(g())',
+                1,
+                8192,
+            ),
+            (
+                'local function f()return debug.getinfo(1,"t").istailcall end local function g()return 1,f() end local _,b=g() assert(not b)',
+                1,
+                8192,
+            ),
+            (
+                'local function f()return debug.getinfo(1,"t").istailcall end local function g()return f(),2 end local a=g() assert(not a)',
+                1,
+                8192,
+            ),
+            (
+                'local a=0 local function f()return debug.getinfo(1,"t").istailcall end local function g()local x <close> = setmetatable({},{__close=function() a=1 end}) return f() end assert(not g() and a==1)',
+                1,
+                8192,
+            ),
+        ],
+        1,
+    ):
+        check(
+            f"closing-frame-{i}",
+            src,
+            max(expected, 0),
+            status=FAILED if expected < 0 else RETURNED,
+            fuel=fuel,
+        )
+
+    # heap-and-dyadics
+    for i, (src, expected, fuel) in enumerate(
+        [
+            ('assert(type(collectgarbage("count"))=="number")', 1, 0),
+            (
+                'local f=collectgarbage local a=f("count") local t={} local b=f("count") assert(b>a)',
+                1,
+                0,
+            ),
+            ('local f=collectgarbage local a=f("count") assert(a>=0)', 1, 0),
+            ('local f=collectgarbage local a=f("count") assert(math.type(a)=="float")', 1, 0),
+            (
+                'local f=collectgarbage local a=f("count") local t={a=1,b=2,c=3} f() local b=f("count") assert(a<=b and t.c==3)',
+                1,
+                0,
+            ),
+            (
+                'local f=collectgarbage local a=f("count") local t={} for i=1,20 do t[i]={11} end local b=f("count") t=nil f() local c=f("count") assert(a<b and b>c)',
+                1,
+                8192,
+            ),
+            ('local f=collectgarbage local a=f("count") assert(a*1024>=0)', 1, 0),
+            (
+                'local f=collectgarbage local a=f("count") local b=f("count") assert(b*1024>a*1024)',
+                1,
+                8192,
+            ),
+            (
+                'local f=collectgarbage local a=f("count") local t={7} t=nil f() local b=f("count") local c={x=9} f() local d=f("count") assert(c.x==9 and d>b)',
+                1,
+                0,
+            ),
+            (
+                'local f=collectgarbage local a=f("count") local t={} local b=f("count") assert(a>b)',
+                -1,
+                0,
+            ),
+            (
+                'local f=collectgarbage f("stop") local a=f("count") assert(not f("isrunning") and math.type(a)=="float")',
+                1,
+                0,
+            ),
+            ('assert(collectgarbage("count")<0)', -1, 0),
+            (
+                'local f=collectgarbage local a=f("count") f("generational") local b=f("count") f("step") local c=f("count") f("incremental") local d=f("count") assert(a>0 and b>0 and c>0 and d>0)',
+                1,
+                8192,
+            ),
+            ("assert(0x1p-1>0x1p-2 and 0x1p-1>=0x1p-2)", 1, 0),
+            ("assert(0x3p-8<0x5p-8 and 0x3p-8<=0x5p-8)", 1, 8192),
+            ("assert(0x5p-8>0x1p-6 and 0x5p-8<0x1p-5)", 1, 0),
+            ("assert(0x3p-12<=0x3p-12 and 0x3p-12>=0x3p-12)", 1, 0),
+            ("assert(-0x1p-1 < -0x1p-2 and -0x1p-1 <= -0x1p-2)", 1, 0),
+            ("assert(-0x5p-8 < -0x1p-6 and -0x5p-8 > -0x1p-5)", 1, 0),
+            ("assert(-0x1p-500<0x1p-700)", 1, 0),
+            ("assert(0x1p-700 < 0x1p-500)", 1, 0),
+            ("assert(0x1p-700 < 0x1p-700)", -1, 0),
+            ("assert(0x3p-3 >= 0x1p-1)", -1, 0),
+            ("assert(-0x1p-9 > 0x1p-4)", -1, 0),
+        ],
+        1,
+    ):
+        check(
+            f"heap-and-dyadics-{i}",
+            src,
+            max(expected, 0),
+            status=FAILED if expected < 0 else RETURNED,
+            fuel=fuel,
+        )
+
+    check(
+        "heap-minor",
+        'local f=collectgarbage local t={7} f("generational") t=nil f("step") assert(f("isrunning"))',
+        1,
+        fuel=8192,
+        glyph_counts={"oldAddress": 4, "heap.num7": 1},
+    )
+    check(
+        "heap-major",
+        'local f=collectgarbage local t={7} f("generational") t=nil f("collect") assert(f("isrunning"))',
+        1,
+        fuel=8192,
+        glyph_counts={"oldAddress": 2, "heap.num7": 0},
+    )
+    check(
+        "heap-incremental",
+        'local f=collectgarbage local t={7} f("generational") t=nil f("incremental") f() assert(f("isrunning"))',
+        1,
+        fuel=8192,
+        glyph_counts={"oldAddress": 0, "heap.num7": 0},
+    )
     # repeated-return
     for i, (src, expected, fuel) in enumerate(
         [

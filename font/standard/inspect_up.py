@@ -251,6 +251,32 @@ def inspect_names(m, register, take, push, pop, remove, look, copy, drop, promot
         ["activeScript", "?", "defaultScript"],
         after=[depth, copy, drop],
     )
+    # Read the closest active return marker only. A plain nested
+    # function hides the metadata of the outer __call, and the script
+    # itself has neither a tail call nor additional receivers.
+    from runtime import CALL_SITE
+
+    select_site = a.change({k: [k, "bus." + U[i]] for i, k in enumerate(CALL_SITE)})
+    first_frame = proj([(["H", "got", CALL_SITE], [(2, select_site)])])
+    r(
+        ["call", COUNT[2], SINGLE[ord("t")], U[1], "debug.getinfo"],
+        ["frameType", "?"],
+        after=[first_frame, copy, drop],
+    )
+    r(["frameType", "?"], ["frameType", U[0]])
+    for offset, flag in ((0, "false"), (16, "true")):
+        r(
+            ["frameType", U[offset : offset + 16]],
+            [
+                "scriptFields",
+                "nil",
+                flag,
+                SPELL["istailcall"],
+                (2, rename(U[offset : offset + 16], U[:16])),
+                SPELL["extraargs"],
+                "scriptEnd",
+            ],
+        )
     for flag in "fu":
         r(
             ["call", COUNT[2], SINGLE[ord(flag)], U[1], "debug.getinfo"],

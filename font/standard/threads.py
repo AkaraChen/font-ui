@@ -1,9 +1,9 @@
 """Cooperative Lua threads. Each suspension parks an actual glyph cursor
 and environment. Suspension saves the pending expression and block stack."""
 
-from lex import INTEGERS, PC
+from lex import INTEGERS, PC, SIGNED
 from machine import bank
-from runtime import COUNT, DATA, DEPTH, ENV, PTR, THREAD_SLOTS, VAL
+from runtime import DATA, DEPTH, ENV, PTR, RESULTS, THREAD_SLOTS, VAL
 
 
 def threads(
@@ -16,43 +16,47 @@ def threads(
     ids, allocate = register("threadNumber", THREAD_SLOTS)
     m.start.insert(1, active[main])
     m.start.extend(ids.values())
-    r(["call", COUNT[1], PTR, "coroutine.create"], ["new", "thread", "?", 3, "got"], after=allocate)
+    r(
+        ["call", RESULTS[1], PTR, "coroutine.create"],
+        ["new", "thread", "?", 3, "got"],
+        after=allocate,
+    )
     # A wrapper holds a regular resumable thread. The function call
     # path has already parked its arguments, in the same order used
     # for lexical parameters. Restore the vector for resume, preserve
     # nil results and propagate the failure value across the boundary.
     r(
-        ["call", COUNT[1], PTR, "coroutine.wrap"],
-        ["call", COUNT[1], 3, "coroutine.create", "wrapThread"],
+        ["call", RESULTS[1], PTR, "coroutine.wrap"],
+        ["call", RESULTS[1], 3, "coroutine.create", "wrapThread"],
     )
     r(["got", PTR, "wrapThread"], ["new", "wrappedThread", 2, "nil", "got"])
     r(["classOf", "wrappedThread", PTR, "nil"], ["got", "kind.function"])
     r(["asText", "wrappedThread", PTR, "nil", PTR], ["objectText", "kind.function", 5])
     r(
         ["invoke", "wrappedThread", PTR, "nil", PTR, "got"],
-        ["wrapArgs", "?", COUNT[0], 3],
+        ["wrapArgs", "?", RESULTS[0], 3],
         after=getarg,
     )
-    for i, c in enumerate(COUNT[:-1]):
+    for i, c in enumerate(RESULTS[:-1]):
         tail = [VAL] * i
-        n = COUNT[i + 1]
+        n = RESULTS[i + 1]
         r(
             ["wrapArgs", "?", c, *tail, PTR],
             ["call", n, *range(4, i + 5), "coroutine.resume", "wrapped"],
         )
         r(["wrapArgs", VAL, c, *tail, PTR], ["wrapArgs", "?", n, 2, *range(4, i + 5)], after=getarg)
         r(["received", n, *tail, "true", "wrapped"], ["received", c, *range(3, i + 3)])
-    r(["received", COUNT[2], VAL, "false", "wrapped"], ["raise", 3])
+    r(["received", RESULTS[2], VAL, "false", "wrapped"], ["raise", 3])
     r(["got", "false", "wrapped"], ["raise", "nil"])
     r(
         ["raise", VAL, "coFinish", THREAD_SLOTS],
-        ["finishThread", "?", COUNT[2], 2, "false"],
+        ["finishThread", "?", RESULTS[2], 2, "false"],
         after=current,
     )
-    r(["call", COUNT[0], "coroutine.running"], ["whichThread", "?"], after=current)
-    r(["whichThread", main], [active[main], "received", COUNT[2], "true", main])
-    r(["whichThread", PTR], [(2, active), "received", COUNT[2], "false", 2])
-    r(["call", COUNT[1], main, "type"], ["got", "kind.thread"])
+    r(["call", RESULTS[0], "coroutine.running"], ["whichThread", "?"], after=current)
+    r(["whichThread", main], [active[main], "received", RESULTS[2], "true", main])
+    r(["whichThread", PTR], [(2, active), "received", RESULTS[2], "false", 2])
+    r(["call", RESULTS[1], main, "type"], ["got", "kind.thread"])
     # Only the innermost thread's continuations forbid yielding.
     # A nested resume in a comparator can yield back to that comparator.
     barriers = [
@@ -88,7 +92,7 @@ def threads(
         )
 
     r(
-        ["call", COUNT[0], "coroutine.isyieldable"],
+        ["call", RESULTS[0], "coroutine.isyieldable"],
         ["queryYield"],
         after=[boundary("queryYield", "blockedYield")],
     )
@@ -97,10 +101,10 @@ def threads(
     can_yield = boundary("tryYield", "rejectYield")
     r(["yielding", main], [active[main], "got", "false"])
     r(["yielding", PTR], [(2, active), "got", "true"])
-    r(["call", COUNT[1], main, "coroutine.isyieldable"], ["got", "false"])
-    r(["call", COUNT[1], PTR, "coroutine.isyieldable"], ["read", 3, "yieldable"])
-    r(["call", COUNT[1], main, "coroutine.status"], ["got", "kind.running"])
-    r(["call", COUNT[1], PTR, "coroutine.status"], ["read", 3, "coStatus"])
+    r(["call", RESULTS[1], main, "coroutine.isyieldable"], ["got", "false"])
+    r(["call", RESULTS[1], PTR, "coroutine.isyieldable"], ["read", 3, "yieldable"])
+    r(["call", RESULTS[1], main, "coroutine.status"], ["got", "kind.running"])
+    r(["call", RESULTS[1], PTR, "coroutine.status"], ["read", 3, "coStatus"])
     kinds = {"thread": "suspended", "asleep": "suspended", "dead": "dead", "busy": "running"}
     r(
         ["yieldable", "busy", DATA, DATA],
@@ -117,21 +121,21 @@ def threads(
     r(
         [
             "call",
-            COUNT[1],
+            RESULTS[1],
             invalid,
             ["coroutine.status", "coroutine.resume", "coroutine.isyieldable"],
         ],
         ["raise", "nil"],
     )
-    r(["call", COUNT[1], main, "coroutine.resume"], ["got", "false"])
+    r(["call", RESULTS[1], main, "coroutine.resume"], ["got", "false"])
     # Results are stored in reverse order. The shared argument register
     # returns the first value, so prepend each successive value to recover
     # the original stack order. Separate markers keep nil slots intact.
     slots, read_slot = register("startingSlot", THREAD_SLOTS)
-    counts, read_count = register("transferCount", COUNT)
-    for i, c in enumerate(COUNT[:-1]):
+    counts, read_count = register("transferCount", RESULTS)
+    for i, c in enumerate(RESULTS[:-1]):
         tail = [VAL] * i
-        n = COUNT[i + 1]
+        n = RESULTS[i + 1]
         r(
             ["call", n, *tail, PTR, "coroutine.resume"],
             ["read", "?", "awaken", c, *range(3, 3 + i), 3 + i, (3 + i, target)],
@@ -159,7 +163,7 @@ def threads(
         r(["awaken", "busy", DATA, DATA, c, *tail, PTR], ["got", "false"])
         r(
             ["awaken", "dead", DATA, DATA, c, *tail, PTR],
-            ["received", COUNT[2], "deadThreadError", "false"],
+            ["received", RESULTS[2], "deadThreadError", "false"],
         )
         r(["awaken", DATA, DATA, DATA, c, *tail, PTR], ["raise", "nil"])
         r(
@@ -205,14 +209,27 @@ def threads(
         r(["resumeAcross", c, *tail, "endTransfer"], ["received", c, *range(3, 3 + i)])
         for k in range(i):
             r(
-                ["takeAcross", COUNT[i - k], *([VAL] * k), "endTransfer"],
-                ["takeAcross", COUNT[i - k - 1], "?", *range(3, 3 + k), "endTransfer"],
+                ["takeAcross", RESULTS[i - k], *([VAL] * k), "endTransfer"],
+                ["takeAcross", RESULTS[i - k - 1], "?", *range(3, 3 + k), "endTransfer"],
                 after=getarg,
             )
     r(
         ["got", VAL, "coFinish", THREAD_SLOTS],
-        ["finishThread", "?", COUNT[2], 2, "true"],
+        ["finishThread", "?", RESULTS[2], 2, "true"],
         after=current,
+    )
+    # A long return is already a snapshot, including nil holes. Finish the
+    # thread before handing it to the caller. Only resume prepends status.
+    snapshot = ["spread", [*SIGNED, *PTR], PTR, "coFinish", THREAD_SLOTS]
+    r([*snapshot, "wrapped"], ["finishThread", "?", 2, 3], after=current)
+    r(snapshot, ["finishThread", "?", 2, 3, "resumeList"], after=current)
+    r(
+        ["finishThread", PTR, [*SIGNED, *PTR], PTR, "resumeList"],
+        ["replace", 2, "dead", "nil", "nil", "prepend", 3, 4, "spread", RESULTS[1], "true"],
+    )
+    r(
+        ["finishThread", PTR, [*SIGNED, *PTR], PTR],
+        ["replace", 2, "dead", "nil", "nil", "spread", 3, 4],
     )
     r(["finishThread", PTR], ["replace", 2, "dead", "nil", "nil", "received"])
     r(["suspend", main], [active[main], "raise", "nil"])
@@ -288,11 +305,11 @@ def threads(
     r(["thaw", PTR], ["read", 2, "savedCell"])
     r(["savedCell", ENV, DATA, "nil"], ["thaw", 2, 3])
     r(["thaw", "nil"], ["cross", "?", "resumeAcross"], after=read_count)
-    for c in COUNT[:-1]:
+    for c in RESULTS[:-1]:
         for mode in ["resumeAcross", "returnAcross"]:
             r(["cross", c, mode], ["takeAcross", c, "endTransfer", mode, c])
-            i = COUNT.index(c)
+            i = RESULTS.index(c)
             r(
-                ["takeAcross", COUNT[0], *([VAL] * i), "endTransfer", mode, c],
+                ["takeAcross", RESULTS[0], *([VAL] * i), "endTransfer", mode, c],
                 [mode, c, *range(3, 3 + i), "endTransfer"],
             )

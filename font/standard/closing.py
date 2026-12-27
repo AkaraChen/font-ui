@@ -32,7 +32,9 @@ def closing(m, look, take, register, promote):
         look(["resume." + stage], [stage])
     # At this point all initializers have run and the locals are bound.
     r(["stmt", "armClosing", NAMES], ["readBinding", 3, "checkClosing", 3])
-    r(["got", FALSY, "checkClosing", NAMES], ["stmt"])
+    # nil and false skip the metamethod, but the variable retains its
+    # lexical lifetime and still inhibits tail calls.
+    r(["got", FALSY, "checkClosing", NAMES], ["stmt", "toClose", 2])
     r(
         ["got", VAL, "checkClosing", NAMES],
         ["call", COUNT[1], 2, "debug.getmetatable", "checkCloser", 2, 4],
@@ -80,7 +82,11 @@ def closing(m, look, take, register, promote):
             after=fetch,
         )
         r(["raise", VAL, "afterClose", "exitList", c, *[VAL] * i], ["raise", 2])
-    r(["callClose", VAL, VAL], ["call", COUNT[1], 2, "debug.getmetatable", "closingMeta", 2, 3])
+    r(["callClose", FALSY, VAL], [])
+    r(
+        ["callClose", VAL, VAL],
+        ["call", COUNT[1], 2, "debug.getmetatable", "closingMeta", 2, 3],
+    )
     r(["got", PTR, "closingMeta"], ["indexed", SPELL["__close"], 2, "closingMethod"])
     r(
         ["got", "nil", ["closingMeta", "closingMethod"], VAL, VAL],

@@ -193,6 +193,24 @@ def numbers(m, take, register, look, promote):
     # Resolve which operand is fractional *before* queuing either
     # word for comparison. The sign test uses that same queue.
     reverse_round = rename(ORDERS, ["gt", "le", "gt", "le"])
+    # For two normalized fractions leave the larger exponent's
+    # coefficient unchanged. The other is odd, so any nonzero shift
+    # discards a nonzero remainder and the floor comparison is strict.
+    align_peer = reorder(m, *register("subject", [*integers, *ORDERS]), promote)
+    align_peer(
+        ["integerPeer", dyadic, integers, scales, integers, scales, PTR, ORDERS],
+        ["sub", 4, 6, "scaleDelta", 3, 5, 8],
+    )
+    for op in ORDERS:
+        align_peer(["got", ZERO, "scaleDelta", integers, integers, op], [op, 5, 4])
+    align_peer(
+        ["got", scales, "scaleDelta", integers, integers, ORDERS],
+        ["lt", 5, ZERO, "dyadicSign", 5, (2, inverse), 4, (6, rounded)],
+    )
+    align_peer(
+        ["got", UINT[1:], "scaleDelta", integers, integers, ORDERS],
+        ["lt", 4, ZERO, "dyadicSign", 4, 2, 5, (6, reverse_round)],
+    )
     r(
         ["wordPeer", dyadic, integers, scales, PTR, PTR, ORDERS],
         ["lt", 3, ZERO, "dyadicSign", 3, (4, inverse), 5, (7, reverse_round)],
@@ -339,7 +357,7 @@ def numbers(m, take, register, look, promote):
     # Up to ten factor bits plus a binary64 significand fit in int64.
     # Round this product once, then remove trailing zero bits using
     # the binary literal normalizer (scaling by powers of two is exact).
-    factors = [VALUES[i] for i in range(-1023, 1024)]
+    factors = [VALUES[i] for i in range(-1024, 1025)]
     for state in ("decimalOp", "decimalLeftOp"):
         r(
             [state, dyadic, integers, scales, factors, "mul"],
@@ -776,6 +794,7 @@ def numbers(m, take, register, look, promote):
     r(["got", parts, "unitsProduct", UINT], ["add", 2, 4, "fixedSum"])
     product(["got", UINT, "fixedSum", UINT[:1000]], ["new", "decimalValue", 4, 2, "got"])
     r(["got", PTR, "fixedSum", ZERO], ["new", "decimalValue", ZERO, 2, "got"])
+    product(["got", PTR, "fixedSum", UINT[1:1000]], ["new", "longFraction", 4, 2, "got"])
     r(["got", PTR, "negateProduct"], ["read", 2, "negNumber"])
     r(["got", PTR, "fixedPositive"], ["got", 2])
     product(

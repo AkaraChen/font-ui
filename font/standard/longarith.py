@@ -139,6 +139,66 @@ def long_arithmetic(m, register, promote, rhs, operand, output, result):
                 [*save, "wordKind", 14, 15, 16, "longLeft", 17, 18],
             )
 
+    # For a fixed-point number and a wide integer, split the latter
+    # at 1000 before multiplying. The quotient times the coefficient
+    # and the trailing product are exact under the signed word bound.
+    from machine import reorder
+
+    move = reorder(m, bus, fetch, promote)
+    negative = SIGNED[: -len(U)]
+    nz = [*U[1:1000], *negative]
+    absval = {g: VALUES[abs(i)] for i, g in VALUES.items()}
+    parts = [*U, *PTR]
+    r(
+        ["wordKind", "decimalValue", nz, SIGNED, "longLeft", "mul", sign[0]],
+        ["bits", *["?"] * 11, "mixedProduct", 3, 4],
+        after=operand * 11,
+    )
+    r(
+        ["bothFactors", wide, numbers, numbers, nz, SIGNED],
+        ["wordKind", 2, 3, 4, "mixedProduct", 5, 6],
+    )
+    r(
+        ["bothFactors", "decimalValue", Z, PTR, nz, SIGNED],
+        ["expandBits", 4, "mixedProduct", 5, 6],
+    )
+    for fraction, plus, minus in (
+        (U[1:1000], "fixedPositive", "negateProduct"),
+        (negative, "negateProduct", "fixedPositive"),
+    ):
+        r(
+            ["bits", *[D] * 10, D[8:16], "mixedProduct", fraction, SIGNED],
+            ["absolute64", *digits, "absWord", (14, absval), (15, absval), minus],
+        )
+        r(
+            ["bits", *[D] * 10, D[:8], "mixedProduct", fraction, SIGNED],
+            ["magnitude64", *digits, "absWord", (14, absval), (15, absval), plus],
+        )
+    for k in range(12):
+        groups, rem = divmod(63 - k, 6)
+        fits = [D] * groups + [D[: 1 << rem]] + [Z] * (10 - groups)
+        r(
+            ["magnitude64", *fits, "absWord", U, U[: 1 << k]],
+            ["packLong", *digits, "wholeWord", 14, 15],
+        )
+    r(["magnitude64", *full, "absWord"], ["binaryPrecision"])
+    move(["got", parts, "wholeWord", U, U], ["scaleFixed", 4, 5, "mixedCoefficient", 2])
+    move(
+        ["got", parts, "mixedCoefficient", parts],
+        ["floorDiv", U[1000], 4, "mixedHigh", 2, 4],
+    )
+    move(["got", parts, "mixedHigh", parts, parts], ["mod", U[1000], 5, "mixedLow", 2, 4])
+    move(["got", U[:1000], "mixedLow", parts, parts], ["mul", 2, 5, "tailProduct", 4, 5])
+    move(["got", parts, "tailProduct", parts, parts], ["mul", 4, 5, "bulkProduct", 2])
+    move(
+        ["got", parts, "bulkProduct", parts],
+        ["floorDiv", U[1000], 4, "mixedCarry", 2, 4],
+    )
+    r(["got", parts, "mixedCarry", parts, parts], ["add", 2, 4, "mixedUnits", 5])
+    move(["got", parts, "mixedUnits", parts], ["mod", U[1000], 4, "mixedDone", 2])
+    r(["got", Z, "mixedDone", parts], ["got", 4, "asFloat"])
+    r(["got", U[1:1000], "mixedDone", U], ["new", "decimalValue", 2, 4, "got"])
+    r(["got", U[1:1000], "mixedDone", PTR], ["new", "longFraction", 2, 4, "got"])
     # When a binary fraction is on the left the right-hand limbs
     # are already queued. Recover the whole factor before testing
     # whether it is an exact power of two.

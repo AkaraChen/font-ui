@@ -78,11 +78,23 @@ def results(m, look, take, env, getenv, getcaller, register, remove, pop):
                     U[i],
                 ],
             )
-        look(["received", count, *tail, "arg", COUNT], ["lastArguments", count, *values, i + 4])
+        look(
+            ["received", count, *tail, "arg", RESULTS],
+            ["lastArguments", count, *values, i + 4],
+        )
         for j, prior in enumerate(COUNT[: max(0, len(COUNT) - i)]):
             r(
                 ["lastArguments", "rp", count, *tail, prior],
                 ["call", COUNT[i + j], *range(4, i + 4)],
+                [take],
+            )
+        # Pass the entire ordered vector when the receiver can consume
+        # it in place. Other library calls still use the sparse path.
+        for j in range(max(0, len(COUNT) - i), len(RESULTS) - i):
+            direct = [*PTR, "pcall", "xpcall", "select", "assert", "table.pack"]
+            r(
+                ["lastArguments", "rp", count, *tail, RESULTS[j], *[VAL] * j, direct],
+                ["call", RESULTS[i + j], *range(4, i + 4), *range(i + 5, i + 6 + j)],
                 [take],
             )
         if i:
@@ -99,7 +111,7 @@ def results(m, look, take, env, getenv, getcaller, register, remove, pop):
                 ],
             )
         r(
-            ["lastArguments", [t for t in TOKENS if t != "rp"], count, *tail, COUNT],
+            ["lastArguments", [t for t in TOKENS if t != "rp"], count, *tail, RESULTS],
             ["post", 2, "nil" if i == 0 else i + 3, "arg", i + 4],
         )
         # A non-final call supplies just one value. For the last
@@ -430,7 +442,7 @@ def variadic(m, look, take, args, getarg, getenv, copy):
     )
     r(["restClose", "rp"], ["collectRest", "nil", nums[0]], [take])
     # table.pack and the vararg table both retain the explicit count.
-    for i, c in enumerate(COUNT):
+    for i, c in enumerate(RESULTS):
         r(
             ["call", c, *([VAL] * i), "table.pack"],
             ["collectPack", "nil", nums[0], *((j, args) for j in range(3, i + 3))],
@@ -503,8 +515,11 @@ def variadic(m, look, take, args, getarg, getenv, copy):
             ["listTail", TOKENS, c, *tail, ENV],
             ["post", 2, scalar, "field", "child", i + 4, "table"],
         )
-        if 0 < i < len(COUNT):
-            r(["call", c, *([VAL] * (i - 1)), SINGLE[35], "select"], ["got", nums[i - 1]])
+        if 0 < i < len(RESULTS):
+            r(
+                ["call", c, *([VAL] * (i - 1)), SINGLE[35], "select"],
+                ["got", nums[i - 1]],
+            )
             rest = [VAL] * (i - 1)
             r(["call", c, *rest, nums[i:], "select"], ["received", COUNT[0]])
             r(
@@ -521,7 +536,7 @@ def variadic(m, look, take, args, getarg, getenv, copy):
                         [nums[start], "negative" + str(i - start - 1)],
                         "select",
                     ],
-                    ["received", COUNT[i - start], *range(3, i - start + 3)],
+                    ["received", RESULTS[i - start], *range(3, i - start + 3)],
                 )
     # Non-immediate integers are outside the argument vector. Lua
     # accepts a large positive index, but rejects a negative one.
@@ -631,7 +646,7 @@ def sparse_results(m, look, take, env, getenv, getcaller, register, remove, pop,
     r(["selector", PTR, "selectList", U, PTR], ["expandBits", 2, "indexSign"], [take])
     done = ["packWide", "spread", "wideExit", "arrayWide", "wideRest", "wideCall", "wideChars"]
     r(["snapshot", *block], ["prepend", 2, 3, "spread", COUNT[0]])
-    for i, c in enumerate(COUNT):
+    for i, c in enumerate(RESULTS):
         move(
             ["prepend", *block, done, c, *[VAL] * i],
             ["call", c, *range(6, i + 6), "table.pack", "wideStart", 2, 3, U[i], 4],

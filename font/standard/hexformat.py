@@ -83,6 +83,7 @@ def hex_format(m, register, move, ch, opts, text):
     # reduced denominator. The two cross-products fit in 22 bits.
     # Comparing them directly also avoids expanding recurring binary
     # digits when the rational numbers are plainly different.
+
     reduced = {
         VALUES[i]: [VALUES[i // gcd(i, 1000)], U[1000 // gcd(i, 1000)]] for i in range(-999, 1000)
     }
@@ -94,6 +95,53 @@ def hex_format(m, register, move, ch, opts, text):
         ["decimalTail", "ratio", SIGNED, U[1:], list(reduced), zero, "compare"],
         ["ratioRight", "ratio", 3, 4, (5, reduced)],
     )
+    # Compare ratios with positive denominators by cross multiplication.
+    # Stack operands are right to left. Reading a peer or multiplying
+    # the second pair last reverses the order once.
+    from arithmetic import ORDERS
+
+    inverse = rename(ORDERS, ["gt", "lt", "ge", "le"])
+    save, restore = register("limit", integer)
+    r(
+        ["decimalHead", "ratio", SIGNED, U[1:], PTR, PTR, ORDERS],
+        ["read", "?", "orderPeer", 3, 4, (6, save), 7],
+        after=restore,
+    )
+    r(
+        ["decimalHead", "ratio", SIGNED, U[1:], PTR, SIGNED, ORDERS],
+        ["ratioOrder", 3, 4, 6, one, 7],
+    )
+    r(
+        ["decimalTail", "ratio", SIGNED, U[1:], zero, SIGNED, ORDERS],
+        ["ratioOrder", 3, 4, 6, one, 7],
+    )
+    r(
+        ["decimalTail", "ratio", SIGNED, U[1:], list(reduced), zero, ORDERS],
+        ["ratioOrder", 3, 4, (5, reduced), 7],
+    )
+    r(
+        ["orderPeer", "ratio", SIGNED, U[1:], SIGNED, U[1:], ORDERS],
+        ["ratioOrder", 3, 4, 5, 6, (7, inverse)],
+    )
+    r(
+        ["orderPeer", "decimalValue", zero, SIGNED, SIGNED, U[1:], ORDERS],
+        ["ratioOrder", 4, one, 5, 6, (7, inverse)],
+    )
+    r(
+        ["orderPeer", "decimalValue", list(reduced), zero, SIGNED, U[1:], ORDERS],
+        ["ratioOrder", (3, reduced), 5, 6, (7, inverse)],
+    )
+    r(
+        ["ratioOrder", SIGNED, U[1:], SIGNED, U[1:], ORDERS],
+        ["mul", 2, "?", "orderProduct", 3, 4, (5, save), 6],
+        after=restore,
+    )
+    r(
+        ["got", integer, "orderProduct", SIGNED, SIGNED, ORDERS],
+        [(2, save), "mul", 4, 5, "orderEnd", "?", (6, inverse)],
+        after=restore,
+    )
+    move(["got", integer, "orderEnd", integer, ORDERS], [5, 2, 4])
     # A terminating binary fraction can also arrive as a ratio,
     # for example when a wide coefficient is repeatedly halved.
     # Normalize both orders at binary64 precision before comparison.

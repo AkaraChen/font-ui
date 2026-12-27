@@ -23,12 +23,11 @@ from standard import FONT, ROOT, dump, sha, shape, wire
 OPEN_RANGES = [
     (
         "library",
-        "calls",
-        210,
-        219,
-        32,
-        "stack metadata counts callable-table receiver arguments",
-        [(196, 196), (210, 219)],
+        "nextvar",
+        702,
+        706,
+        1,
+        "deleting the previous array element while extending to 1000",
     ),
     (
         "library",
@@ -68,7 +67,6 @@ OPEN_RANGES = [
         "vararg reads do not allocate and the argument table supports writes",
         [(234, 257)],
     ),
-    ("library", "gc", 12, 18, 4, "mode switching and returned previous mode"),
     *(
         ("library", "math", n, n, 1, "remainder with math.pi and an exact decimal divisor")
         for n in (575, 576)
@@ -84,7 +82,6 @@ OPEN_RANGES = [
         [(11, 11), (135, 144)],
     ),
     ("library", "literals", 282, 295, 256, "generated four-byte strings in bracketed load inputs"),
-    ("library", "math", 545, 545, 1, "signed scientific conversion to a large float"),
     (
         "language",
         "closure",
@@ -149,6 +146,82 @@ SYNTAX_RANGES = [
 ]
 
 RANGES = [
+    (
+        "library",
+        "coroutine",
+        1255,
+        1261,
+        2,
+        "nested protected calls in a wrapped thread after the testC section",
+    ),
+    (
+        "library",
+        "calls",
+        210,
+        219,
+        32,
+        "stack metadata counts callable-table receiver arguments",
+        [(196, 196), (210, 219)],
+    ),
+    ("library", "gc", 12, 18, 4, "mode switching and returned previous mode"),
+    ("library", "math", 545, 545, 1, "signed scientific conversion to a large float"),
+    (
+        "language",
+        "events",
+        453,
+        455,
+        5,
+        "outer environment survives nested callable tables",
+        [(8, 19), (433, 455)],
+    ),
+    # The find() helper in nextvar asserts once per visited non-nil
+    # binding, plus one final identity check. The initial environment
+    # has 30 entries, print is seventh and a newly written field is first.
+    (
+        "library",
+        "nextvar",
+        384,
+        384,
+        8,
+        "next and pairs find print in the base environment",
+        [(360, 360), (366, 384)],
+    ),
+    (
+        "library",
+        "nextvar",
+        385,
+        385,
+        8,
+        "next returns the print function",
+        [(360, 360), (366, 374), (385, 385)],
+    ),
+    (
+        "library",
+        "nextvar",
+        387,
+        387,
+        31,
+        "enumerate global fields until missing name",
+        [(360, 360), (366, 374), (387, 387)],
+    ),
+    (
+        "library",
+        "nextvar",
+        390,
+        390,
+        31,
+        "missing field after writing nil via computed key",
+        [(360, 360), (366, 374), (389, 390)],
+    ),
+    (
+        "library",
+        "nextvar",
+        392,
+        392,
+        2,
+        "new field in global iteration",
+        [(360, 360), (366, 374), (391, 392)],
+    ),
     (
         "language",
         "math",

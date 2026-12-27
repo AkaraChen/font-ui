@@ -91,6 +91,14 @@ DEPENDENCY_RANGES = {
         (328, 354, "T.newuserdata"),
         (387, 387, "optional T.allocfailnext"),
     ],
+    "locals": [
+        (114, 147, "T.querytab and T.alloccount"),
+        (666, 826, "T.testC, allocator limits and native return hooks"),
+    ],
+    "math": [
+        (260, 288, "alternate precision branch for floatbits >= intbits"),
+        (337, 343, "alternate conversion branch for floatbits >= intbits"),
+    ],
     "nextvar": [
         (36, 43, "check returns early without T.querytab"),
         (144, 321, "T.querytab and T.alloccount"),
