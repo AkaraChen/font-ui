@@ -63,7 +63,7 @@ try {
     addEventListener('pointerdown', e => inputs.push({trusted:e.isTrusted, stamp:e.timeStamp, x:e.clientX, y:e.clientY,
       commits:done.length, busy:document.querySelector('main').hasAttribute('aria-busy')}))
     addEventListener('presentation', ({detail:d}) => {
-      if (!d.pending && !d.repositioned) done.push({at:performance.now(),length:d.length,error:d.error})
+      if (!d.pending && !d.repositioned) done.push({at:performance.now(),width:d.width,length:d.length,error:d.error})
     })
     new MutationObserver(() => busy.push([performance.now(),document.querySelector('main').hasAttribute('aria-busy')]))
       .observe(document,{subtree:true,attributes:true,attributeFilter:['aria-busy']})
@@ -72,6 +72,7 @@ try {
   const wait = n => page.waitForFunction(n => seen.length>=n,n,{timeout:120000})
   await page.goto(url)
   await wait(1)
+  assert.equal(await page.evaluate(()=>done[0].width),1425,'First commit must account for the gutter')
   await page.context().setOffline(true)
   page.on('request', r => log.requests.push(r.url()))
   await page.evaluate(() => scrollTo(0,65))

@@ -44,6 +44,28 @@ try {
     assert.deepEqual(result.probe.args ?? result.probe.event,args)
     assert.equal(result.text,expected)
   }
+  // Keep the 8192/12288 boundary observable. A missing start cell is
+  // neither a successful empty string nor the page named "0".
+  log.budgets=await page.evaluate(async source=>{
+    const url=performance.getEntriesByType('resource').find(e=>e.name.includes('port.mjs?')).name
+    const {wire,measure,node}=await import(url)
+    const before=node.data
+    try {
+      const raw=wire(source,'24rr').replace(/\u01b0+$/,'')
+      return [8192,12288,16384].map(fuel=>{
+        try {
+          return {fuel,marks:measure(raw+'\u01b0'.repeat(fuel))}
+        } catch(e) {
+          if (!e.emptyPrefix) throw e
+          return {fuel,error:e.message}
+        }
+      })
+    } finally { node.data=before }
+  }, readFileSync('tests/dashboard-lua/replay.lua','utf8'))
+  const expected=log.cases.find(c=>c.args==='24rr').probe.marks
+  for (const run of log.budgets)
+    if (run.error) assert.equal(run.fuel,8192)
+    else assert.deepEqual(run.marks,expected)
   log.clicks=[]
   for (const file of ['action-fields','action-index']) {
     const source=readFileSync('tests/dashboard-lua/'+file+'.lua','utf8')

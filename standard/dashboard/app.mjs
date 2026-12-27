@@ -171,7 +171,9 @@ function size() {
     viewportHeight = innerHeight
     available = innerWidth
   }
-  available = Math.min(available, document.documentElement.clientWidth || innerWidth)
+  // The root clientWidth excludes a classic scrollbar only after the
+  // page overflows. The body already reflects the reserved gutter.
+  available = Math.min(available, document.body.clientWidth || innerWidth)
   // Keep the layout width on pinch, but fit sticky groups to the visible height.
   const visibleHeight = Math.round(window.visualViewport?.height || innerHeight)
   return { width: available, height: innerHeight, visibleHeight, density:pixelRatio() }
@@ -190,7 +192,9 @@ function enqueue(event) {
   })
 }
 function send(type, fields) {
-  if (type !== 'blur' && type !== 'apply') {
+  // A paste can arrive from the very same resize event. Settle that
+  // viewport before replacing the program, even if the new source fails.
+  if (type !== 'blur') {
     const next = size()
     if (Object.keys(next).some(k => next[k] !== viewport[k])) {
       viewport = next
