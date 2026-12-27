@@ -13,7 +13,11 @@ assert.ok(url?.endsWith('/'))
 const dir = process.env.SHOTS || 'test-results/paint'
 mkdirSync(dir, { recursive: true })
 const browser = await webkit.launch({ executablePath: process.env.WK })
-const report = { version: browser.version(), fullPage: 'not assessed', captures: [], cardProgress: [] }
+const report = {
+  version: browser.version(), fullPage: 'not assessed', captures: [],
+  startupProgress: [], cardProgress: []
+}
+const save = () => writeFileSync(dir + '/webkit.json', JSON.stringify(report, null, 2))
 async function open() {
   const page = await browser.newPage({ viewport: { width: 393, height: 852 }, deviceScaleFactor: 2 })
   page.setDefaultTimeout(300000)
@@ -46,48 +50,62 @@ async function capture(page, label) {
 // A Range can cause WebKit to shape the entire module again for every
 // byte. Apply the stall timeout to *progress*, not to the sum of those
 // reads. Keep the latest byte and module counts if a runner stalls.
-async function waitForCard(page) {
+async function waitForLayout(page, phase) {
   let position = -1
-  let lastSave = 0
+  let lastSave = -Infinity
   for (;;) {
-    const handle = await page.waitForFunction(previous => {
+    const handle = await page.waitForFunction(({ previous, startup }) => {
       if (seen.length || document.querySelector('.retry')) return { done: true }
+      if (startup && stages.some(([, s]) => /[1-9]\d* \/ 98 modules/.test(s))) return { done: true }
       const current = stages.at(-1)
       const count = current?.[1].match(/(\d+) \/ \d+ modules/)
-      if (!count) return false
+      if (!count && !current?.[1].startsWith('Checking font layout')) return false
       const bytes = current[1].match(/Reading record · (\d+) bytes/)
       // The Latin reader doubles the prefix (64, 128, ... cells) and
       // validates all earlier bytes again. Within the same module a new
       // prefix is progress even while its byte count is below the old
       // high-water mark. Use the actual audited Range, bounded at 4096.
       const cells = bytes ? (probes.at(-1)?.cells || 0) : 0
-      const offset = (Number(count[1]) * 4097 + cells) * 4097 + Number(bytes?.[1] || 0)
+      // The initial font check precedes module zero. Repeated notices
+      // at the same offset must not extend the five-minute stall limit.
+      const step = count ? 1 + Number(count[1]) : 0
+      const offset = (step * 4097 + cells) * 4097 + Number(bytes?.[1] || 0)
       return offset > previous && { offset, stage: [...current, cells] }
-    }, position)
+    }, { previous: position, startup: phase === 'startup' })
     const progress = await handle.jsonValue()
     await handle.dispose()
     if (progress.done) return
     position = progress.offset
     if (progress.stage[0] - lastSave >= 30000) {
       lastSave = progress.stage[0]
-      report.cardProgress.push(progress.stage)
-      console.log('WebKit card', ...progress.stage)
-      writeFileSync(dir + '/webkit.json', JSON.stringify(report, null, 2))
+      report[phase + 'Progress'].push(progress.stage)
+      console.log('WebKit ' + phase, ...progress.stage)
+      save()
     }
   }
 }
 try {
+  const records = readFileSync('dist/standard-dashboard/app.txt', 'utf8').split('\x1e')
   const full = await open()
   await full.goto(url, { waitUntil: 'domcontentloaded' })
-  await full.waitForFunction(() => stages.some(([, s]) => /[1-9]\d* \/ 98 modules/.test(s)) ||
-    !!document.querySelector('.retry'))
+  await waitForLayout(full, 'startup')
   report.startup = await check(full)
   await capture(full, 'progress')
   assert.ok(report.startup.starts.some(([, , w]) => w === 129))
   assert.ok(report.startup.stages.some(([, s]) => /[1-9]\d* \/ 98 modules/.test(s)))
+  // The startup probe also returns a valid record. Require the actual
+  // root source and its terminator, including on the alternate cmap.
+  report.root = await full.evaluate(source => {
+    const run = probes.find(p => p.end === 130 && p.source.replace(
+      /[\u0220-\u027e]/g, c => String.fromCharCode(c.charCodeAt(0) - 512)) === source)
+    return run && {
+      start: run.start, end: run.end, cells: run.cells, bytes: run.marks.length, last: run.marks.at(-1)
+    }
+  }, records[0].split('\x1f')[1])
+  assert.ok(report.root?.start === 129 && report.root.last === 0, 'Missing complete root')
+  save()
   await full.close()
 
-  const records = readFileSync('dist/standard-dashboard/app.txt', 'utf8').split('\x1e')
   const bundle = [
     'root\x1freturn function() return Column { padding=12, Column { slot="cards" } } end',
     ...records.filter(r => r.startsWith('events/period\x1f') || r.startsWith('cards/a+'))
@@ -96,7 +114,7 @@ try {
   const page = await open()
   await page.route('**/app.txt*', route => route.fulfill({ contentType: 'text/plain', body: bundle.join('\x1e') }))
   await page.goto(url, { waitUntil: 'domcontentloaded' })
-  await waitForCard(page)
+  await waitForLayout(page, 'card')
   report.initial = await check(page)
   assert.ok(await page.evaluate(() => seen[0]?.runs?.some(r => r.text === '$1,250.00')))
   const before = await capture(page, 'revenue')
@@ -110,7 +128,7 @@ try {
     if (!message.text().startsWith('Card offset ')) return
     report.clickReads.push(message.text())
     console.log(message.text())
-    writeFileSync(dir + '/webkit.json', JSON.stringify(report, null, 2))
+    save()
   })
   await page.evaluate(() => {
     const read = Range.prototype.getBoundingClientRect
@@ -138,6 +156,6 @@ try {
   console.log('WebKit', report.version, report.clicked.screens, report.amount)
   assert.ok(ink > 500 && changed > 400, 'Card amount must be painted and change after click')
 } finally {
-  writeFileSync(dir + '/webkit.json', JSON.stringify(report, null, 2))
+  save()
   await browser.close()
 }

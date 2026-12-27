@@ -228,7 +228,7 @@ ENGINE=webkit SHOTS=test-results/full-webkit node tests/standard-dashboard-paint
 
 [接缝测试](../tests/standard-dashboard-seams.mjs)为每个倍率创建独立的触摸会话，检查 GPU 栅格状态、实际 DPR 与 PNG 宽度。DPR 覆盖 1.25、1.5、2.625、2.7625 和 3.125。按像素中心到圆角矩形的距离排除轮廓的抗锯齿过渡带与文字图标，内部及外侧取样区的红通道最大偏差不得超过 2。另查按钮底边、边框、阴影、图表、离线滚动和 1.25 倍双指缩放。原图及度量保存至 `test-results/paint/seams/`。Linux 无硬件设备时可用 `SWIFTSHADER=1` 做诊断，macOS CI 直接使用浏览器默认 GPU。
 
-完整 Dashboard 已在 Linux 和 macOS 的 Chromium、Firefox 实测。WebKit 27.2 不在完整通过范围内。macOS 上长串逐格读取非常慢，使用 320 格和 2048 个预算字符的版本在 1385 秒内只完成 19/98 个模块。[macOS WebKit 检查](../tests/standard-dashboard-webkit.mjs)验证完整应用至少读完第一个模块，再用同一入口单独挂载原有收入卡和月份回调，断网点击并断言金额区像素变化。这个检查不代表全页通过。上述最后一条命令另跑全页断言。Linux WebKit 27.2 的 WPE 和 GTK 在小样里忽略纵向偏移，WPE 中收入卡各行叠在一处。建议使用 Chromium 或 Firefox。
+完整 Dashboard 已在 Linux 和 macOS 的 Chromium、Firefox 实测。WebKit 27.2 不在完整通过范围内。macOS 上长串逐格读取非常慢，使用 320 格和 2048 个预算字符的版本在 1385 秒内只完成 19/98 个模块。[macOS WebKit 检查](../tests/standard-dashboard-webkit.mjs)验证完整应用至少读完第一个模块，再用同一入口单独挂载原有收入卡和月份回调，断网点击并断言金额区像素变化。检查还核对根模块原文和返回记录的起止格。首模块及单卡读取共用 300 秒无进展超时。只有完成更多模块、切到更长的回读前缀或在同一前缀下读到更多字节，才算读取前进。重复播报同一进度不会续期。此前首模块从导航结束起计时，可能在逐格读取期间超时。webkit.json 分开记录两阶段的进度。这个检查不代表全页通过。上述最后一条命令另跑全页断言。Linux WebKit 27.2 的 WPE 和 GTK 在小样里忽略纵向偏移，WPE 中收入卡各行叠在一处。建议使用 Chromium 或 Firefox。
 
 手机为触摸与 DPR 模拟。未验证实体手机、系统 Safari、系统缩放与辅助技术。可见内容是私用区排版串，原生复制和读屏无法直接还原语义。此路径要求支持 Range、自定义字体、GSUB、GDEF、GPOS 和 COLR/CPAL。字体加载失败时无备用渲染器。冷启和换源会逐个运行 98 个 Lua 模块，首次激活多项仍会停顿。加载后断网可继续操作，离线刷新需另行提供静态文件。
 
