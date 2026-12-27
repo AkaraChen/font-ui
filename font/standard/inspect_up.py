@@ -72,6 +72,7 @@ def visit(m, register, promote, take, push, pop, remove, enter, look, copy, drop
     # Inspect the formal parameter list without invoking the function.
     # The body walk used by getupvalue counts distinct closed cells.
     inspect_builtin(m, register, promote)
+    active_trace(m, copy, drop, register, promote)
     inspect_names(m, register, take, push, pop, remove, look, copy, drop, promote, main_function)
     move(
         ["call", COUNT[2], [*STRING, *PTR], VAL, "debug.getinfo"],
@@ -334,12 +335,31 @@ def inspect_names(m, register, take, push, pop, remove, look, copy, drop, promot
             )
         ]
     )
-    for args in [[COUNT[1]], [COUNT[2], option]]:
+    # On a protected error Lua unwinds the failed activation before
+    # closing its locals. The callable visible immediately below __close
+    # is the protected boundary. A normal return retains its Lua caller.
+    native_frames = {"protected": "pcall", "xprotected": "xpcall", "handling": "xpcall"}
+    frames = list(native_frames)
+    lift = a.change({k: [k, "bus." + v] for k, v in native_frames.items()})
+    nearest = proj(
+        [
+            (["H", "got", frames], [(2, lift)]),
+            (["H", "got", "afterClose", "raise", "got", frames], [(5, lift)]),
+        ],
+        visible=["coFinish", "main"],
+    )
+    for args, tail in [([COUNT[1]], []), ([COUNT[2], [*STRING, *PTR]], [3])]:
         r(
             ["call", *args, U[2], "debug.getinfo"],
-            ["outerLevel", "?"],
-            after=[outer_depth, copy, drop],
+            ["frameCaller", "?", args[0], *tail],
+            after=[nearest, copy, drop],
         )
+    protected = list(dict.fromkeys(native_frames.values()))
+    r(["frameCaller", protected, COUNT[1]], ["defaultInfo", 2, U[0]])
+    move(["frameCaller", protected, COUNT[2], [*STRING, *PTR]], ["explicitInfo", 4, 2, U[0]])
+    for args in [[COUNT[1]], [COUNT[2], option]]:
+        r(["frameCaller", "?", *args], ["outerLevel", "?"], after=[outer_depth, copy, drop])
+    r(["frameCaller", "?", COUNT[2]], ["unsupported.debugLevel"])
     r(["outerLevel", "nil"], ["got", "nil"])
     r(["outerLevel", "false"], ["nameUnknown"])
     r(["outerLevel", "true"], ["nameFirst", "outerRoot"], after=[previous, push, start])
@@ -511,3 +531,66 @@ def inspect_builtin(m, register, promote):
     r(["nativeInvalid"], ["nativeSkip", "?"], after=read)
     r(["nativeSkip", BYTES], ["nativeInvalid"])
     r(["nativeSkip", "close"], ["raise", "invalidOptionError"])
+
+
+def active_trace(m, copy, drop, register, promote):
+    """Report the active thread's real pending continuations, innermost first."""
+    r, a = m.rule, m.a
+    frames = {
+        "got": "traceLocal",
+        "protected": "traceProtected",
+        "xprotected": "traceXProtected",
+        "handling": "traceXProtected",
+        "main": "traceScript",
+    }
+    # Walk through the continuation stack while leaving the position of each
+    # value and each saved caller intact. Do not follow a resume boundary.
+    marked = {g: "traceMark." + g for g in frames}
+    m.hide(list(marked.values()))
+    take = m.projection(
+        [
+            (
+                ["H", list(frames)],
+                [(1, a.change({k: [marked[k], "bus." + v] for k, v in frames.items()}))],
+            )
+        ],
+        visible=["coFinish"],
+    )
+    restore = m.projection(
+        [
+            (
+                ["H", list(marked.values())],
+                [(1, a.change({v: [k, "bus.true"] for k, v in marked.items()}))],
+            )
+        ]
+    )
+    line = list(dict.fromkeys(frames.values()))
+    text = [*STRING, *PTR]
+    dec = rename(U[1:], U[:-1])
+    tb = "debug.traceback"
+    r(["call", COUNT[0], tb], ["traceStart", "traceTitle", U[0]])
+    r(["call", COUNT[1], VAL, tb], ["traceMessage", 3, U[1]])
+    move = reorder(m, *register("target", DATA), promote)
+    move(["call", COUNT[2], U, VAL, tb], ["traceMessage", 4, 3])
+    from lex import SIGNED
+
+    r(["call", COUNT[2], "nil", VAL, tb], ["traceMessage", 4, U[1]])
+    r(["traceMessage", "nil", U], ["traceInit", "traceTitle", 3])
+    r(["traceMessage", [*STRING, *SIGNED], U], ["new", "pair", "traceAfter", 2, "traceInit", 3])
+    r(["traceMessage", PTR, U], ["call", COUNT[1], 2, "type", "traceKind", 2, 3])
+    r(["traceMessage", VAL, U], ["got", 2])
+    r(
+        ["got", ["kind.string", "kind.number"], "traceKind", PTR, U],
+        ["new", "pair", "traceAfter", 4, "traceInit", 5],
+    )
+    r(["got", "kind.thread", "traceKind", PTR, U], ["unsupported.threadTrace"])
+    r(["got", VAL, "traceKind", PTR, U], ["got", 4])
+    r(["traceInit", text, U[0]], ["new", "pair", "traceHere", 2, "traceStart", U[0]])
+    r(["traceInit", text, U[1:]], ["traceStart", 2, (3, dec)])
+    r(["traceStart", text, U], ["traceEntry", "?", 2, 3], after=[take, copy, drop])
+    r(["traceEntry", line, text, U[0]], ["new", "pair", 2, 3, "traceStart", U[0]])
+    r(["traceEntry", "?", text, U], ["traceRestore", 3])
+    r(["traceEntry", line, text, U[1:]], ["traceStart", 3, (4, dec)])
+    r(["traceRestore", text], ["traceUnmark", "?", 2], after=[restore, copy, drop])
+    r(["traceUnmark", "true", text], ["traceRestore", 3])
+    r(["traceUnmark", "?", text], ["got", 3])

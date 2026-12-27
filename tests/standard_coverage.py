@@ -38,8 +38,6 @@ OPEN_RANGES = [
         "capacity allocation and memory counters",
         [(10, 13), (16, 42)],
     ),
-    ("library", "db", 705, 711, 7, "traceback messages, stack levels and non-string values"),
-    ("library", "db", 713, 716, 1, "native protected caller name in a traceback"),
     (
         "library",
         "locals",
@@ -66,10 +64,6 @@ OPEN_RANGES = [
         26,
         "vararg reads do not allocate and the argument table supports writes",
         [(234, 257)],
-    ),
-    *(
-        ("library", "math", n, n, 1, "remainder with math.pi and an exact decimal divisor")
-        for n in (575, 576)
     ),
     ("library", "literals", 125, 130, 512, "identify letters and continuation bytes with load"),
     (
@@ -146,6 +140,80 @@ SYNTAX_RANGES = [
 ]
 
 RANGES = [
+    ("library", "db", 705, 711, 7, "traceback messages, stack levels and non-string values"),
+    ("library", "db", 713, 716, 1, "native protected caller name in a traceback"),
+    *(
+        ("library", "math", n, n, 1, "remainder with math.pi and an exact decimal divisor")
+        for n in (575, 576)
+    ),
+    ("library", "coroutine", 539, 549, 4, "resume from another active coroutine reports normal"),
+    (
+        "language",
+        "goto",
+        262,
+        289,
+        4,
+        "jumping within and across the lexical extent of a close binding",
+    ),
+    (
+        "library",
+        "coroutine",
+        148,
+        233,
+        21,
+        "thread lifetimes and error propagation",
+        [(144, 146), (148, 233)],
+    ),
+    ("library", "coroutine", 557, 574, 2, "discarded xpcall protected boundary while closing"),
+    (
+        "library",
+        "coroutine",
+        252,
+        287,
+        4,
+        "resume with a protected chain of closing methods",
+        [(144, 146), (252, 287)],
+    ),
+    (
+        "library",
+        "coroutine",
+        237,
+        249,
+        2,
+        "debug metadata while closing across pcall",
+        [(144, 146), (237, 249)],
+    ),
+    (
+        "library",
+        "coroutine",
+        291,
+        338,
+        7,
+        "self-close through a replacement function",
+        [(144, 146), (291, 338)],
+    ),
+    ("library", "coroutine", 354, 368, 11, "iterator across xpcall and pcall"),
+    ("library", "coroutine", 552, 554, 1, "recursive wrapping depth limit"),
+    ("library", "coroutine", 383, 396, 3, "gsub prevents a yield inside the callback only"),
+    (
+        "library",
+        "coroutine",
+        506,
+        519,
+        2,
+        "resuming the normal main thread and a running wrapper",
+        [(144, 146), (506, 519)],
+    ),
+    (
+        "library",
+        "coroutine",
+        523,
+        535,
+        2,
+        "resume during close retains the original error",
+        [(144, 146), (523, 535)],
+    ),
+    ("library", "coroutine", 577, 588, 4, "a failed resume keeps closed upvalues stable"),
     (
         "library",
         "coroutine",

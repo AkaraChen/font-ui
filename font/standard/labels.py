@@ -13,7 +13,7 @@ JUMPS = bank("jumpTo", len(LABELS))
 
 
 def resolve(a, names, tokens, once, change, sub):
-    from lex import BODY, ELSE, END, FI, FUN, NEXT
+    from lex import BODY, ELSE, END, FI, FUN, NEXT, SPELL
 
     # All temporary markers are restored before the heap exists.
     # Share its address bank, but give each simultaneous set distinct
@@ -78,9 +78,15 @@ def resolve(a, names, tokens, once, change, sub):
     # Each simple local crossed on a backward edge contributes exactly
     # one environment cell. A list declaration needs a separate count.
     single = "singleLocal"
+    closing = "singleClosing"
+    declarations = [single, closing]
+    steps = scratch(range(4))
     once(
         [
             (["local", names, "comma"], []),
+            (["local", names, "lt", [SPELL["close"], SPELL["const"]], "gt", "comma"], []),
+            (["local", names, "lt", SPELL["close"], "gt"], [(0, sub("local", closing))]),
+            (["local", names, "lt", SPELL["const"], "gt"], [(0, sub("local", single))]),
             (["local", names, "lt"], []),
             (["local", names], [(0, sub("local", single))]),
         ],
@@ -92,15 +98,12 @@ def resolve(a, names, tokens, once, change, sub):
     inner = "scopedLocal"
     openings = ["then", "thenElse", "blockDo", *BODY]
     once(
-        [([single], [(0, sub(single, inner))], [openings], [])],
-        visible=[*branch, *LABELS, *last, *scopes, single, "local", "global"],
+        [([declarations], [(0, sub(declarations, inner))], [openings], [])],
+        visible=[*branch, *LABELS, *last, *scopes, *declarations, "local", "global"],
     )
     rewind = {
         (depth, n): a.change(
-            {
-                go: [*(["jumpOut"] * depth), *(["jumpLocal"] * n), dst]
-                for go, dst in zip(branch, JUMPS)
-            }
+            {go: [*(["jumpOut"] * depth), *steps[:n], dst] for go, dst in zip(branch, JUMPS)}
         )
         for depth in range(5)
         for n in range(5)
@@ -116,7 +119,7 @@ def resolve(a, names, tokens, once, change, sub):
             paths.append((depth, [*path[:index], [*FI, "endDo"], openings, *path[index:]]))
     checks = []
     for go, label, end in zip(branch, LABELS, last):
-        visible = [go, label, end, *scopes, single, "local", "global", "eof"]
+        visible = [go, label, end, *scopes, *declarations, "local", "global", "eof"]
         tests = []
         for dest in (label, end):
             for mark in (label, end):
@@ -132,7 +135,7 @@ def resolve(a, names, tokens, once, change, sub):
                 ]
             )
         for n in range(1, 5):
-            decls = [single] * n
+            decls = [declarations] * n
             tests.extend(
                 [
                     ([go], [(0, rewind[0, n])], [*decls, label], []),
@@ -143,7 +146,9 @@ def resolve(a, names, tokens, once, change, sub):
             )
         for depth, path in paths:
             for n in range(5):
-                tests.append(([[go]], [(0, rewind[depth, n])], [*path, *([single] * n), label], []))
+                tests.append(
+                    ([[go]], [(0, rewind[depth, n])], [*path, *([declarations] * n), label], [])
+                )
         # A completed sibling conditional can separate local declarations.
         # Count on both sides when computing the backward unwind.
         for depth in range(1, 5):
@@ -151,10 +156,10 @@ def resolve(a, names, tokens, once, change, sub):
                 for recent in range(1, n + 1):
                     prefix = [
                         *[openings] * depth,
-                        *[single] * recent,
+                        *[declarations] * recent,
                         FI,
                         ["then", "thenElse"],
-                        *[single] * (n - recent),
+                        *[declarations] * (n - recent),
                         label,
                     ]
                     tests.append(([[go]], [(0, rewind[depth, n])], prefix, []))
@@ -165,6 +170,22 @@ def resolve(a, names, tokens, once, change, sub):
         probe = a.context(tests, visible=visible)
         checks.extend([([g], [(0, probe)]) for g in (go, label, end)])
     once(checks)
+    # A backward edge leaves bindings from newest to oldest. Resolve
+    # each drop against its own declaration, ignoring unrelated jumps.
+    # A closer must finish before the lexical environment is popped.
+    for i, step in enumerate(steps):
+        once(
+            [
+                (
+                    [step],
+                    [(0, sub(step, ["jumpClose", "jumpLocal"]))],
+                    [*([declarations] * i), closing],
+                    [],
+                ),
+                ([step], [(0, sub(step, "jumpLocal"))]),
+            ],
+            visible=[*declarations, step],
+        )
     once(
         [(["boot", "badLabel"], [(0, sub("boot", "syntax.error.label"))])],
         visible=["boot", "badLabel"],
@@ -175,7 +196,7 @@ def resolve(a, names, tokens, once, change, sub):
         | rename(fn, beginnings)
         | rename(finish, endings)
         | rename(hidden, internal)
-        | {single: "local", inner: "local"}
+        | {single: "local", inner: "local", closing: "local"}
     )
 
 

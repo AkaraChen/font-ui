@@ -145,6 +145,7 @@ DATA = [
     "packWide",
     "wideRest",
     "wideCall",
+    "wideActual",
     "wideChars",
     "spread",
     "wideExit",
@@ -186,6 +187,8 @@ DATA = [
     "pairsResults",
     "iterValue",
     "yieldFn",
+    "toClose",
+    "closeSaved",
     "iterState",
     "yieldItem",
     "sequenceFound",
@@ -606,6 +609,9 @@ def runtime(m):
 
     # Reading an address passes the three fields to the continuation.
     reads = [
+        "canStart",
+        "closeStatus",
+        "binaryPeer",
         "loopTarget",
         "iteratorKind",
         "keyStore",
@@ -707,6 +713,7 @@ def runtime(m):
         "ratioRight",
         "orderPeer",
         "integerPeer",
+        "binaryPeer",
         "wordPeer",
         "scaledRight",
         "powerBase",
@@ -1094,6 +1101,8 @@ def runtime(m):
         "infoCount",
         "infoVararg",
         "infoHead",
+        "traceInit",
+        "traceStart",
         "aliasMeta",
         "aliasEnv",
         "newLoop",
@@ -1656,6 +1665,7 @@ def runtime(m):
         args,
         getarg,
         clear,
+        remove,
     )
     from order_array import order_array
 

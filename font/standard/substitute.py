@@ -206,6 +206,11 @@ def substitute(m, bus, fetch, promote, text, read_text, flags):
         ["raise", 2],
     )
     r(["subAdvance", *state[:5], U[:-1]], ["subSearch", 2, 3, 4, 5, 6, (7, inc)])
+    # Replacement functions execute below a native boundary. Discard
+    # precisely this substitution's pending state on an error or close.
+    saved = ["subResult", S, S, "subNext", U, *state[:-1], changed]
+    r(["raise", VAL, *saved], ["raise", 2])
+    r(["drainThread", VAL, ["true", "false"], *saved], ["drainThread", 2, 3])
     r(["got", FALSY, "subResult", S, S], ["new", "pair", 4, 5, "subKept"])
     r(["got", PTR, "subResult", S, S], ["read", 2, "subCheckValue", 2, 5])
     r(

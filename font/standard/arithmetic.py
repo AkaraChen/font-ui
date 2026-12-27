@@ -231,6 +231,107 @@ def numbers(m, take, register, look, promote):
         ["bits", *[D] * 10, D[:8], "powerQuotient", scales],
         ["bits", *range(2, 13), "binaryHalve", 14],
     )
+    # Convert a proper, positive thousandths limb to an odd binary
+    # coefficient and its scale. Use integer rounding to nearest-even,
+    # including the carry into the retained 53 bits.
+    fractions = {}
+    for thousandths in range(1, 1000):
+        width = 52 + (999 // thousandths).bit_length()
+        top, rem = divmod(thousandths << width, 1000)
+        if rem > 500 or (rem == 500 and top % 2):
+            top += 1
+        while not top & 1:
+            top >>= 1
+            width -= 1
+        fractions[UINT[thousandths]] = [
+            *(D[(top >> shift) & 63] for shift in range(0, 66, 6)),
+            "rightFraction",
+            VALUES[-width],
+        ]
+    # A short hexadecimal literal can use a small integer ratio.
+    # Convert power-of-two denominators without modifying either value.
+    r(
+        ["decimalLeftOp", "ratio", SIGNED, list(downscale), SIGNED, "mod"],
+        ["decimalLeftOp", dyadic, 3, (4, downscale), 5, 6],
+    )
+    r(
+        ["wordKind", "ratio", SIGNED, list(downscale), "wideRhs", PTR, ["mod", "sub"]],
+        ["got", 3, "rightFraction", (4, downscale), 6, 7],
+    )
+    r(
+        ["binaryPeer", "ratio", SIGNED, list(downscale), integers, scales, ["mod", "sub"]],
+        ["binaryPeer", dyadic, 3, (4, downscale), 5, 6, 7],
+    )
+    # Round a decimal peer once and compare it as a normalized dyadic.
+    # The source of a decimalTail is the right-hand operand, whereas
+    # integerPeer refers to the left-hand operand of the same operation.
+    align_peer(
+        ["decimalTail", dyadic, integers, scales, list(fractions), ZERO, ORDERS],
+        ["roundPeer", 5, 3, 4, 7],
+    )
+    r(
+        ["roundPeer", list(fractions), integers, scales, ORDERS],
+        ["packLong", (2, fractions), 3, 4, 5],
+    )
+    r(
+        ["integerPeer", "decimalValue", list(fractions), ZERO, integers, scales, PTR, ORDERS],
+        ["packLong", (3, fractions), 5, 6, 8],
+    )
+    align_peer(
+        ["got", integers, "rightFraction", scales, integers, scales, ORDERS],
+        ["sub", 4, 6, "scaleDelta", 2, 5, 7],
+    )
+    r(
+        ["wordKind", "decimalValue", list(fractions), ZERO, "wideRhs", PTR, "mod"],
+        ["packLong", (3, fractions), 6, "mod"],
+    )
+    r(
+        ["wordKind", dyadic, integers, scales, "wideRhs", PTR, ["mod", "sub"]],
+        ["got", 3, "rightFraction", 4, 6, 7],
+    )
+    reorder_align = reorder(m, *register("subject", [*integers, "mod", "sub"]), promote)
+    align_ops = ["mod", "sub"]
+    reorder_align(
+        ["got", integers, "rightFraction", scales, PTR, align_ops],
+        ["read", 5, "binaryPeer", 2, 4, 6],
+    )
+    # Align two fractional operands at the smaller exponent. Do not
+    # allow a high bit to move through the sign position. For positive
+    # operands within this range both difference and residue fit.
+    reorder_align(
+        ["binaryPeer", dyadic, integers, scales, integers, scales, align_ops],
+        ["sub", 6, 4, "binaryDistance", 3, 5, 4, 6, 7],
+    )
+    reorder_align(
+        ["got", UINT[:63], "binaryDistance", integers, integers, scales, scales, align_ops],
+        ["expandBits", 4, "alignOperand", 2, 5, 7, 8, "before"],
+    )
+    reorder_align(
+        ["got", scales[:62], "binaryDistance", integers, integers, scales, scales, align_ops],
+        ["expandBits", 5, "alignOperand", (2, inverse), 4, 6, 8, "after"],
+    )
+    for k in range(63):
+        at, bit = divmod(62 - k, 6)
+        fits = [*[D] * at, D[: 2 << bit], *[ZERO] * (10 - at)]
+        r(
+            ["bits", *fits, "alignOperand", UINT[k]],
+            ["bits", *range(2, 13), "shiftBits", UINT[k], "shl", "binaryAligned"],
+        )
+    for op in align_ops:
+        for side, order in [("before", [4, 2]), ("after", [2, 4])]:
+            reorder_align(
+                ["got", integers, "binaryAligned", integers, scales, op, side],
+                [op, *order, "asFloat", "scaledCoefficient", 5],
+            )
+    # The divisor stays within the signed word for all shifts here.
+    reorder_align(
+        ["decimalLeftOp", dyadic, integers, scales[:52], [*UINT[1:1025], *scales[:1024]], "mod"],
+        ["shl", (4, inverse), 5, "binaryDivisor", 3, 4],
+    )
+    r(
+        ["got", integers, "binaryDivisor", integers, scales],
+        ["mod", 2, 4, "asFloat", "scaledCoefficient", 5],
+    )
     # Subtract exact eighths from a wide integral value. Round the signed
     # numerator only after combining the two operands. Reject a shift that
     # would lose the sign before reaching the floating point conversion.

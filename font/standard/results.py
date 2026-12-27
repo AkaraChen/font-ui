@@ -99,7 +99,13 @@ def results(m, look, take, env, getenv, getcaller, register, remove, pop):
             )
         if i:
             r(
-                ["lastArguments", "rp", count, *tail, COUNT[max(0, len(COUNT) - i) :]],
+                [
+                    "lastArguments",
+                    "rp",
+                    count,
+                    *tail,
+                    RESULTS[max(0, len(COUNT) - i) :],
+                ],
                 [
                     "collectPack",
                     "nil",
@@ -589,7 +595,59 @@ def variadic(m, look, take, args, getarg, getenv, copy):
         )
         r(["returnSuffix", TOKENS, c, *tail], ["post", 2, 3 + i if i else "nil", "longReturn"])
     r(["listValue", "?", ENV, nums, "moreReturn"], ["expr", "longReturn", 3, 4])
-    r(["listValue", "?", ENV, nums, "endReturn"], ["new", "table", 3, 4, "returnTable", 4])
+    r(
+        ["listValue", "?", ENV, nums, "endReturn"],
+        ["new", "table", 3, 4, "returnTable", 4],
+    )
+    # When a comma guarantees another actual, spill the completed
+    # compact vector. Keep select's index outside its value list.
+    previous = len(RESULTS) - 2
+    for target, keep in [(["select", "pcall", "assert"], 1), ("xpcall", 2), (VAL, 0)]:
+        r(
+            ["post", "comma", VAL, "arg", RESULTS[-2], *[VAL] * previous, target],
+            [
+                "collectList",
+                (3, args),
+                *[(j, args) for j in range(6, 6 + previous - keep)],
+                "nil",
+                nums[0],
+                "moreActual",
+                COUNT[keep],
+                *range(6 + previous - keep, 7 + previous),
+            ],
+            [take],
+        )
+    for stop, cont, actions in [
+        ("comma", "moreActual", [take]),
+        ("rp", "endActual", []),
+    ]:
+        r(
+            ["post", stop, VAL, "longActual", ENV, nums],
+            ["collectList", (3, args), 5, 6, cont],
+            actions,
+        )
+    for i, c in enumerate(RESULTS):
+        tail = [VAL] * i
+        look(["received", c, *tail, "longActual"], ["actualSuffix", c, *range(3, i + 3)])
+        r(
+            ["actualSuffix", "rp", c, *tail, ENV, nums],
+            [
+                "collectList",
+                *[(j, args) for j in range(4, 4 + i)],
+                4 + i,
+                5 + i,
+                "endActual",
+            ],
+        )
+        r(
+            ["actualSuffix", TOKENS, c, *tail],
+            ["post", 2, 3 + i if i else "nil", "longActual"],
+        )
+    r(["listValue", "?", ENV, nums, "moreActual"], ["expr", "longActual", 3, 4])
+    r(
+        ["listValue", "?", ENV, nums, "endActual"],
+        ["new", "table", 3, 4, "got", "argumentTable", 4],
+    )
     r(["listValue", "?", ENV, nums], ["new", "table", 3, 4, "got"])
 
 
@@ -646,7 +704,16 @@ def sparse_results(m, look, take, env, getenv, getcaller, register, remove, pop,
     move(["selector", valid, "selectList", *block], ["restArgs", "rp", 4, 5, COUNT[1], 2, "select"])
     r(["selector", "nil", "selectList", *block], ["raise", "nil"])
     r(["selector", PTR, "selectList", U, PTR], ["expandBits", 2, "indexSign"], [take])
-    done = ["packWide", "spread", "wideExit", "arrayWide", "wideRest", "wideCall", "wideChars"]
+    done = [
+        "packWide",
+        "spread",
+        "wideExit",
+        "arrayWide",
+        "wideRest",
+        "wideCall",
+        "wideChars",
+        "wideActual",
+    ]
     r(["snapshot", *block], ["prepend", 2, 3, "spread", COUNT[0]])
     for i, c in enumerate(RESULTS):
         move(
@@ -656,13 +723,58 @@ def sparse_results(m, look, take, env, getenv, getcaller, register, remove, pop,
     # When a sparse list is passed to a Lua closure, leave its snapshot
     # on the frame and read formal arguments lazily. Move the remaining
     # integer keys onto the named vararg table, shifted past the formals.
+    # Propagate the original exception from a later argument before a
+    # protected callee becomes active. Only the private prefix is dead.
+    from runtime import FALSY, TRUTHY
+
+    for i, c in enumerate(COUNT[:3]):
+        r(["raise", VAL, "longActual", ENV, U, c, *[VAL] * i, VAL], ["raise", 2])
+    for i, c in enumerate(RESULTS[1:], 1):
+        r(
+            ["restArgs", "rp", *block, c, *[VAL] * (i - 1), TRUTHY, "assert"],
+            ["assert.pass", "prepend", 3, 4, "spread", c, *range(6, i + 6)],
+            [take],
+        )
+    r(
+        ["restArgs", "rp", *block, COUNT[1], FALSY, "assert", "protected"],
+        ["indexed", U[1], 4, "assertError", "protected"],
+        [take],
+    )
+    r(["got", VAL, "assertError"], ["raise", 2])
+    r(["restArgs", "rp", *block, COUNT[1], FALSY, "assert"], ["assert.fail", 6], [take])
     param = ["wideParams", U, *block]
+    from lex import BUILTINS
+
+    for i, c in enumerate(RESULTS[1:], 1):
+        r(
+            ["restArgs", "rp", *block, c, *[VAL] * i, "pcall"],
+            ["restArgs", "rp", 3, 4, RESULTS[i - 1], *range(6, 6 + i), "protected"],
+        )
+    move(
+        ["restArgs", "rp", *block, COUNT[2], [*BUILTINS, *PTR], PTR, "xpcall"],
+        ["restArgs", "rp", 3, 4, COUNT[0], 7, "xprotected", 6],
+    )
     r(["restArgs", "rp", *block, COUNT[0], PTR], ["wideInvoke", 3, 4, 6], [take])
-    for i, c in enumerate(COUNT[1:], 1):
+    for i, c in enumerate(RESULTS[1:], 1):
         r(
             ["restArgs", "rp", *block, c, *[VAL] * i, PTR],
             ["prepend", 3, 4, "wideCall", c, *range(6, i + 7)],
             [take],
+        )
+    for i, c in enumerate(RESULTS[2:], 2):
+        r(
+            ["restArgs", "rp", *block, c, *[VAL] * i, "select"],
+            [
+                "prepend",
+                3,
+                4,
+                "wideActual",
+                RESULTS[i - 1],
+                *range(6, 5 + i),
+                COUNT[1],
+                5 + i,
+                "select",
+            ],
         )
     r(["wideResult", "wideCall", *block], ["wideInvoke", 3, 4])
     move(["wideInvoke", *block, PTR], ["read", 4, "invoke", 4, "wideParams", U[1], 2, 3, "got"])
@@ -858,9 +970,24 @@ def sparse_results(m, look, take, env, getenv, getcaller, register, remove, pop,
     r(["wideField", TOKENS, *block, ENV, U], ["indexed", U[1], 4, "field", "child", 5, "table", 6])
     r(["wideSep", TOKENS, *block, ENV, U], ["indexed", U[1], 4, "wideSingle", 5, 6])
     look(["got", VAL, "wideSingle", ENV, U], ["afterSeparator", COUNT[1], 2, 4, 5])
-    look(["spread", *block, "arg", COUNT], ["restArgs", 2, 3, 5])
-    move(["got", PTR, "packedArgs", U, COUNT], ["restArgs", "rp", 4, 2, 5])
-    r(["restArgs", "rp", U, PTR, COUNT[1], U[1:], "select"], ["wideSelect", 3, 4, 6], [take])
+    move(
+        ["got", PTR, "argumentTable", U],
+        ["writeIndex", 4, "n", 2, "restArgs", "rp", 4, 2],
+    )
+    look(["spread", *block, "longActual"], ["tailActual", 2, 3])
+    move(
+        ["tailActual", "rp", *block, ENV, U],
+        ["new", "table", 5, 6, "got", "wideStart", 3, 4, 6, "wideActual"],
+    )
+    r(["tailActual", TOKENS, *block], ["indexed", U[1], 4, "longActual"])
+    r(["wideResult", "wideActual", *block], ["restArgs", "rp", 3, 4])
+    look(["spread", *block, "arg", RESULTS], ["restArgs", 2, 3, 5])
+    move(["got", PTR, "packedArgs", U, RESULTS], ["restArgs", "rp", 4, 2, 5])
+    r(
+        ["restArgs", "rp", U, PTR, COUNT[1], U[1:], "select"],
+        ["wideSelect", 3, 4, 6],
+        [take],
+    )
     negative = SIGNED[: -len(U)]
     r(["restArgs", "rp", U, PTR, COUNT[1], U[0], "select"], ["raise", "nil"], [take])
     r(["restArgs", "rp", U, PTR, COUNT[1], negative, "select"], ["fromEnd", 3, 4, 6], [take])
@@ -876,7 +1003,7 @@ def sparse_results(m, look, take, env, getenv, getcaller, register, remove, pop,
             [take],
             get_addr,
         )
-        for i, c in enumerate(COUNT[1:], 1):
+        for i, c in enumerate(RESULTS[1:], 1):
             r(
                 ["restArgs", "rp", U[1:], PTR, c, *[VAL] * i, func],
                 ["wideExtremum", 3, 4, c, *range(6, i + 6), func],
@@ -914,7 +1041,7 @@ def sparse_results(m, look, take, env, getenv, getcaller, register, remove, pop,
         ["charRun", U[1], 3, 4, "emptyString", 6],
         [take],
     )
-    for i, c in enumerate(COUNT[1:], 1):
+    for i, c in enumerate(RESULTS[1:], 1):
         r(
             ["restArgs", "rp", *block, c, *[VAL] * i, converters],
             ["prepend", 3, 4, "wideChars", c, *range(6, i + 7)],
@@ -922,7 +1049,7 @@ def sparse_results(m, look, take, env, getenv, getcaller, register, remove, pop,
         )
     r(["wideResult", "wideChars", U, PTR], ["charRun", U[1], 3, 4, "emptyString"])
     r(["restArgs", "rp", *block, COUNT[0], "table.pack"], ["got", 4], [take])
-    for i, c in enumerate(COUNT[1:], 1):
+    for i, c in enumerate(RESULTS[1:], 1):
         r(
             ["restArgs", "rp", *block, c, *[VAL] * i, "table.pack"],
             ["prepend", 3, 4, "packWide", c, *range(6, 6 + i)],

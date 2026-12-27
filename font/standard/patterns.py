@@ -38,6 +38,13 @@ QUANT = ["rxOnce", "rxMaybe", "rxMany", "rxFew", "rxFence"]
 SPECIAL = ["rxAny", "rxEnd", *TESTS]
 CAPTURES = ["rxOpen", "rxClose", "rxPosition"]
 ERRORS = {
+    "traceTitle": "stack traceback:",
+    "traceAfter": "\nstack traceback:",
+    "traceLocal": "\n\t?: in function <?>",
+    "traceScript": "\n\t?: in main chunk",
+    "traceHere": "\n\t[C]: in function 'traceback'",
+    "traceProtected": "\n\t[C]: in function 'pcall'",
+    "traceXProtected": "\n\t[C]: in function 'xpcall'",
     "callChainError": "'__call' chain too long",
     "callTable": "attempt to call a table value",
     "callNumber": "attempt to call a number value",
@@ -127,6 +134,9 @@ ERRORS = {
     "handlingFailed": "error in error handling",
     "stackOverflow": "C stack overflow",
     "stringExpected": "string expected",
+    "closeMain": "cannot close main thread",
+    "closeNormal": "cannot close a normal coroutine",
+    "busyThreadError": "cannot resume non-suspended coroutine",
     "deadThreadError": "cannot resume dead coroutine",
     "nilIndexError": "table index is nil",
     "nanIndexError": "table index is NaN",

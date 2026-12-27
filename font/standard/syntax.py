@@ -189,7 +189,9 @@ def syntax(m, look, take, remove, ops, copy, drop):
     )
     from labels import JUMPS, LABELS
 
-    look(["checkStmt", [*LABELS, *JUMPS, "jumpOut", "jumpLocal"]], ["checkStmt"], [take])
+    look(
+        ["checkStmt", [*LABELS, *JUMPS, "jumpOut", "jumpLocal", "jumpClose"]], ["checkStmt"], [take]
+    )
     # Probe the visible labels one at a time. Temporarily moving
     # each marker out of this projection keeps lexical ordering intact.
     a = m.a

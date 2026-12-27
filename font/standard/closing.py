@@ -66,6 +66,7 @@ def closing(m, look, take, register, promote):
         ["leaveJump", JUMPS, "takeJump", "toClose", VAL], ["callClose", 5, "nil", "leaveJump", 2, 3]
     )
     r(["raise", VAL, "afterClose", "leaveJump", JUMPS, "takeJump"], ["raise", 2])
+    r(["statement", "jumpClose", "toClose", VAL], ["callClose", 4, "nil", "stmt"], [take])
     r(["statement", "jumpOut", "toClose", VAL], ["callClose", 4, "nil", "stmt"])
     r(["escapeLoop", "toClose", VAL], ["callClose", 3, "nil", "escapeLoop"])
     move(["returnTo", TOKENS, VAL, "toClose", VAL], ["callClose", 5, "nil", "ret", 3])

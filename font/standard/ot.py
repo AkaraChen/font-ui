@@ -232,15 +232,38 @@ class Assembler:
                 if any(isinstance(v, list) for r in rows for v in r[0]):
                     packed = self.classified(rows)
                     if packed:
-                        yield packed
+                        yield begin, end, packed
                         return
                     mid = (begin + end) // 2
                     yield from batches(begin, mid)
                     yield from batches(mid, end)
                     return
-            yield from rules[begin:end]
+            for pos in range(begin, end):
+                yield pos, pos + 1, rules[pos]
 
-        for rule in batches(0, len(rules)):
+        # A midpoint split can separate a run of compatible rows. Join
+        # adjacent small fragments only when the ordinary classifier
+        # accepts their union under the same expansion and offset limits.
+        def compact():
+            start = 0
+            saved = None
+            for first, last, part in batches(0, len(rules)):
+                if saved is not None:
+                    if last - start <= 16 and (
+                        isinstance(part, bytes)
+                        or isinstance(saved, bytes)
+                        or any(isinstance(v, list) for r in rules[start:last] for v in r[0])
+                    ):
+                        joined = self.classified(rules[start:last])
+                        if joined:
+                            saved = joined
+                            continue
+                    yield saved
+                start, saved = first, part
+            if saved is not None:
+                yield saved
+
+        for rule in compact():
             if isinstance(rule, bytes):
                 if exact:
                     tables.append(self.exact(exact))
