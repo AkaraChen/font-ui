@@ -260,6 +260,35 @@ def loops(m, look, take, jump, remove, env, getenv, register, promote):
     # Explicit state, control and close expressions share the factory
     # result path. Preserve the order and nil slots in the tuple.
     r(["post", "comma", PTR, "iterValue"], ["expr", "loopState", 3], [take])
+    # Only the last expression expands. A spilled tuple needs at most
+    # four reads, including the iterator itself and the closing object.
+    stages = ["loopState", "loopControl"]
+    r(
+        ["spread", [*SIGNED, *PTR], PTR, ["iterValue", *stages]],
+        ["restRead", COUNT[4], COUNT[0], 3, 4],
+    )
+    for mcount, count in enumerate(RESULTS[2:], 2):
+        fields = [VAL] * mcount
+        if mcount > 3:
+            r(
+                ["received", count, *fields, stages],
+                ["received", COUNT[3], *range(mcount, mcount + 4)],
+            )
+            continue
+        look(["received", count, *fields, stages], ["iteratorTail", count, *range(3, mcount + 4)])
+        for k, stage in enumerate(stages, 1):
+            keep = min(4 - k, mcount)
+            r(
+                ["iteratorTail", BODY, count, *fields, stage, *[VAL] * (k - 1), PTR],
+                [
+                    "expandIterator",
+                    COUNT[k + keep],
+                    *range(4 + mcount - keep, 4 + mcount),
+                    *range(5 + mcount, 5 + mcount + k),
+                ],
+                [take],
+            )
+        r(["iteratorTail", TOKENS, count, *fields, stages], ["post", 2, mcount + 3, mcount + 4])
     for n, stage in enumerate(["loopState", "loopControl", "loopClose"], 2):
         frame = [*[VAL] * (n - 2), PTR]
         r(

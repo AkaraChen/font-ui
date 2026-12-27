@@ -77,6 +77,17 @@ def hex_format(m, register, move, ch, opts, text):
         ["decimalTail", "dyadic", integer, neg, SIGNED, SIGNED, "compare"],
         ["hexValue", "decimalValue", 5, 6, empty, "hexMeet", 3, 4],
     )
+    # A terminating binary fraction can also arrive as a ratio,
+    # for example when a wide coefficient is repeatedly halved.
+    # Normalize both orders at binary64 precision before comparison.
+    move(
+        ["ratioRight", "decimalValue", SIGNED, SIGNED, SIGNED, U[1:]],
+        ["hexValue", "ratio", 5, 6, empty, "hexMeetDecimal", 3, 4],
+    )
+    move(
+        ["decimalTail", "ratio", SIGNED, U[1:], SIGNED, SIGNED, "compare"],
+        ["hexValue", "ratio", 3, 4, empty, "hexMeetDecimal", 5, 6],
+    )
     for target, domain in [("scaledRight", U), ("ratioRight", neg)]:
         move(
             [target, "scientific", SIGNED, SIGNED, integer, domain],
@@ -214,6 +225,10 @@ def hex_format(m, register, move, ch, opts, text):
         else:
             move(["hexRounding", items, U, how, scales], ["hexRound", 3, "false", 5, 2])
     mantissa = [*[nib] * 14, signs]
+    move(
+        ["hexReady", scales, *mantissa, "hexMeetDecimal", SIGNED, SIGNED],
+        ["hexValue", "decimalValue", 19, 20, empty, "hexEqual", 2, *range(3, 18)],
+    )
     move(
         ["hexReady", scales, *mantissa, "hexMeet", integer, SIGNED],
         ["hexValue", "dyadic", 19, 20, empty, "hexEqual", 2, *range(3, 18)],

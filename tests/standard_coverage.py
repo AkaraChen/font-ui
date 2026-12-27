@@ -22,6 +22,15 @@ from standard import FONT, ROOT, dump, sha, shape, wire
 # Remove an item from this set as soon as the real assertions succeed.
 OPEN_RANGES = [
     (
+        "language",
+        "math",
+        253,
+        254,
+        2,
+        "half unit either side of the integer precision boundary",
+        [(23, 30), (244, 245), (253, 254)],
+    ),
+    (
         "library",
         "sort",
         16,
@@ -49,15 +58,6 @@ OPEN_RANGES = [
         2,
         "traceback in a variadic closing method",
         [(237, 244), (537, 544)],
-    ),
-    (
-        "library",
-        "math",
-        863,
-        876,
-        3,
-        "random word and upper bits scaled to float precision",
-        [(14, 16), (23, 30), (72, 80), (844, 844), (853, 877)],
     ),
     (
         "library",
@@ -149,6 +149,102 @@ SYNTAX_RANGES = [
 ]
 
 RANGES = [
+    ("language", "calls", 223, 238, 3, "__call chain overflow in regular and tail calls"),
+    (
+        "language",
+        "calls",
+        196,
+        208,
+        17,
+        "15 chained __call receivers prepend to the packed argument list",
+        [(196, 208)],
+    ),
+    (
+        "library",
+        "math",
+        863,
+        876,
+        3,
+        "random word and upper bits scaled to float precision",
+        [(14, 16), (23, 30), (72, 80), (844, 844), (853, 877)],
+    ),
+    (
+        "language",
+        "calls",
+        93,
+        108,
+        10,
+        "nested caller catches recursive failures without executing exit",
+    ),
+    (
+        "language",
+        "calls",
+        127,
+        159,
+        7,
+        "tail call arguments, callable table, missing values and vararg forwarding",
+    ),
+    (
+        "language",
+        "calls",
+        240,
+        242,
+        1,
+        "call anonymous function in statement and expression position",
+        [(240, 242)],
+    ),
+    (
+        "language",
+        "calls",
+        248,
+        267,
+        1,
+        "fixed point closures capture functions passed across nested calls",
+    ),
+    (
+        "language",
+        "calls",
+        269,
+        277,
+        1,
+        "return a closure capturing four arguments and an outer value",
+    ),
+    (
+        "language",
+        "math",
+        190,
+        190,
+        1,
+        "negative integer exponent and reciprocal",
+        [(23, 30), (72, 80), (190, 190)],
+    ),
+    (
+        "language",
+        "math",
+        246,
+        251,
+        6,
+        "compare an integral float with neighboring integers",
+        [(23, 30), (244, 251)],
+    ),
+    (
+        "language",
+        "nextvar",
+        58,
+        73,
+        101,
+        "sparse keys after deletion and a new high index (no T.querytab observation)",
+        [(36, 43), (58, 73)],
+    ),
+    (
+        "library",
+        "nextvar",
+        84,
+        92,
+        100,
+        "append through #t after a sequence allocation hint (no T.querytab observation)",
+        [(36, 43), (84, 92)],
+    ),
     (
         "language",
         "nextvar",
@@ -2377,7 +2473,7 @@ def observe(workers=1):
         j = line.index(b'"', i)
         probe(
             "nextvar",
-            n,
+            f"{n}-payload",
             {
                 "category": "reject",
                 "lines": [n, n],
@@ -2483,7 +2579,8 @@ def observe(workers=1):
     # unique before any files are written. Schedule large assertion groups
     # early but emit records in the same order as the sequential run.
     names = [row["name"] for row in rows] + [case[0] for case in pending]
-    assert len(set(names)) == len(names)
+    collisions = [name for name, count in Counter(names).items() if count > 1]
+    assert not collisions, ("duplicate official case names", collisions)
     # Keep a partial ledger during a long scan. A single high-budget
     # input must not hide completed independent cases if CI is interrupted.
     # An outstanding item has no verdict, including while it is running.

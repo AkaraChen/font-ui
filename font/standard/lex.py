@@ -371,6 +371,7 @@ TOKENS = [
     "scaleUp",
     "scaleDown",
     "binaryPlaces",
+    "roundPlaces",
     "binaryUp",
     "hexPrecision",
     "binaryDown",
@@ -699,7 +700,7 @@ def lex(a):
                     [*[rest] * (n - 1), places],
                     [],
                 )
-                for n in range(1, 14)
+                for n in range(1, 17)
             ],
             ([rest], [(0, a.change({g: [restore[g], "hexPrecision", INTEGERS[0]] for g in rest}))]),
             ([places], [], [], [rest]),
@@ -770,6 +771,28 @@ def lex(a):
                 ["period", *[nibble] * 13, nibble[1], ["hexStart", "trimHex"]],
                 [],
             ),
+            # Keep all 64 bits for a floating conversion. Delay
+            # rounding until the VM has loaded the unsigned word.
+            *[
+                (
+                    [float_suffix],
+                    [
+                        (
+                            0,
+                            a.change(
+                                {
+                                    "binaryPlaces": "roundPlaces",
+                                    "binaryUp": ["roundPlaces", INTEGERS[0], "binaryUp"],
+                                    "binaryDown": ["roundPlaces", INTEGERS[0], "binaryDown"],
+                                }
+                            ),
+                        )
+                    ],
+                    ["period", *[nibble] * n, ["hexStart", "trimHex"]],
+                    [],
+                )
+                for n in range(14, 17)
+            ],
             (
                 [float_suffix],
                 [(0, sub(float_suffix, "hexPrecision"))],
@@ -915,7 +938,7 @@ def lex(a):
         | rename(nums, NUM[:10])
     )
     # Exponents that no longer fit one immediate are at least 1280.
-    # This exceeds the binary64 range even after 52 point bits.
+    # This exceeds the binary64 range even after 64 point bits.
     once(
         [
             (

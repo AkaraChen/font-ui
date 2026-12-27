@@ -500,6 +500,7 @@ def syntax(m, look, take, remove, ops, copy, drop):
                 "scaleUp",
                 "scaleDown",
                 "binaryPlaces",
+                "roundPlaces",
                 "binaryUp",
                 "binaryDown",
                 "hexPrecision",

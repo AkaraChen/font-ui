@@ -720,6 +720,46 @@ def sparse_results(m, look, take, env, getenv, getcaller, register, remove, pop,
     r(["restLong", TOKENS, *block], ["indexed", U[1], 4, "longReturn"])
     look(["spread", *block, "returnMore"], ["restPrepend", 2, 3])
     r(["restTail", closing, *block], ["wideExit", 3, 4])
+    # Consecutive callers may each prepend a scalar to an open
+    # tail. Share the untouched snapshot and collect the prefixes
+    # in order. Materialize once, at the first other continuation.
+    prefix = [PTR, U, *block]
+    advance = rename(U[:-1], U[1:])
+    move(
+        ["restPrepend", closing, *block, COUNT[1], VAL],
+        ["new", 6, "nil", "nil", "packedPrefix", U[1], 3, 4],
+    )
+    r(["packedPrefix", *prefix, "block", ENV], ["packedPrefix", 2, 3, 4, 5])
+    r(
+        ["packedPrefix", *prefix, "got"],
+        ["prefixDiscard", "?", 2, 3, 4, 5],
+        after=[remove, pop, *getenv],
+    )
+    r(["prefixDiscard", ENV], ["prefixRestore", "?"], after=getcaller)
+    r(["prefixRestore", ENV], [(2, env), "linkedResult"])
+    look(
+        ["linkedResult", *prefix, "returnMore", COUNT[1]],
+        ["morePrefix", 2, 3, 4, 5, "returnMore", COUNT[1]],
+    )
+    move(
+        ["morePrefix", closing, PTR, U[:-1], *block, "returnMore", COUNT[1], VAL],
+        ["new", 9, 3, "nil", "packedPrefix", (4, advance), 5, 6],
+    )
+    r(["morePrefix", TOKENS, *prefix], ["prefixOutput", 3, 4, 5, 6, "spread"])
+    r(["linkedResult", *prefix], ["prefixOutput", 2, 3, 4, 5, "spread"])
+    r(["packedPrefix", *prefix], ["prefixOutput", 2, 3, 4, 5, "wideExit"])
+    # The next link is live on the stack, so collection can safely
+    # release a consumed prefix cell before a new table entry is added.
+    r(["prefixOutput", PTR], ["read", 2, "prefixPart", "nil", U[1]])
+    move(
+        ["prefixPart", VAL, ENV, "nil", ENV, U[:-1]],
+        ["new", 2, 6, 5, "prefixNext", 3, (6, advance)],
+    )
+    move(["prefixNext", PTR, PTR, U], ["read", 3, "prefixPart", 2, 4])
+    move(
+        ["prefixNext", PTR, "nil", U, U, *block],
+        ["new", "table", 2, 5, "got", "wideStart", 6, 7, 5],
+    )
     r(["restPrepend", closing, *block], ["prepend", 3, 4, "wideExit"])
     r(["restTail", TOKENS, *block], ["indexed", U[1], 4, "ret"])
     r(["restPrepend", TOKENS, *block], ["indexed", U[1], 4, "returnMore"])

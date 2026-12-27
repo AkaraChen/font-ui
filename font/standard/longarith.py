@@ -139,6 +139,14 @@ def long_arithmetic(m, register, promote, rhs, operand, output, result):
                 [*save, "wordKind", 14, 15, 16, "longLeft", 17, 18],
             )
 
+    # When a binary fraction is on the left the right-hand limbs
+    # are already queued. Recover the whole factor before testing
+    # whether it is an exact power of two.
+    r(
+        ["wordKind", "dyadic", numbers, SIGNED, "longLeft", "mul", sign[0]],
+        ["bits", *["?"] * 11, "scaleByWord", 3, 4],
+        after=operand * 11,
+    )
     # For opposite signs, floor(-n/d) is the complement of (n-1)//d.
     # Work in unsigned magnitudes, even for the most negative integer.
     r(["bits", *[Z] * 11, "longLeft", operations, sign], ["clearRight", "got", Z])

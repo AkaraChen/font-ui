@@ -38,6 +38,8 @@ QUANT = ["rxOnce", "rxMaybe", "rxMany", "rxFew", "rxFence"]
 SPECIAL = ["rxAny", "rxEnd", *TESTS]
 CAPTURES = ["rxOpen", "rxClose", "rxPosition"]
 ERRORS = {
+    "callChainError": "'__call' chain too long",
+    "callTable": "attempt to call a table value",
     "callNumber": "attempt to call a number value",
     "returnLimit": "too many returns",
     "duplicateLabel": "label already defined",

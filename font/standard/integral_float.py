@@ -89,6 +89,14 @@ def integral_float(m, register):
         ["wordKind", "decimalValue", Z, numbers, "longLeft", "mul"],
         ["expandBits", 4, "longLeft", "mul"],
     )
+    # For integral floating operands preserve Lua's signed remainder
+    # convention, including a non-throwing mod by a floating zero.
+    r(["wordKind", "decimalValue", Z, Z, "wideRhs", PTR, "mod"], ["got", "notANumber"])
+    r(["wordKind", "decimalValue", Z, numbers, "wideRhs", PTR, "mod"], ["mod", 4, 6, "asFloat"])
+    r(
+        ["wordKind", "decimalValue", Z, numbers, "longLeft", "mod", ["plus64", "minus64"]],
+        ["expandBits", 4, "longLeft", "mod", 7, "asFloat"],
+    )
     r(["wordKind", "decimalValue", Z, numbers, "wideRhs", PTR, "mul"], ["mul", 4, 6, "asFloat"])
     r(["wordKind", "decimalValue", Z, numbers, "wideRhs", PTR, "sub"], ["sub", 4, 6, "asFloat"])
     r(

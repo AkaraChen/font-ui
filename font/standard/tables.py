@@ -220,10 +220,18 @@ def tables(m, look, take, register, get_target, target, promote, argc):
     r(["call", argc[1], PTR, "rawlen"], ["read", 3, "sizeOf", 3])
     r(["call", argc[1], VAL, "rawlen"], ["raise", "nil"])
     # rawlen does not consult the __len handler.
+    # Nonnegative lengths are search hints. A negative heap length
+    # encodes an exact border as -(n+1), established only for a fresh
+    # table and retained across consecutive non-nil appends. Ordinary
+    # writes that may introduce holes or old suffixes drop this proof.
+    exact = list(reversed(SIGNED[: -len(INT)]))
+    hint = rename(exact, INT[:-1])
+    r(["sizeOf", "table", ENV, exact, PTR], ["got", (4, hint)])
     r(["sizeOf", "table", ENV, INT, PTR], ["tableLength", 4, 5])
     # The cached length is a hint, not necessarily a border. A later
     # out-of-order insertion can connect an existing suffix. Use raw
     # lookups in both directions, including stored false values.
+    r(["tableLength", exact, PTR], ["got", (2, hint)])
     r(["tableLength", INT[0], PTR], ["borderAbove", INT[0], 3])
     r(
         ["borderAbove", INT[:-1], PTR],
@@ -237,7 +245,7 @@ def tables(m, look, take, register, get_target, target, promote, argc):
         after=get_target,
     )
     r(["sizeOf", ["string", "pair"], VAL, VAL, PTR], ["countBytes", 5])
-    r(["array", "table", PTR, INT], ["read", 3, "entry"])
+    r(["array", "table", PTR, SIGNED], ["read", 3, "entry"])
     r(["array", "table", "nil", INT], ["seekEntry", 3])
     r(["seekEntry", "nil", keys], ["got", "nil"])
     r(["seekEntry", PTR], ["read", 2, "entry"])
@@ -306,6 +314,24 @@ def tables(m, look, take, register, get_target, target, promote, argc):
         after=get_target,
     )
     previous, get_previous = register("previous", ENV)
+    # Integral floats have already been canonicalized by keyStore.
+    # No string, boolean or reference key can connect a numeric suffix.
+    numeric = set(INT[1:])
+    named = [k for k in keys if k not in numeric]
+    other = {*STRING, "nil"}
+    fresh = [v for v in VAL if v not in other]
+    for values, candidates in [(VAL, named), (fresh, INT[1:])]:
+        r(
+            ["writeHead", "table", "nil", INT[0], values, candidates],
+            ["writeHead", "table", "nil", exact[0], 5, 6],
+        )
+    r(["writeHead", "table", ENV, exact, VAL, named, PTR], [(3, previous), "addEntry", 4, 5, 6, 7])
+    r(
+        ["writeHead", "table", ENV, exact[:-1], fresh, INT[1:], PTR],
+        [(3, previous), "grow", (4, rename(exact, INT[1:])), "?", 4, 5, 6, (6, key), 7],
+        after=get_key,
+    )
+    r(["writeHead", "table", ENV, exact], ["writeHead", "table", 3, (4, hint)])
     r(
         ["writeHead", "table", ENV, INT[:-1], VAL, "append", PTR],
         [(3, previous), "addEntry", (4, successor), (4, next_position), 5, "?", 7],
@@ -318,13 +344,15 @@ def tables(m, look, take, register, get_target, target, promote, argc):
     )
     for n in INT[1:]:
         r(["grow", n, n], ["extend", 2])
+    r(["extend", INT, exact[:-1]], ["addEntry", (3, rename(exact[:-1], exact[1:]))])
+    r(["grow", INT, keys, exact], ["addEntry", (4, hint)])
     r(["extend", INT, INT], ["addEntry", 2])
     r(["grow", INT, keys, INT], ["addEntry", 4])
     # Keep the new length in the continuation across allocation. This
     # also leaves the shared position register free for the collector.
-    r(["addEntry", INT, VAL, keys, PTR], ["entryFields", "?", 2, 3, 4, 5], after=get_previous)
-    move(["entryFields", ENV, INT, VAL, keys, PTR], ["new", 4, 5, 2, "record", 6, 3])
-    r(["record", PTR, PTR, INT], ["replace", "?", "table", 2, (3, target), 4], after=get_target)
+    r(["addEntry", SIGNED, VAL, keys, PTR], ["entryFields", "?", 2, 3, 4, 5], after=get_previous)
+    move(["entryFields", ENV, SIGNED, VAL, keys, PTR], ["new", 4, 5, 2, "record", 6, 3])
+    r(["record", PTR, PTR, SIGNED], ["replace", "?", "table", 2, (3, target), 4], after=get_target)
 
 
 def concatenate(m, register, promote):
@@ -358,12 +386,12 @@ def concatenate(m, register, promote):
             after=[*get_ptr, hooks],
         )
     r(
-        ["concatSize", "table", ENV, INT, num, text, PTR],
+        ["concatSize", "table", ENV, SIGNED, num, text, PTR],
         ["tableLength", 4, "?", "concatSize", 5, 6, 7, (7, ptr)],
         after=get_ptr,
     )
     r(
-        ["concatMeta", "table", ENV, INT, num, text, PTR],
+        ["concatMeta", "table", ENV, SIGNED, num, text, PTR],
         [
             "indexed",
             "metaSlot",
@@ -747,7 +775,7 @@ def enumerate_table(m, register, promote):
     r(["call", COUNT[2], VAL, PTR, "next"], ["indexed", 3, 4, "afterKey", 4])
     r(["sameValue", "matched", VAL, ENV, VAL, "afterKey"], ["scanPair", 4])
     r(["seekEntry", "nil", VAL, "afterKey", PTR], ["raise", "invalidNextKey"])
-    r(["pairHead", "table", ENV, INT], ["scanPair", 3])
+    r(["pairHead", "table", ENV, SIGNED], ["scanPair", 3])
     r(["scanPair", "nil", PTR], ["received", COUNT[1], "nil"])
     r(["scanPair", PTR], ["read", 2, "pairCell"])
     r(["pairCell", VAL, "metaSlot", ENV], ["scanPair", 4])

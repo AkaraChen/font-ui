@@ -132,7 +132,7 @@ THREAD_SLOTS = bank("threadSlot", 8)
 COUNT = bank("argc", 9)
 # A list of return values can be longer than a call's argument vector.
 RESULTS = bank("argc", 13)
-ARG_SLOTS = len(RESULTS) - 1
+ARG_SLOTS = len(RESULTS) - 1 + 15
 DATA = [
     "rightPad",
     "leftPad",
@@ -270,15 +270,30 @@ def runtime(m):
     skip = jump(END)
     enter = jump(FUN)
     remove = proj([(["H", PC], [(0, clear), (1, const([PC], []))])])
+    # At the outermost saved level, direct recursion can reuse the
+    # return address. Only fold adjacent cursors for the very same
+    # source boundary. Each frame retains its own environment.
+    repeated = RET[-1]
+    fold = a.context(
+        [([PC, [RET[-2], repeated]], [(0, a.change({PC: repeated}))])],
+        visible=[PC, *code, RET[-2], repeated],
+    )
+    orders = [(["H", d, PC], 2, 1) for d in DEPTH] + [(["H", PC, d], 1, 2) for d in DEPTH]
     push = proj(
-        [
+        [(seq, [(0, clear), (ci, fold)]) for seq, ci, di in orders if seq[di] == DEPTH[-1]]
+        + [
             (seq, [(0, clear), (ci, a.change({PC: s})), (di, a.change({d: n}))])
             for d, n, s in zip(DEPTH, DEPTH[1:], RET)
             for seq, ci, di in [(["H", d, PC], 2, 1), (["H", PC, d], 1, 2)]
         ]
     )
+    unfold = a.change({repeated: PC})
     pop = proj(
         [
+            (["H", repeated], [(1, unfold)]),
+            (["H", DEPTH[-1], repeated], [(2, unfold)]),
+        ]
+        + [
             (["H", d], [(0, proj([(["H", s], [(1, a.change({s: PC}))])])), (1, a.change({d: n}))])
             for d, n, s in zip(DEPTH[1:], DEPTH, RET)
         ]
@@ -407,6 +422,20 @@ def runtime(m):
                 )
             ]
         )
+        if prefix == "caller":
+            # Use two bounded windows to reach the *last* caller.
+            # The shaper need not match a context as long as the stack.
+            leaf = a.context(
+                [([marks] * k, [(k - 1, send)]) for k in range(16, 0, -1)], visible=marks
+            )
+            window = a.context(
+                [([marks] * (k + 1), [(k, leaf)]) for k in (48, 32, 16, 0)], visible=marks
+            )
+            for _ in range(2):
+                window = a.context(
+                    [([marks] * 49, [(48, window)]), ([marks], [(0, window)])], visible=marks
+                )
+            read = proj([(["H", *[marks] * 16], [(16, window)]), (["H", marks], [(1, leaf)])])
         return rename(items, marks), [read, copy, drop]
 
     env, getenv = register("env", ENV)
@@ -596,6 +625,8 @@ def runtime(m):
         "coStatus",
         "tryRun",
         "joinHead",
+        "prefixPart",
+        "methodInfo",
         "printFirst",
         "suffixType",
         "joinSuffix",
@@ -868,6 +899,8 @@ def runtime(m):
         "packedString",
         "collectList",
         "returnTable",
+        "packedPrefix",
+        "prefixNext",
         "converted",
         "foldText",
         "moreChars",
@@ -1602,7 +1635,7 @@ def runtime(m):
     r(["call", COUNT[2], STYLES, VAL, "Text"], ["new", "Text", 3, 4, "got"])
     r(["call", COUNT[1], PTR, ["Row", "Column"]], ["read", 3, "body", 4])
     for kind in ["Row", "Column"]:
-        r(["body", "table", ENV, INTEGERS, kind], ["new", kind, 3, "nil", "got"])
+        r(["body", "table", ENV, SIGNED, kind], ["new", kind, 3, "nil", "got"])
     r(["call", COUNT[2], PTR, KEY, "Action"], ["read", 3, "handler", 3, 4])
     # The key may be an interned identifier from pairs, a computed
     # string, or an external field. Recover the exact spelling on the

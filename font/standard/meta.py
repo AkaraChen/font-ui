@@ -1,5 +1,7 @@
 """Metatable storage belongs to the table identity, not to an alias."""
 
+import itertools
+
 from lex import BUILTINS, CONSTANTS, INTEGERS, SIGNED
 from runtime import COUNT, DATA, ENV, FALSY, NAMES, PTR, RESULTS, SPECIAL, STRING, VAL
 
@@ -350,6 +352,11 @@ def operators(m, register, promote, args):
         not in (
             "power",
             "widePart",
+            "binaryPlaces",
+            "roundPlaces",
+            "hexPrecision",
+            "binaryUp",
+            "binaryDown",
             "decimalPart",
             "scaleUp",
             "scaleDown",
@@ -391,7 +398,33 @@ def operators(m, register, promote, args):
 
     # Arguments already live in reverse order on the caller's hidden
     # stack. The table itself becomes the first formal of __call.
-    r(["invoke", "table", ENV, DATA, PTR, "got"], ["indexed", "metaSlot", 5, "callMeta", (5, args)])
-    r(["got", PTR, "callMeta"], ["indexed", SPELL["__call"], 2, "callMethod"])
-    r(["got", PTR, "callMethod"], ["call", COUNT[0], 2])
+    depth = INTEGERS[1:16]
+    _, getarg = register("arg", VAL)
+    r(
+        ["invoke", "table", ENV, DATA, PTR, "got"],
+        [(5, args), "indexed", "metaSlot", 5, "callMeta", depth[0]],
+    )
+    r(["got", PTR, "callMeta", depth], ["indexed", SPELL["__call"], 2, "callMethod", 4])
+    r(["got", PTR, "callMethod", depth], ["read", 2, "methodInfo", 2, 4])
+    r(["methodInfo", "table", ENV, DATA, PTR, depth[-1]], ["badMethod", "callChainError"])
+    r(
+        ["methodInfo", "table", ENV, DATA, PTR, depth[:-1]],
+        [(5, args), "indexed", "metaSlot", 5, "callMeta", (6, dict(itertools.pairwise(depth)))],
+    )
+    r(["methodInfo", DATA, DATA, DATA, PTR, depth], ["invoke", 2, 3, 4, 5, "got"])
+    # Pack accepts the complete open vector, including a long prefix of
+    # table receivers. Other builtins consume the usual fixed call frame.
+    r(["got", "table.pack", "callMethod", depth], ["collectPack", "nil", INTEGERS[0]])
+    r(["got", BUILTINS, "callMethod", depth], ["methodArgs", "?", COUNT[0], 2], after=getarg)
+    for i, c in enumerate(COUNT):
+        r(["methodArgs", "?", c], ["call", 3])
+        if i + 1 < len(COUNT):
+            r(["methodArgs", VAL, c], ["methodArgs", "?", COUNT[i + 1], 2], after=getarg)
+    for state in ["callMeta", "callMethod"]:
+        r(["got", VAL, state, depth], ["badMethod", "callTable"])
+    # Drop every saved argument before a protected call can catch the
+    # error and invoke a new closure.
+    r(["badMethod", VAL], ["clearMethod", "?", 2], after=getarg)
+    r(["clearMethod", "?"], ["raise"])
+    r(["clearMethod", VAL], ["badMethod"])
     return enabled

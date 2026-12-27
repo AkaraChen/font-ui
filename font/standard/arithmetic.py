@@ -86,10 +86,12 @@ def numbers(m, take, register, look, promote):
     r(["got", SIGNED, "binaryScale", ZERO], ["got", ZERO, "asFloat"])
     r(["got", ZERO, "binaryScale", base], ["got", 4, "asFloat"])
     r(["got", UINT[1:53], "binaryScale", UINT], ["shl", 2, 4, "asFloat"])
-    r(["got", UINT[1:12], "binaryScale", PTR], ["shl", 2, 4, "asFloat"])
+    r(["got", UINT[1:10], "binaryScale", PTR], ["shl", 2, 4, "asFloat"])
     r(["got", UINT[1024:], "binaryScale", base], ["got", "positiveInfinity"])
     r(["got", SIGNED[: len(UINT) - 1 - 1126], "binaryScale", base], ["got", ZERO, "asFloat"])
-    r(["got", UINT[53:], "binaryScale", UINT[1]], ["integerPower", 2, UINT[2], "asFloat"])
+    powers = {UINT[1 << e]: UINT[e] for e in range(11)}
+    r(["got", UINT[53:1024], "binaryScale", list(powers)], ["add", 2, (4, powers), "powerExponent"])
+    r(["got", UINT, "powerExponent"], ["integerPower", 2, UINT[2], "asFloat"])
     divisors = {VALUES[-n]: UINT[1 << n] for n in range(1, 11)}
     r(["got", list(divisors), "binaryScale", UINT], ["divide", (2, divisors), 4, "asFloat"])
     # A wide significand may still have an exact integral quotient.
@@ -172,6 +174,106 @@ def numbers(m, take, register, look, promote):
     r(["got", integers, "dyadicFlip"], ["expandBits", 2, "invertBits", "dyadicFloor"])
     for order in ("le", "gt"):
         r(["got", integers, "dyadicFloor", SIGNED, order], [order, 2, 4])
+    # A full hexadecimal word can have its sign bit set. Round its
+    # unsigned magnitude to 53 bits once, before applying the exponent.
+    # Only the discarded bits and parity of the retained bit matter.
+    look(["post", "roundPlaces", integers], ["literalWidth", 3], [take])
+    look(["literalWidth", UINT, integers], ["literalEnd", (2, inverse), 3], [take])
+    look(["literalEnd", shift, SIGNED, integers], ["literalPower", 2, 3, 4], [take])
+    r(["literalEnd", TOKENS, SIGNED, integers], ["got", 3, "literalScale", 4])
+    for mode, power in zip(shift, (2, (2, inverse))):
+        r(
+            ["literalPower", UINT, mode, SIGNED, integers],
+            ["add", power, 4, "literalScale", 5],
+            [take],
+        )
+    r(
+        ["got", SIGNED, "literalScale", integers],
+        ["expandBits", "?", "literalBits", 2, (4, transfer)],
+        after=collect,
+    )
+    limbs = list(range(2, 13))
+    for k in range(1, 12):
+        at, bit = divmod(52 + k, 6)
+        top = D[1 << bit : 2 << bit]
+        r(
+            ["bits", *[D] * at, top, *[ZERO] * (10 - at), "literalBits", SIGNED],
+            ["literalRound", *limbs, UINT[k], 14],
+        )
+        step = 1 << k
+        # The second digit contains the retained parity when k>=6.
+        if k < 6:
+            groups = [
+                (
+                    [
+                        d
+                        for v, d in enumerate(D)
+                        if v % step > step // 2 or v % step == step // 2 and v & step
+                    ],
+                    D,
+                )
+            ]
+        elif k == 6:
+            groups = [(D[33:], D), (D[32], D[1::2])]
+        else:
+            half = step // 128
+            groups = [
+                (
+                    D,
+                    [
+                        d
+                        for v, d in enumerate(D)
+                        if v % (half * 2) > half or v % (half * 2) == half and v & (2 * half)
+                    ],
+                ),
+                (D[1:], D[half :: half * 2]),
+            ]
+        for lo, hi in groups:
+            r(
+                ["literalRound", lo, hi, *[D] * 9, UINT[k], SIGNED],
+                ["bits", *limbs, "shiftBits", UINT[k], "shr", "literalCarry", UINT[k], 14],
+            )
+    r(
+        ["literalRound", *[D] * 11, UINT, SIGNED],
+        ["bits", *limbs, "shiftBits", 13, "shr", "literalShift", 13, 14],
+    )
+    r(["got", PTR, "literalCarry"], ["add", UINT[1], 2, "literalShift"])
+    r(
+        ["got", PTR, "literalShift", UINT, SIGNED],
+        [(2, transfer), "add", 4, 5, "literalReady", "?"],
+        after=collect,
+    )
+    r(["got", SIGNED, "literalReady", PTR], ["got", 2, "binaryScale", 4])
+    # For a positive integral power of two only the exponent changes.
+    # Check every limb so a nearby integer cannot take this path.
+    r(
+        ["wordKind", dyadic, integers, scales, "wideRhs", PTR, "mul"],
+        ["expandBits", "?", "scaleByWord", 3, 4, (6, transfer)],
+        after=collect,
+    )
+    r(["wordKind", "decimalValue", ZERO, integers, "scaleByWord"], ["expandBits", 4, "scaleByWord"])
+    for slot in range(11):
+        choices = {D[1 << bit]: UINT[6 * slot + bit] for bit in range(6) if 6 * slot + bit < 63}
+        r(
+            [
+                "bits",
+                *[ZERO] * slot,
+                list(choices),
+                *[ZERO] * (10 - slot),
+                "scaleByWord",
+                integers,
+                scales,
+            ],
+            ["add", (slot + 2, choices), "?", "scaledPower", 14, (15, transfer)],
+            after=collect,
+        )
+    r(
+        ["got", scales, "scaledPower", integers],
+        ["got", "?", "keepDyadic", 2, (4, transfer)],
+        after=collect,
+    )
+    r(["got", ZERO, "scaledPower", integers], ["got", 4, "asFloat"])
+    r(["got", UINT[1:11], "scaledPower", integers], ["shl", 2, 4, "asFloat"])
     # Multiplication by a small integer affects the coefficient only.
     # Up to ten factor bits plus a binary64 significand fit in int64.
     # Round this product once, then remove trailing zero bits using
@@ -224,11 +326,34 @@ def numbers(m, take, register, look, promote):
         )
     # Preserve a binary float whose scaled integer part would exceed
     # a signed word. Do not shift it through the modular integer ALU.
+    # A carry during rounding can produce 2^53. Inspect the leading
+    # bits before shifting so 2^63 and 2^64 cannot wrap to minint or 0.
     r(
-        ["got", UINT[12:960], "binaryScale", PTR],
-        ["new", "shiftedFloat", "?", 2, "got", (4, transfer)],
+        ["got", UINT[10:1024], "binaryScale", PTR],
+        ["expandBits", "?", "measureShift", 2, 4, (4, transfer)],
         after=collect,
     )
+    for k in range(10, 54):
+        slot, bit = divmod(k, 6)
+        top = [*[ZERO] * slot, D[1 << bit], *[ZERO] * (10 - slot)]
+        r(["bits", *top, "measureShift", UINT, PTR], ["add", UINT[k], 14, "powerExponent"])
+        lead = [*[D] * slot, D[1 << bit : 2 << bit], *[ZERO] * (10 - slot)]
+        r(["bits", *lead, "measureShift", UINT[1024 - k : 1024], PTR], ["got", "positiveInfinity"])
+        if 63 - k > 10:
+            r(["bits", *lead, "measureShift", UINT[10 : 63 - k], PTR], ["shl", 14, 15, "asFloat"])
+    r(
+        ["bits", *[D] * 11, "measureShift", UINT, PTR],
+        ["new", "shiftedFloat", "?", 14, "got", (15, transfer)],
+        after=collect,
+    )
+    for kind, other in (("decimalHead", PTR), ("decimalTail", ZERO)):
+        r(
+            [kind, "shiftedFloat", integers, UINT, other, SIGNED, ORDERS],
+            ["lt", 3, ZERO, "shiftedSign", 7],
+        )
+    r(["got", "true", "shiftedSign", ORDERS], ["ordered", "less", 4])
+    r(["got", "false", "shiftedSign", ORDERS], ["ordered", "more", 4])
+    r(["scaledRight", "floatPower", UINT, SIGNED, integers, UINT], ["different"])
     r(["negNumber", "shiftedFloat", integers, UINT], ["sub", 3, ZERO, "negShift", 4])
     r(["got", integers, "negShift", UINT], ["new", "shiftedFloat", 2, 4, "got"])
     r(["classOf", "shiftedFloat", integers, UINT], ["got", "kind.number"])
@@ -883,6 +1008,38 @@ def numbers(m, take, register, look, promote):
     r(
         ["integerPower", UINT[11:1075], UINT[2], "reciprocal"],
         ["got", (2, inverse), "binaryScale", UINT[1]],
+    )
+    # Positive integer powers of an exact binary fraction. Cancel
+    # powers of two first, then reuse the checked integer exponentiator
+    # on the absolute coefficient. Negation follows the final scaling.
+    binary_den = {UINT[1 << e]: VALUES[-e] for e in range(11)}
+    eighths = {VALUES[x * 125]: VALUES[x] for x in range(-7, 8) if x}
+    r(
+        ["decimalLeftOp", "decimalValue", list(eighths), ZERO, UINT[1:63], "power"],
+        ["fractionPower", (3, eighths), VALUES[-3], 5],
+    )
+    r(
+        ["decimalLeftOp", "ratio", SIGNED, list(binary_den), UINT[1:63], "power"],
+        ["fractionPower", 3, (4, binary_den), 5],
+    )
+    even = {g: VALUES[x // 2] for x, g in VALUES.items() if not x % 2}
+    r(["fractionPower", list(even), negatives, UINT], ["fractionPower", (2, even), (3, closer), 4])
+    for step in range(11):
+        powers = {UINT[e]: VALUES[-step * e] for e in range(1, 63)}
+        for e, sgn in [(UINT[1:63:2], ["negateProduct"]), (UINT[2:63:2], [])]:
+            r(
+                ["fractionPower", negatives, VALUES[-step], e],
+                ["fractionPower", (2, inverse), 3, 4, *sgn],
+            )
+        r(
+            ["fractionPower", UINT, VALUES[-step], UINT[1:63]],
+            ["integerPower", "?", 2, "powerScale", (4, powers), (4, transfer)],
+            after=collect,
+        )
+    r(
+        ["got", base, "powerScale", SIGNED],
+        ["got", "?", "binaryScale", 2, (4, sign_bus)],
+        after=get_sign,
     )
     r(["integerPower", UINT[1075:], UINT[2], "reciprocal"], ["got", ZERO, "asFloat"])
     r(["integerPower", ZERO, SIGNED], ["got", UINT[1]])

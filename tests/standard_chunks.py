@@ -127,6 +127,594 @@ def matrix(workers=1):
 
     # Expected counts are fixed by the assertions in each Lua program.
     # A negative count here requires the first assertion to fail.
+    # generic-factory
+    for i, (src, expected, fuel) in enumerate(
+        [
+            ("local n=0 for x,y,z in ipairs{2,3} do y,z=7,2 n=n+y*z end assert(n==28)", 1, 0),
+            (
+                "local seen={} for x,y,z in ipairs{2,3} do z=x*5 seen[x]=function()return x,y,z end end local a,b,c=seen[1]() local d,e,f=seen[2]() assert(a==1 and b==2 and c==5) assert(d==2 and e==3 and f==10)",
+                2,
+                0,
+            ),
+            (
+                "local function f(s,i) if i==nil then return 1,2,nil,false,5,6,nil,8,9,nil,11,12,13,14 end end local n=0 for x,y,z,p,q,r,t,u,v,w,a,b,c,d,e in f do n=n+1 assert(x==1 and y==2 and z==nil and p==false and q==5 and t==nil and u==8 and v==9 and w==nil and a==11 and b==12 and c==13 and d==14 and e==nil) end assert(n==1)",
+                2,
+                8192,
+            ),
+            (
+                "local function f(s,i) if not i then return 1,2,nil,false,5,6,nil,8,9,nil,11,12,13,14 end end local n=0 for x in f do n=n+x end assert(n==1)",
+                1,
+                0,
+            ),
+            (
+                "local function f(s,i) if not i then return nil,2,nil,false,5,6,nil,8,9,nil,11,12,13,14 end end local n=0 for x,y,z in f do n=n+x end assert(n==0)",
+                1,
+                0,
+            ),
+            (
+                "local function f(s,i) if i==nil then return 1,2,nil,false,5,6,nil,8,9,nil,11,12,13,14 end end local n=0 for x,y,z in f do n=n+1 assert(x==1 and y==2 and z==nil) break end assert(n==1)",
+                2,
+                0,
+            ),
+            (
+                "local function f(s,i) if i==nil then return 1,2,nil,false,5,6,nil,8,9,nil,11,12,13,14 end end local function g() for a,b,c,d,e in f do return a+b+e,d end end local n,b=g() assert(n==8 and b==false)",
+                1,
+                8192,
+            ),
+            (
+                "local n=0 local function step(s,v) if v<2 then return v+1, 3, 5 end end local function pack()return {},0 end for a,b,c in step,pack() do n=n+a+b+c end assert(n==19)",
+                1,
+                0,
+            ),
+            (
+                "local function f(s,i) if i<2 then return i+1,42,false end end local n=0 for x,y,z in f,nil,0 do n=n+x end assert(n==3)",
+                1,
+                0,
+            ),
+            (
+                "local n=0 for a,b,c in ipairs{1,2,3} do n=n+1 if a==2 then goto out end end ::out:: assert(n==2)",
+                1,
+                0,
+            ),
+            (
+                "local n=0 for x,y,z in ipairs{2,3} do collectgarbage() n=n+x+y end assert(n==8)",
+                1,
+                0,
+            ),
+            (
+                "local t={1,2,3} local k=0 for x,y,z in ipairs(t) do if x==1 then t[2]=false end if x==2 then assert(y==false) end k=k+1 end assert(k==3)",
+                2,
+                8192,
+            ),
+            (
+                "local function make() local cnt=0 return function(s,i) if cnt<1 then cnt=cnt+1 return cnt,2,3 end end end local n=0 for a,b,c in make() do n=n+a+b+c end assert(n==6)",
+                1,
+                0,
+            ),
+            (
+                "local function f(s,i) if i==nil then return 1,2,nil,false,5,6,nil,8,9,nil,11,12,13,14 end end for a,b,c,d,e,f,g,h,i,j,k,l,m,n,o in f do assert(i==11) end",
+                -1,
+                8192,
+            ),
+            (
+                "local function f(s,i) if i==nil then return 1,2,nil,false,5,6,nil,8,9,nil,11,12,13,14 end end for a,b,c,d,e,f,g,h,i,j,k,l,m,n,o in f do assert(o==14) end",
+                -1,
+                8192,
+            ),
+            (
+                "local n=0 local function step(s,v) if v<2 then return v+1, 3, 5 end end local function pack()return {},0,nil,4,5,6,7,8,9,10,11,12,13,14 end for a,b,c in step,pack() do n=n+a+b+c end assert(n==19)",
+                1,
+                8192,
+            ),
+            (
+                "local n=0 local function step(s,v) if v<2 then return v+1, 3, 5 end end local function pack()return step,{},0,nil,5,6,7,8,9,10,11,12,13,14 end for a,b,c in pack() do n=n+a+b+c end assert(n==19)",
+                1,
+                8192,
+            ),
+            (
+                "local n=0 local function step(s,v) if v<2 then return v+1, 3, 5 end end local function pack()return 0,nil,3,4,5,6,7,8,9,10,11,12,13,14 end for a,b,c in step,{},pack() do n=n+a+b+c end assert(n==19)",
+                1,
+                8192,
+            ),
+            (
+                "local n=0 local function step(s,v) if v<2 then return v+1, 3, 5 end end local function pack()return {},0,nil,4,5,6 end for a,b,c in step,pack() do n=n+a+b+c end assert(n==19)",
+                1,
+                0,
+            ),
+            (
+                "local n=0 local function step(s,v) if v<2 then return v+1, s end end local function pack()return 3,0,nil,4,5,6 end for a,b in step,pack(),0 do n=n+a+b end assert(n==9)",
+                1,
+                0,
+            ),
+            (
+                "local n=0 local function step(s,v) if v<2 then return v+1, 3, 5 end end local function pack()return {},0,setmetatable({},{__close=function()n=n+4 end}),4,5,6 end for a,b,c in step,pack() do n=n+a+b+c end assert(n==23)",
+                1,
+                0,
+            ),
+        ],
+        1,
+    ):
+        check(
+            f"generic-factory-{i}",
+            src,
+            max(expected, 0),
+            status=FAILED if expected < 0 else RETURNED,
+            fuel=fuel,
+        )
+
+    # exact-border
+    for i, (src, expected, fuel) in enumerate(
+        [
+            ("local t={} for i=1,20 do t[i]=true assert(#t==i) end", 20, 8192),
+            ("local t={} for i=1,20 do t[i]=false assert(rawlen(t)==i) end", 20, 8192),
+            ('local t={} for i=1,20 do t[i]=i t["p"..i]=i assert(#t==i) end', 20, 8192),
+            (
+                'local t={} for i=1,20 do t[i.."+"]=true end for i=1,20 do t[i.."+"]=nil end for i=1,20 do t[i]=true assert(#t==i) end',
+                20,
+                8192,
+            ),
+            ("local t={} t.x=1 t[2]=true t[1]=false assert(#t==2)", 1, 0),
+            ("local t={} t.x=1 t[3]=true t[1]=false t[2]=7 assert(#t==3)", 1, 0),
+            ("local t={} t.x=1 t[2]=true t[2]=nil t[1]=false assert(#t==1)", 1, 0),
+            ("local t={} t[1]=true t[2]=true t[3]=false t[3]=nil assert(#t==2)", 1, 0),
+            ("local t={} t[1]=true t[2]=true t[3]=false t[2]=nil t[3]=nil assert(#t==1)", 1, 0),
+            ("local t={} t[1]=true t[2]=true t[3]=false t[3]=nil t[3]=4 assert(#t==3)", 1, 0),
+            ('local t={} t[1]="a" t[2]="b" assert(#t==2 and table.concat(t)=="ab")', 1, 0),
+            ('local t={} t.x=4 t[1]=1 t[2]=2 assert(table.concat(t,",")=="1,2")', 1, 0),
+            ('local t={} t.a=1 t[1]=true t[2]="s" assert(#t==2)', 1, 0),
+            ("local t={} t[1]=nil assert(#t==0)", 1, 0),
+            ("local t={} t[2.0]=9 t[1]=5 assert(#t==2 and t[2]==9)", 1, 0),
+            ("local t={} t[1.0]=false t[2.0]=false assert(#t==2)", 1, 0),
+            (
+                "local t={} local p=setmetatable(t,{__len=function()return 22 end}) t.x=1 t[1]=2 assert(#p==22 and rawlen(p)==1)",
+                1,
+                0,
+            ),
+            ("local t={} t.foo=1 t[1]=1 t[2]=2 table.remove(t,1) assert(#t==1 and t[1]==2)", 1, 0),
+            (
+                "local t={} t.foo=1 t[1]=1 t[2]=2 table.insert(t,1,7) assert(#t==3 and t[1]==7 and t[3]==2)",
+                1,
+                0,
+            ),
+            ("local t={} t[2]=3 t[4]=7 t[3]=false t[1]=8 assert(#t==4)", 1, 0),
+            ("local t={[2]=8} t[1]=7 assert(#t==2)", 1, 0),
+            ("local t={} t[1],t[2]=1,2 assert(#t==2)", 1, 0),
+            (
+                "local t={} t[1]=false t[2]=false local c=0 for k,v in pairs(t) do c=c+1 end assert(c==2)",
+                1,
+                0,
+            ),
+            (
+                "local t={} t[1]=false t[2]=false local c=0 for k,v in ipairs(t) do c=c+1 end assert(c==2)",
+                1,
+                0,
+            ),
+            (
+                "local a={} local b={} a[1]=b b[1]=a b[2]=b collectgarbage() assert(#a==1 and #b==2 and b[1][1]==b)",
+                1,
+                0,
+            ),
+            ("local a={} a[1]=true a[2]=true a[2]=nil assert(#a==2)", -1, 0),
+            ("local a={} a[2]=true a[1]=true assert(#a==1)", -1, 0),
+            ("local a={} a[false]=1 a[-1]=1 a[0]=1 a[1]=false assert(#a==1)", 1, 0),
+            ("local a={} a[{}]=1 a[1]=false a[2]=0 a[1]=nil a[2]=nil assert(#a==0)", 1, 0),
+            ('local a={} a[1]=true a.n=1 a[2]=false assert(select("#",table.unpack(a))==2)', 1, 0),
+            (
+                'local a={} a.x=1 for i=1,30 do a[i]="x" end assert(table.concat(a)==string.rep("x",30))',
+                1,
+                8192,
+            ),
+            (
+                "local a={} for i=1,8 do a[i]=9-i end table.sort(a) assert(#a==8 and a[1]==1 and a[8]==8)",
+                1,
+                8192,
+            ),
+        ],
+        1,
+    ):
+        check(
+            f"exact-border-{i}",
+            src,
+            max(expected, 0),
+            status=FAILED if expected < 0 else RETURNED,
+            fuel=fuel,
+        )
+
+    # wide-factor
+    for i, (src, expected, fuel) in enumerate(
+        [
+            ("assert(0x7a7040a5 % 2^32 == 0x7a7040a5)", 1, 8192),
+            ("assert(0xf993a012 % 2^32 == 0xf993a012)", 1, 8192),
+            ("assert((0xf993a012 % 2^32)*2^15 == (0xf993a012 << 15))", 1, 8192),
+            ('assert(math.type(0x7a7040a5 % 2^32)=="float")', 1, 8192),
+            ("assert(-0x80000001 % 2^32 == 2147483647)", 1, 8192),
+            ("assert(0x80000001 % -(2^32) == -2147483647)", 1, 8192),
+            ("assert(2147483653.0 % 2147483648 == 5.0)", 1, 8192),
+            ("assert(2147483653.0 % 2147483648.0 == 5)", 1, 8192),
+            ("assert(2147483653.0 % -2147483648.0 == -2147483643)", 1, 8192),
+            ("local n=2147483653%0.0 assert(n~=n)", 1, 0),
+            ("assert(0x0.000000001 * 2^36 == 1)", 1, 0),
+            ("assert(-0x0.000000001 * 2^36 == -1)", 1, 0),
+            ("assert(0x0.000000001 * 2^39 == 8)", 1, 0),
+            ("assert(0x0.000000001 * 2^30 == 0x1p-6)", 1, 8192),
+            ("assert(0x1.fffffffffffffp-1 * 2^53 == 9007199254740991)", 1, 8192),
+            ("assert(2^36 * 0x0.000000001 == 1)", 1, 0),
+            ("assert(0x0.000000001 * 2^35 == 1)", -1, 0),
+            ("assert(0x7a7040a5 % 2^32 == 0x7a7040a6)", -1, 8192),
+            (
+                "math.randomseed(1007) local n=math.random() assert(n*2^53==0x7a7040a5a323c9d6>>11)",
+                1,
+                8192,
+            ),
+            (
+                "math.randomseed(1007) local n=math.random() assert(n==0x0.7a7040a5a323c9d6)",
+                1,
+                8192,
+            ),
+            (
+                "math.randomseed(1007) local n=math.random() assert(2^53*n==0x7a7040a5a323c9d6>>11)",
+                1,
+                8192,
+            ),
+            ("assert(1200000.0 % 600000 == 0)", 1, 8192),
+            ("assert(1200001.0 % 600000 == 1)", 1, 8192),
+            ("assert(1200001 % 600000.0 == 1)", 1, 8192),
+            ("assert(1200001.0 % 600000.0 == 1)", 1, 8192),
+        ],
+        1,
+    ):
+        check(
+            f"wide-factor-{i}",
+            src,
+            max(expected, 0),
+            status=FAILED if expected < 0 else RETURNED,
+            fuel=fuel,
+        )
+
+    # repeated-return
+    for i, (src, expected, fuel) in enumerate(
+        [
+            (
+                "local function f(n)if n>0 then return n+f(n-1) end return 0 end assert(f(12)==78)",
+                1,
+                8192,
+            ),
+            (
+                "local function f(n)if n>0 then return n+f(n-1) end return 0 end assert(f(16)==136)",
+                1,
+                8192,
+            ),
+            (
+                "local function f(n)if n>0 then return n+f(n-1) end return 0 end assert(f(32)==528)",
+                1,
+                8192,
+            ),
+            (
+                "local function f(n)if n>0 then return n+f(n-1) end return 0 end assert(f(64)==2080)",
+                1,
+                8192,
+            ),
+            (
+                "local function f(n)if n>0 then return f(n-1) end return n end assert(f(128)==0)",
+                1,
+                8192,
+            ),
+            (
+                "local function f(n)if n>0 then return f(n-1) end return n end assert(f(26)==0 and f(31)==0)",
+                1,
+                8192,
+            ),
+            (
+                "local function f(n)if n>0 then return n+f(n-1) end return 0 end assert(f(24)==301)",
+                -1,
+                8192,
+            ),
+            (
+                "local function f(n)if n>0 then return f(n-1) end return n end assert(f(35)==1)",
+                -1,
+                8192,
+            ),
+            (
+                'local function f(n)if n>0 then return f(n-1) else error("bad") end end local a,b=pcall(f,25) assert(not a and b=="bad")',
+                1,
+                8192,
+            ),
+            (
+                'local function f(n)if n>0 then return n,f(n-1) end end assert(select("#",f(16))==16)',
+                1,
+                8192,
+            ),
+            (
+                'local function f(n)if n>0 then return n,f(n-1) end end assert(select("#",f(32))==32)',
+                1,
+                8192,
+            ),
+            (
+                "local function f(n)if n>0 then return n,f(n-1) end end assert(string.char(f(18)):byte(13)==6)",
+                1,
+                8192,
+            ),
+            (
+                "local function f(n)if n>0 then return n+f(n-1) end return 0 end assert(f(128)==8256)",
+                1,
+                16384,
+            ),
+            (
+                "local function f(n)if n>0 then local x=f(n-1) return n+x end return 0 end assert(f(64)==2080)",
+                1,
+                8192,
+            ),
+            (
+                "local function f(n)if n>0 then local x=f(n-1) return n+x end return 0 end assert(f(96)==4656)",
+                1,
+                16384,
+            ),
+            (
+                "local function f(n)local b=n+7 if n>0 then return f(n-1)+b end return 0 end assert(f(99)==5643)",
+                1,
+                16384,
+            ),
+            (
+                'local function f(n)if n>0 then return n,f(n-1) end end assert(select("#",f(64))==64)',
+                1,
+                8192,
+            ),
+            (
+                'local function f(n)if n>0 then return n,f(n-1) end end assert(select("#",f(128))==128)',
+                1,
+                32768,
+            ),
+            (
+                "local function f(n)if n>0 then return n,f(n-1) end end local a=table.pack(f(28)) assert(a.n==28 and a[1]==28 and a[15]==14 and a[28]==1)",
+                1,
+                8192,
+            ),
+            (
+                "local function f(n)if n>0 then return n,f(n-1) end end local a=string.char(f(32)) assert(#a==32 and a:byte(1)==32 and a:byte(32)==1)",
+                1,
+                16384,
+            ),
+            (
+                "local function f(n)if n>0 then return n,f(n-1) end return nil, false, 50 end local t=table.pack(f(22)) assert(t.n==25 and t[1]==22 and t[22]==1 and t[23]==nil and not t[24] and t[25]==50)",
+                1,
+                8192,
+            ),
+            (
+                'local function f(n)if n>0 then return n,f(n-1) end end assert(select("#",f(32))==33)',
+                -1,
+                8192,
+            ),
+            (
+                "local function f(n)if n>0 then local x=f(n-1) return n+x end return 0 end assert(f(31)==493)",
+                -1,
+                8192,
+            ),
+            (
+                "local function f(n)if n>0 then return n,f(n-1) end end local a = f(22)+1 assert(a==23)",
+                1,
+                8192,
+            ),
+            (
+                "local function f(n)if n>0 then return n,f(n-1) end end local a,b = f(22) assert(a==22 and b==21)",
+                1,
+                8192,
+            ),
+            (
+                'local function f(n)if n>0 then return n,f(n-1) end end local function g()return "a",false,f(20)end local a=table.pack(g()) assert(a.n==22 and a[1]=="a" and a[2]==false and a[3]==20 and a[22]==1)',
+                1,
+                8192,
+            ),
+        ],
+        1,
+    ):
+        check(
+            f"repeated-return-{i}",
+            src,
+            max(expected, 0),
+            status=FAILED if expected < 0 else RETURNED,
+            fuel=fuel,
+        )
+
+    # chained-call
+    for i, (src, expected, fuel) in enumerate(
+        [
+            ('local t=setmetatable({},{__call=type}) assert(t()=="table")', 1, 0),
+            ('local t=setmetatable({},{__call=rawget}) t.x=38 assert(t("x")==38)', 1, 0),
+            ('local t=setmetatable({},{__call=rawset}) assert(t("x",77)==t and t.x==77)', 1, 0),
+            (
+                'local t=setmetatable({},{__call=table.pack}) local a=t(nil,false,"x") assert(a.n==4 and a[1]==t and a[2]==nil and a[3]==false and a[4]=="x")',
+                1,
+                0,
+            ),
+            (
+                'local f=function(...)return select("#",...) end for i=1,15 do f=setmetatable({},{__call=f}) end assert(f(1,2,3)==18)',
+                1,
+                8192,
+            ),
+            (
+                "local f=table.pack for i=1,14 do f=setmetatable({i},{__call=f}) end local t=f(32,nil,65) assert(t.n==17 and t[1][1]==1 and t[14][1]==14 and t[15]==32 and t[16]==nil and t[17]==65)",
+                1,
+                8192,
+            ),
+            (
+                "local t=setmetatable({},{__call=function(s,a,b) return s,a,b end}) local s,a,b=t(5,6) assert(s==t and a==5 and b==6)",
+                1,
+                0,
+            ),
+            ('local t={} local ok,v=pcall(t) assert(not ok and v:find("table"))', 1, 0),
+            (
+                'local f=table.pack for i=1,16 do f=setmetatable({},{__call=f}) end local ok,v=pcall(f) assert(not ok and v:find("too long"))',
+                1,
+                8192,
+            ),
+            (
+                'local t={} setmetatable(t,{__call=t}) local ok,v=pcall(t,1,2) assert(not ok and v:find("too long"))',
+                1,
+                0,
+            ),
+            (
+                'local t={} setmetatable(t,{__call=t}) local ok=pcall(t,"old") local function g(...)return select("#",...) end assert(not ok and g()==0)',
+                1,
+                0,
+            ),
+            (
+                "local t={} local ok=pcall(t,5) local function g(a,b) return a,b end local a,b=g(10,11) assert(not ok and a==10 and b==11)",
+                1,
+                0,
+            ),
+            ("local t={} setmetatable(t,{__call=t}) assert(pcall(t))", -1, 0),
+            (
+                "local f=table.pack for i=1,15 do f=setmetatable({},{__call=f}) end local t=f() assert(t.n==14)",
+                -1,
+                8192,
+            ),
+            (
+                "local f=function(...)return {...} end for i=1,15 do f=setmetatable({i},{__call=f}) end local t=f(19,20) assert(t[15][1]==15 and t[16]==19 and t[17]==20)",
+                1,
+                8192,
+            ),
+            ('local t=setmetatable({5,8,2},{__call=table.concat}) assert(t(".")=="5.8.2")', 1, 0),
+            (
+                'local t=setmetatable({},{__call=function(s,...)return select("#",...) end}) assert(t(1,2,3)==3)',
+                1,
+                0,
+            ),
+        ],
+        1,
+    ):
+        check(
+            f"chained-call-{i}",
+            src,
+            max(expected, 0),
+            status=FAILED if expected < 0 else RETURNED,
+            fuel=fuel,
+        )
+
+    # shift-boundary
+    for i, (src, expected, fuel) in enumerate(
+        [
+            ("assert(0x8000000000000000p0==2^63)", 1, 0),
+            ("assert(0xFFFFFFFFFFFFFFFFp0==2^64)", 1, 0),
+            ("assert(0x7FFFFFFFFFFFFFFFp0==2^63)", 1, 8192),
+            ("assert(0x8000000000000001p0==2^63)", 1, 0),
+            ("assert(0xFFFFFFFFFFFFFC00p0==2^64)", 1, 0),
+            ("assert(0x8000000000000400p0==2^63)", 1, 0),
+            ("assert(0x8000000000000401p0~=2^63)", 1, 0),
+            ("assert(0xFFFFFFFFFFFFFBFFp0~=2^64)", 1, 0),
+            ("assert(-0x8000000000000000p0==math.mininteger)", 1, 8192),
+            ("assert(-0xFFFFFFFFFFFFFFFFp0==-(2^64))", 1, 0),
+            ("assert(0x.ffffffffffffffffp63==2^63)", 1, 0),
+            ("assert(0x.ffffffffffffffffp1024==math.huge)", 1, 8192),
+            ("assert(0x.8000000000000000p1024==2^1023)", 1, 0),
+            ("assert(0x.ffffffffffffffffp1023==2^1023)", 1, 0),
+            ("assert(0x.8000000000000000p1025==math.huge)", 1, 0),
+            ("assert(0x8000000000000000p0==math.mininteger)", -1, 8192),
+            ("assert(0xffffffffffffffffp0==0)", -1, 0),
+            ("assert(0x8000000000000401p0==2^63)", -1, 0),
+            ("assert(0x.8000000000000000p63==2^62)", 1, 8192),
+            ("assert(0x.8p64==2^63)", 1, 0),
+            ("assert(0x1.0p63==2^63)", 1, 0),
+            ("assert(0x1.0000000000000p63==2^63)", 1, 0),
+            ("assert(0x1.fffffffffffffp63==0xfffffffffffffbffp0)", 1, 8192),
+            ("assert(0x1.0000000000001p63==0x8000000000000401p0)", 1, 8192),
+            ("assert(0xFFFFFFFFFFFFFBFFp0>0)", 1, 0),
+            ("assert(0x8000000000000401p0>0)", 1, 8192),
+        ],
+        1,
+    ):
+        check(
+            f"shift-boundary-{i}",
+            src,
+            max(expected, 0),
+            status=FAILED if expected < 0 else RETURNED,
+            fuel=fuel,
+        )
+
+    # wide-hex
+    for i, (src, expected, fuel) in enumerate(
+        [
+            ("assert(0x.7a7040a5a323c9d6==0x1.e9c102968c8f2p-2)", 1, 8192),
+            ("assert(0x2FFFFFFFFFFFFFp0==0x30000000000000)", 1, 8192),
+            ("assert(0x2FFFFFFFFFFFFFp0~=0)", 1, 8192),
+            ("assert(0x20000000000001p0==0x20000000000000)", 1, 0),
+            ("assert(0x20000000000003p0==0x20000000000004)", 1, 8192),
+            ("assert(0x20000000000005p0==0x20000000000004)", 1, 0),
+            ("assert(0x.FFFFFFFFFFFFFFFF==1.0)", 1, 8192),
+            ("assert(0x.8000000000000001==0.5)", 1, 8192),
+            ("assert(0x.80000000000003ff==0.5)", 1, 8192),
+            ("assert(0x.8000000000000400==0.5)", 1, 8192),
+            ("assert(0x.8000000000000401==0x1.0000000000001p-1)", 1, 8192),
+            ("assert(0x.8000000000000c00==0x1.0000000000002p-1)", 1, 8192),
+            ("assert(0x.8000000000000bff==0x1.0000000000001p-1)", 1, 8192),
+            ("assert(0x.FFFFFFFFFFFFFBFF==0x1.fffffffffffffp-1)", 1, 8192),
+            ("assert(0x.FFFFFFFFFFFFFc00==1.0)", 1, 8192),
+            ("assert(0x.7fffffffffffffff==0.5)", 1, 8192),
+            ("assert(-0x.7fffffffffffffff==-0.5)", 1, 8192),
+            ("assert(0x.7fffffffffffffffP+1==1.0)", 1, 8192),
+            ("assert(0x.7fffffffffffffffP-1==0.25)", 1, 8192),
+            ("assert(0x.fffffffffffffffp+1==2.0)", 1, 8192),
+            ("assert(0x.ffffffffffffffp-1==0.5)", 1, 8192),
+            ("assert(0xffffffffffffffffp-64==1.0)", 1, 8192),
+            ("assert(0X8000000000000001p-63==1.0)", 1, 8192),
+            ("assert(0xFfFFffffFfffffff == -1)", 1, 0),
+            ('assert(math.type(0x.8000000000000400)=="float")', 1, 8192),
+            ('assert(math.type(0x8000000000000001)=="integer")', 1, 0),
+            ("assert(0x7fffffffffffffff==math.maxinteger)", 1, 8192),
+            ("assert(0x.8000000000000401==0.5)", -1, 8192),
+            ("assert(0x2fffffffffffffp0==0x2fffffffffffff)", -1, 8192),
+            ("assert(0x.FFFFFFFFFFFFFFFF==0x1.fffffffffffffp-1)", -1, 8192),
+            ("assert(0x.0000000000000001==0x1p-64)", 1, 0),
+            ("assert(0x.0000000000000123==0x123p-64)", 1, 0),
+            ("assert(0x.ffffffffffffffff==0x0.ffffffffffffffff)", 1, 8192),
+            ("assert(0x.7a7040a5a323c9d6==0x.7a7040a5a323c800)", 1, 8192),
+            ("assert(0x.7a7040a5a323c9d6~=0x.7a7040a5a323c400)", 1, 8192),
+            ("assert(0.5==0x.8000000000000001)", 1, 8192),
+            ("assert(-0.5==-0x.8000000000000001)", 1, 8192),
+            ("assert(0.5~=0x.8000000000000401)", 1, 8192),
+            ("assert(0.25==0x.7fffffffffffffffP-1)", 1, 8192),
+            ("assert(0.5==0x.8)", 1, 8192),
+            ("assert(0x.8==0.5)", 1, 8192),
+            ("assert(0.625==0x.a)", 1, 8192),
+            ("assert(0x1.8==1.5)", 1, 8192),
+            ("assert(1.5==0x1.8)", 1, 8192),
+            ("assert(0x1.8~=1.501)", 1, 8192),
+            ("assert(0x1.8==1.501)", -1, 8192),
+            ("assert(-0x.8==-0.5)", 1, 8192),
+            ("assert(-0x.fffffffffffffff==-1.0)", 1, 8192),
+            ("assert(-0x1.fffffffffffffp0==-1.999)", -1, 8192),
+            ("assert(-0x1.fffffffffffffp0<0)", 1, 8192),
+            ("assert(-0x1.fffffffffffffp0==-(0x1.fffffffffffffp0))", 1, 8192),
+            ("assert(-0x.8^2==-0.25)", 1, 0),
+            ("assert(-0x.8000000000000001==-0.5)", 1, 8192),
+            ("assert(-0x.7fffffffffffffff~=-0.5)", -1, 8192),
+            ("assert(-0xfedcbap0==-0xfedcba)", 1, 8192),
+            ("assert(-0xfedcbap-1==-0x7f6e5d)", 1, 8192),
+            ("assert(-0x1.921fb54442d18p1==-math.pi)", 1, 8192),
+            ("assert(0x1.921fb54442d18p1==math.pi)", 1, 8192),
+            ("assert((-0x.8)^2==0.25)", 1, 0),
+            ("assert((-0x.8)^3==-0.125)", 1, 0),
+            ("assert(0x.a^2==0x.64)", 1, 8192),
+            ("assert(0x.8^16==0x1p-16)", 1, 0),
+            ("assert(0x1.8^3==3.375)", 1, 0),
+            ("assert(-0.5^2==-0.25)", 1, 0),
+            ("assert((-0.5)^3==-0.125)", 1, 0),
+            ("assert((-0.5)^2==0.25)", 1, 0),
+            ("assert(0.25^2==0x.1)", 1, 0),
+            ("assert((-0x.8)^2==-0.25)", -1, 0),
+            ("assert(-0x.8^2==0.25)", -1, 0),
+            ("assert(0x.8^0==1.0)", 1, 0),
+            ('assert(math.type(0x.8^4)=="float")', 1, 0),
+        ],
+        1,
+    ):
+        check(
+            f"wide-hex-{i}",
+            src,
+            max(expected, 0),
+            status=FAILED if expected < 0 else RETURNED,
+            fuel=fuel,
+        )
+
     # generic-loop
     for i, (src, expected, fuel) in enumerate(
         [
@@ -7401,9 +7989,8 @@ def matrix(workers=1):
     check("precision-bound-24", 'assert(tonumber("1e1280")==math.huge)', 1, fuel=8192)
     # A significand outside the supported bound must never wrap like
     # a hexadecimal integer. Keep these separate from official passes.
-    for index, expr in enumerate(
-        ["0x10000000000000000p0", "0x2FFFFFFFFFFFFFp0", "0x.0000000000000000001p1"]
-    ):
+    check("hex-precision-1", "assert(math.type(0x2FFFFFFFFFFFFFp0)=='float')", 1, fuel=8192)
+    for index, expr in [(0, "0x10000000000000000p0"), (2, "0x.0000000000000000001p1")]:
         check(
             f"hex-precision-{index}",
             f"assert({expr}~=0)",
