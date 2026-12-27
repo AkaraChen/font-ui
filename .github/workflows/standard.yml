@@ -5,10 +5,9 @@ permissions:
 jobs:
   standard:
     runs-on: ubuntu-24.04
-    # Two independent builds, the unmodified suite and both browser inputs.
-    # Full generated UTF-8 chunks and unpadded progress traces run in
-    # addition to the earlier 50-minute suite. Keep all assertion gates.
-    timeout-minutes: 115
+    # The 115 minute limit interrupted the final two long probes before
+    # the whole-file checks. Keep every shaping attempt and assertion.
+    timeout-minutes: 180
     steps:
       - uses: actions/checkout@v4
         with:
@@ -41,6 +40,9 @@ jobs:
           python tests/standard_chunks.py --workers 4
           python tests/standard_coverage.py --workers 4
       - name: Record full script and isolated probe outcomes separately
+        # A verdict mismatch can fail the preceding step after the
+        # ledger is complete. Still collect independent whole-file data.
+        if: ${{ success() || (failure() && hashFiles('test-results/standard/coverage.json') != '') }}
         run: python tests/standard_inventory.py --workers 4
       - name: Touch the real offline surface without WebAssembly
         run: |
