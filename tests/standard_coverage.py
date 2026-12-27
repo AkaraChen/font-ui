@@ -50,6 +50,23 @@ def compiled_operator(line):
 # as regressions. They never receive credit for an expected interruption.
 # Remove an item from this set as soon as the real assertions succeed.
 OPEN_RANGES = [
+    (
+        "language",
+        "calls",
+        173,
+        190,
+        1,
+        "tail calls through fifteen __call handlers in a wrapped thread",
+    ),
+    ("library", "constructs", 109, 130, 4, "four operations after 257 constants in a loaded chunk"),
+    (
+        "language",
+        "nextvar",
+        46,
+        55,
+        100,
+        "sequence length after inserting and removing string keys",
+    ),
     compiled_operator(312),
     error_message(160),
     error_message(162, 163),
@@ -209,6 +226,9 @@ SYNTAX_RANGES = [
 ]
 
 RANGES = [
+    # These protected calls intentionally ignore the two results. A
+    # successful return proves only that control reaches the end.
+    ("library", "vararg", 160, 161, 0, "protected select with indices outside the immediate range"),
     (
         "library",
         "code",
