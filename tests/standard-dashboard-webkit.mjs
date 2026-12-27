@@ -56,8 +56,13 @@ async function waitForCard(page) {
       const count = current?.[1].match(/(\d+) \/ \d+ modules/)
       if (!count) return false
       const bytes = current[1].match(/Reading record · (\d+) bytes/)
-      const offset = Number(count[1]) * 4096 + Number(bytes?.[1] || 0)
-      return offset > previous && { offset, stage: current }
+      // The Latin reader doubles the prefix (64, 128, ... cells) and
+      // validates all earlier bytes again. Within the same module a new
+      // prefix is progress even while its byte count is below the old
+      // high-water mark. Use the actual audited Range, bounded at 4096.
+      const cells = bytes ? (probes.at(-1)?.cells || 0) : 0
+      const offset = (Number(count[1]) * 4097 + cells) * 4097 + Number(bytes?.[1] || 0)
+      return offset > previous && { offset, stage: [...current, cells] }
     }, position)
     const progress = await handle.jsonValue()
     await handle.dispose()
