@@ -71,6 +71,52 @@ DEPENDENCIES = {
 }
 ANCHORS = (b"assert", b"check", b"load", b"pcall", b"error(", b"test(")
 
+# Reviewed dependencies inside mixed-purpose files. These are annotations
+# on the pinned sources only. A guarded block may still contain independent
+# checks. Don't subtract it from the inventory or credit skipped calls.
+DEPENDENCY_RANGES = {
+    "calls": [
+        (375, 398, "T.stacklevel"),
+        (584, 588, "T.listk"),
+    ],
+    "coroutine": [
+        (591, 822, "T.sethook, T.testC and separate Lua states"),
+        (1054, 1251, "T.testC and T.makeCfunc"),
+    ],
+    "errors": [
+        (92, 145, "T.totalmem, T.testC and T.makeCfunc"),
+        (283, 297, "T.testC / luaL_tolstring"),
+    ],
+    "events": [
+        (328, 354, "T.newuserdata"),
+        (387, 387, "optional T.allocfailnext"),
+    ],
+    "nextvar": [
+        (36, 43, "check returns early without T.querytab"),
+        (144, 321, "T.querytab and T.alloccount"),
+        (664, 698, "T.newuserdata"),
+    ],
+    "strings": [
+        (427, 456, "os.setlocale and installed locales"),
+        (469, 528, "T.testC / lua_pushfstring"),
+        (530, 560, "T.externKstr and T.externstr"),
+    ],
+}
+
+
+def dependency_ranges(name, lines):
+    results = []
+    for start, end, dependency in DEPENDENCY_RANGES.get(name, []):
+        assert 1 <= start <= end <= len(lines)
+        results.append(
+            {
+                "lines": [start, end],
+                "requires": dependency,
+                "sha256": sha(b"".join(lines[start - 1 : end])),
+            }
+        )
+    return results
+
 
 def probe(key, data, features=None):
     try:
@@ -187,6 +233,7 @@ def coverage_index(cases, files):
                 "whole_failed": whole.get("assertions_failed"),
                 "next": whole.get("next"),
                 "external_sections": file["external_sections"],
+                "dependency_ranges": file["dependency_ranges"],
                 "reviewed": len(rows),
                 "axes": axes,
                 "unresolved": [
@@ -258,6 +305,7 @@ def audit(file):
         "file": file.name,
         "subject": SUBJECTS[file.stem],
         "external_sections": DEPENDENCIES.get(file.stem),
+        "dependency_ranges": dependency_ranges(file.stem, lines),
         "bytes": len(data),
         "lines": len(lines),
         "whole": whole,
