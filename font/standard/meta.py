@@ -121,7 +121,6 @@ def meta(m, register, promote, remove, pop, env, getenv, getcaller):
     r(["call", COUNT[2], INTEGERS, PTR, "error"], ["raise", 4])
     r(["call", COUNT[1], "nil", "error"], ["raise", "noErrorObject"])
     r(["call", COUNT[1], VAL, "error"], ["raise", 3])
-    r(["call", COUNT[1], FALSY, "assert", "protected"], ["raise", "nil", "protected"])
     r(["raise", VAL, "protected"], ["received", COUNT[2], 2, "false"])
     # Unwind only known continuations. A stuck VM state cannot
     # masquerade as an exception caught by pcall.

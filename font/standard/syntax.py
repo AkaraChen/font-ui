@@ -41,6 +41,7 @@ def syntax(m, look, take, remove, ops, copy, drop):
     names = [
         *NAMES,
         *SPELL.values(),
+        "global",
         "_VERSION",
         "_G",
         "_ENV",
@@ -127,6 +128,7 @@ def syntax(m, look, take, remove, ops, copy, drop):
         dict.fromkeys(
             [
                 *DYNAMIC,
+                "global",
                 *SPELL.values(),
                 "_VERSION",
                 "_G",
@@ -151,6 +153,13 @@ def syntax(m, look, take, remove, ops, copy, drop):
 
     attrs = {name: KEY_STRINGS[name] for name in names if name in KEY_STRINGS}
     r(["syntax.error.attribute", list(attrs.values()), pending], ["syntax.error.attribute", 2])
+    # Preserve the specific attribute diagnostic while the parser
+    # discards productions up to the enclosing loaded chunk.
+    r(
+        ["syntax.error.attribute", "globalCloseError", pending],
+        ["syntax.error.attribute", "globalCloseError"],
+    )
+    r(["syntax.error.global", "constPrefix", pending], ["syntax.error.global", "constPrefix"])
     pending.extend(INTEGERS[1:255])
     for reason in (
         "duplicate",
@@ -275,14 +284,16 @@ def syntax(m, look, take, remove, ops, copy, drop):
     look(["globalPolicy", "mul"], ["checkStmt", "anyGlobals"], [take])
     look(["globalPolicy", "lt"], ["globalPrefixAttr"], [take])
     look(["globalPrefixAttr", SPELL["const"]], ["prefixClose"], [take])
+    r(["globalPrefixAttr", SPELL["close"]], ["syntax.error.attribute", "globalCloseError"])
     r(["globalPrefixAttr", TOKENS], ["syntax.error.attribute"])
     look(["globalPolicy", SPELL["none"]], ["checkStmt", "noGlobals"], [take])
     look(["globalPolicy", names], ["globalAnnotation", 2], [take])
     look(["globalAnnotation", "lt", names], ["globalAttr", (3, fixed)], [take])
     look(["globalAttr", SPELL["const"]], ["constClose"], [take])
+    r(["globalAttr", SPELL["close"]], ["syntax.error.attribute", "globalCloseError"])
     r(["globalAttr", TOKENS], ["syntax.error.attribute"])
     r(["globalAnnotation", TOKENS, names], ["optionalInit", 2, (3, mutable)])
-    r(["globalPolicy", TOKENS], ["checkLocal", 2])
+    r(["globalPolicy", TOKENS], ["checkTarget", 2, "global"])
     look(["constName", "mul"], ["checkStmt", "readOnlyGlobals"], [take])
     look(["checkStmt", "local"], ["checkLocal"], [take])
     # Global attributes accept const, but never close.
@@ -348,17 +359,21 @@ def syntax(m, look, take, remove, ops, copy, drop):
     r(["syntax.error.const", list(KEY_STRINGS.values()), pending], ["syntax.error.const", 2])
     invalid = m.a.change({"checkName": "syntax.error.const"})
     denied = m.a.change({"checkName": "syntax.error.global"})
+    readonly = m.a.change({"checkName": ["syntax.error.global", "constPrefix"]})
     # Policies are defaults. They must not hide a local declared before
     # global none, and global * can reopen a nested scope.
     denyRead = m.a.change({"tailExpr": "syntax.error.global"})
     policy = m.projection(
         [
-            (["H", "checkName", ["noGlobals", "readOnlyGlobals"]], [(1, denied)]),
+            (["H", "checkName", "noGlobals"], [(1, denied)]),
+            (["H", "checkName", "readOnlyGlobals"], [(1, readonly)]),
             (["H", "tailExpr", "noGlobals"], [(1, denyRead)]),
         ],
         visible=policies,
     )
-    for n in NAMES + list(SPELL.values()) + ["self", "n", "_VERSION", "_G", "_ENV", *BUILTINS]:
+    for n in (
+        NAMES + list(SPELL.values()) + ["global", "self", "n", "_VERSION", "_G", "_ENV", *BUILTINS]
+    ):
         probe = m.a.context(
             [
                 (["H", "checkName", list(fixed.values())], [(2, capture_name), (1, invalid)]),

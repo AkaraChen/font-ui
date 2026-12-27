@@ -712,6 +712,7 @@ def sparse_results(m, look, take, env, getenv, getcaller, register, remove, pop,
         "wideRest",
         "wideCall",
         "wideChars",
+        "widePrint",
         "wideActual",
     ]
     r(["snapshot", *block], ["prepend", 2, 3, "spread", COUNT[0]])
@@ -735,13 +736,56 @@ def sparse_results(m, look, take, env, getenv, getcaller, register, remove, pop,
             ["assert.pass", "prepend", 3, 4, "spread", c, *range(6, i + 6)],
             [take],
         )
+    # When all actuals came from the snapshot the first slot is also
+    # the argument of assert or select. Read it without mutating the
+    # caller's varargs and keep indices relative to the original table.
+    param_bus, param_read = register("target", PTR)
+    for func in ("assert", "select"):
+        r(
+            ["restArgs", "rp", U[1:], PTR, COUNT[0], func],
+            ["indexed", U[1], "?", "firstActual", 3, 4, func, (4, param_bus)],
+            [take],
+            param_read,
+        )
+    r(["got", TRUTHY, "firstActual", U, PTR, "assert"], ["assert.pass", "spread", 4, 5])
+    r(["got", FALSY, "firstActual", U, PTR, "assert"], ["indexed", U[2], 5, "assertError"])
     r(
-        ["restArgs", "rp", *block, COUNT[1], FALSY, "assert", "protected"],
-        ["indexed", U[1], 4, "assertError", "protected"],
+        ["restArgs", "rp", *block, COUNT[1], FALSY, "assert"],
+        ["indexed", U[1], 4, "assertError"],
         [take],
     )
-    r(["got", VAL, "assertError"], ["raise", 2])
-    r(["restArgs", "rp", *block, COUNT[1], FALSY, "assert"], ["assert.fail", 6], [take])
+    for i, c in enumerate(RESULTS[2:], 2):
+        r(
+            ["restArgs", "rp", *block, c, *[VAL] * (i - 1), FALSY, "assert"],
+            ["failedAssertion", 4 + i],
+            [take],
+        )
+    r(["got", VAL, "assertError"], ["failedAssertion", 2])
+    r(
+        ["got", indirect, "firstActual", U, PTR, "select"],
+        ["selectIndex", 2, "firstActual", 4, 5, "select"],
+    )
+    r(["got", VAL, "firstActual", U, PTR, "select"], ["selector", 2, "firstActual", 4, 5, "select"])
+    r(
+        ["selector", SINGLE[35], "firstActual", U[1:], PTR, "select"],
+        ["got", (4, rename(U[1:], U[:-1]))],
+    )
+    move(
+        ["selector", U[1:-1], "firstActual", U, PTR, "select"],
+        ["wideSelect", 4, 5, (2, rename(U[1:-1], U[2:]))],
+    )
+    negative = SIGNED[: -len(U)]
+    move(
+        ["selector", negative, "firstActual", U, PTR, "select"],
+        ["add", 2, 4, "relativeSelection", 4, 5],
+    )
+    move(
+        ["got", U[1:-1], "relativeSelection", U, PTR],
+        ["wideSelect", 4, 5, (2, rename(U[1:-1], U[2:]))],
+    )
+    r(["got", SIGNED, "relativeSelection", U, PTR], ["raise", "nil"])
+    r(["selector", U[-1], "firstActual", U, PTR, "select"], ["received", COUNT[0]])
+    r(["selector", VAL, "firstActual", U, PTR, "select"], ["raise", "nil"])
     param = ["wideParams", U, *block]
     from lex import BUILTINS
 
@@ -750,10 +794,20 @@ def sparse_results(m, look, take, env, getenv, getcaller, register, remove, pop,
             ["restArgs", "rp", *block, c, *[VAL] * i, "pcall"],
             ["restArgs", "rp", 3, 4, RESULTS[i - 1], *range(6, 6 + i), "protected"],
         )
-    move(
-        ["restArgs", "rp", *block, COUNT[2], [*BUILTINS, *PTR], PTR, "xpcall"],
-        ["restArgs", "rp", 3, 4, COUNT[0], 7, "xprotected", 6],
-    )
+    for i, c in enumerate(RESULTS[2:], 2):
+        move(
+            [
+                "restArgs",
+                "rp",
+                *block,
+                c,
+                *[VAL] * (i - 2),
+                [*BUILTINS, *PTR],
+                [*BUILTINS, *PTR],
+                "xpcall",
+            ],
+            ["restArgs", "rp", 3, 4, RESULTS[i - 2], *range(6, i + 4), i + 5, "xprotected", i + 4],
+        )
     r(["restArgs", "rp", *block, COUNT[0], PTR], ["wideInvoke", 3, 4, 6], [take])
     for i, c in enumerate(RESULTS[1:], 1):
         r(
@@ -836,6 +890,13 @@ def sparse_results(m, look, take, env, getenv, getcaller, register, remove, pop,
     closing = ["semi", *END, *ELSE, *FI, *NEXT, *UNTIL, "endDo", "eof"]
     move(["got", PTR, "packedProtected", U], ["spread", 4, 2, "protected"])
     move(["got", PTR, "packedReturn", U], ["prepend", 4, 2, "wideExit"])
+    # An error handler is only consumed after successful return.
+    # Preserve nils and the full result count for both kinds of boundary.
+    r(["spread", *block, "xprotected", VAL], ["prepend", 2, 3, "spread", COUNT[1], "true"])
+    r(
+        ["received", RESULTS[-1], *[VAL] * (len(RESULTS) - 1), "xprotected", VAL],
+        ["received", RESULTS[-1], *range(3, len(RESULTS) + 2), "protected"],
+    )
     r(["spread", *block, "protected"], ["prepend", 2, 3, "spread", COUNT[1], "true"])
     look(["spread", *block, "ret"], ["restTail", 2, 3])
     # Once the prefix has spilled, it is still a private chain of
@@ -877,6 +938,26 @@ def sparse_results(m, look, take, env, getenv, getcaller, register, remove, pop,
     r(["morePrefix", TOKENS, *prefix], ["prefixOutput", 3, 4, 5, 6, "spread"])
     # Consumers that only walk forward need no intermediate table.
     # Require the closing parenthesis before expanding the tail.
+    # Visit integer slots in argument order, even when a nil hole
+    # has no corresponding table entry. Write tabs only between values.
+    r(["restArgs", "rp", U[1:], PTR, COUNT[0], "print"], ["logArgs", U[1], 3, 4], [take])
+    for i, c in enumerate(RESULTS[1:], 1):
+        r(
+            ["restArgs", "rp", *block, c, *[VAL] * i, "print"],
+            ["prepend", 3, 4, "widePrint", c, *range(6, i + 6)],
+            [take],
+        )
+    r(["wideResult", "widePrint", U[1:], PTR], ["logArgs", U[1], 3, 4])
+    move(["logArgs", U, U, PTR], ["indexed", 2, 4, "logArg", 2, 3, 4])
+    r(["got", VAL, "logArg", U[1]], ["call", COUNT[1], 2, "tostring", "logPiece", "logNext", 4])
+    r(["got", VAL, "logArg"], ["call", COUNT[1], 2, "tostring", "logField", "logNext"])
+    r(["raise", VAL, ["logPiece", "logField"], "logNext", U, U, PTR], ["raise", 2])
+    move(["logByte", "close", "logNext", U, U, PTR], ["compare", 4, 5, "logCheck", 4, 5, 6])
+    r(["sameValue", "logCheck", U, U, PTR], ["call", COUNT[0], "print"])
+    r(
+        ["different", "logCheck", U[:-1], U, PTR],
+        ["logArgs", (3, rename(U[:-1], U[1:])), 4, 5],
+    )
     converters = ["string.char", "utf8.char"]
     look(["linkedResult", *prefix, "arg", COUNT[0], converters], ["prefixChars", 2, 3, 4, 5, 8])
     r(

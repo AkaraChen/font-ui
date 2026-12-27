@@ -147,14 +147,41 @@ def output(m, proj, copy, drop, register, promote):
         return text[CHAR[ord(c) - 32]]
 
     # Lua print goes to an inert byte log, separate from the UI stream.
-    from runtime import COUNT
+    from runtime import COUNT, RESULTS
 
     log = {g: f"log.{i}" for i, g in enumerate(BYTES)}
     m.hide(list(log.values()))
-    r(["call", COUNT[1], VAL, "print"], ["print", 3, text["close"], "emitLog"])
+    emit, fetch = register("target", VAL)
+    # Calls store evaluated arguments in reverse order. Pull the oldest
+    # value first and leave the rest on the stack, including holes. Finish
+    # each conversion before starting the next so __tostring can reenter.
+    r(["call", COUNT[0], "print"], [log[BYTES[10]], "received", COUNT[0]])
+    pieces = {"print": "logPiece", "logMore": "logField"}
+    for i, c in enumerate(RESULTS[1:], 1):
+        rest = [VAL] * (i - 1)
+        for name, piece in pieces.items():
+            r(
+                ["call", c, *rest, VAL, name],
+                [
+                    "call",
+                    COUNT[1],
+                    "?",
+                    "tostring",
+                    piece,
+                    RESULTS[i - 1],
+                    *range(3, i + 2),
+                    (i + 2, emit),
+                ],
+                after=fetch,
+            )
+        r(
+            ["logByte", "close", c, *[VAL] * i],
+            ["call", c, *range(4, i + 4), "logMore"],
+        )
+    r(["logTab"], [log[BYTES[9]]])
     r(["emitLog"], ["logByte", "?"], after=read_text)
     r(["logByte", BYTES], [(2, log), "emitLog"])
-    r(["logByte", "close"], [log[BYTES[10]], "got", "nil"])
+    r(["logByte", "close", COUNT[0]], [log[BYTES[10]], "received", COUNT[0]])
 
     # Delayed concatenation preserves left/right order without copying
     # strings at every operator. Numeric conversion is a font substitution.
@@ -171,7 +198,6 @@ def output(m, proj, copy, drop, register, promote):
     # Pair records store the suffix first. Keep both immutable values
     # from this read instead of looking up the same node twice. A
     # single-byte suffix can go directly after the pending prefix.
-    emit, fetch = register("target", VAL)
     r(
         ["printed", "pair", SINGLE, VAL, PTR],
         ["print", "?", (3, rename(SINGLE, [text[c] for c in BYTES])), (4, emit)],

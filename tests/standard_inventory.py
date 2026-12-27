@@ -75,6 +75,19 @@ ANCHORS = (b"assert", b"check", b"load", b"pcall", b"error(", b"test(")
 # on the pinned sources only. A guarded block may still contain independent
 # checks. Don't subtract it from the inventory or credit skipped calls.
 DEPENDENCY_RANGES = {
+    "code": [
+        (6, 9, "early return without T"),
+        (39, 40, "T.listk"),
+        (93, 93, "T.listcode"),
+        (113, 114, "T.listcode"),
+        (453, 456, "checkK and T.listk"),
+        (463, 467, "T.listcode and MOVE checks"),
+        (479, 482, "T.listcode and SETLIST checks"),
+    ],
+    "cstack": [
+        (26, 28, "tracegc.stop and tracegc.start"),
+        (146, 185, "optional T.stacklevel measurements"),
+    ],
     "calls": [
         (375, 398, "T.stacklevel"),
         (584, 588, "T.listk"),

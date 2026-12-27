@@ -73,6 +73,7 @@ OP = list(PREC)
 NAMES = [
     *NAMES,
     *SPELL.values(),
+    "global",
     "_VERSION",
     "_G",
     "_ENV",
@@ -147,6 +148,7 @@ DATA = [
     "wideCall",
     "wideActual",
     "wideChars",
+    "widePrint",
     "spread",
     "wideExit",
     "arrayWide",
@@ -1080,6 +1082,7 @@ def runtime(m):
         "badClosing",
         "closeFailure",
         "constMessage",
+        "undeclaredName",
         "errorLocation",
         "lineLeader",
         "linePrefix",
@@ -1178,6 +1181,10 @@ def runtime(m):
     r(["defaultGlobal", "mul"], ["constGlobals", "stmt"], [take])
     look(["defaultGlobal", NAMES], ["globalInit", 2, "globalTargets"], [take])
     look(["globalDecl", NAMES], ["globalInit", 2, "globalTargets"], [take])
+    # In Lua 5.5 compatibility mode global starts a declaration only
+    # before an attribute, '*', name or function. Keep the lookahead
+    # for the usual assignment and call parser in every other case.
+    r(["globalDecl", TOKENS], ["assign", 2, "global"])
     look(["globalInit", "lt"], ["globalAttribute"], [take])
     look(["globalAttribute", SPELL["const"]], ["globalClose"], [take])
     look(["globalClose", "gt"], ["globalInit"], [take])
@@ -1706,6 +1713,12 @@ def runtime(m):
     from results import sparse_results
 
     sparse_results(m, look, take, env, getenv, getcaller, register, remove, pop, promote)
+    # print calls tostring separately for each argument. Handle the
+    # continuation before falling back to ordinary expression parsing.
+    r(["got", VAL, "logPiece"], ["print", 2, "text.close", "emitLog"])
+    # Lua converts the next argument before writing its separator.
+    # A failing __tostring leaves only completed fields in the log.
+    r(["got", VAL, "logField"], ["logTab", "print", 2, "text.close", "emitLog"])
     look(["got", VAL], ["post", 2])
     r(["post", STRING, [*BUILTINS, *PTR]], ["call", COUNT[1], 2, 3], [take])
     receiver, read_receiver = register("subject", [*STRING, *PTR])
@@ -1799,19 +1812,30 @@ def runtime(m):
     r(["call", RESULTS[0], "Space"], ["new", "Space", "nil", "nil", "got"])
     r(["call", RESULTS[1], NUM, "Space"], ["new", "Space", 3, "nil", "got"])
     m.hide("assert.pass")
+    # Keep an uncaught assertion observable. A protected boundary may
+    # sit below intervening Lua frames and their pending close methods.
+    protected_assert = proj(
+        [
+            (
+                ["H", "assertBoundary", ["protected", "xprotected", "handling", "coFinish"]],
+                [(1, a.change({"assertBoundary": "raise"}))],
+            )
+        ]
+    )
+    r(["call", COUNT[0], "assert"], ["raise", "assertValueExpected"])
+    r(["failedAssertion", "nil"], ["assertBoundary", "noErrorObject"], after=[protected_assert])
+    r(["failedAssertion", VAL], ["assertBoundary", 2], after=[protected_assert])
+    r(["assertBoundary", VAL], ["assert.fail", 2])
+
     for i in range(2, len(RESULTS)):
         tail = [VAL] * (i - 1)
         r(
             ["call", RESULTS[i], *tail, TRUTHY, "assert"],
             ["assert.pass", "received", RESULTS[i], *range(3, i + 3)],
         )
-        r(
-            ["call", RESULTS[i], *tail, FALSY, "assert", "protected"],
-            ["raise", 1 + i, "protected"],
-        )
-        r(["call", RESULTS[i], *tail, FALSY, "assert"], ["assert.fail", 2 + i])
+        r(["call", RESULTS[i], *tail, FALSY, "assert"], ["failedAssertion", 1 + i])
     r(["call", COUNT[1], TRUTHY, "assert"], ["assert.pass", "got", 3])
-    r(["call", COUNT[1], FALSY, "assert"], ["assert.fail", 3])
+    r(["call", COUNT[1], FALSY, "assert"], ["failedAssertion", "assertDefault"])
     r(["call", COUNT[1], [*CONSTANTS, *coercible], "tostring"], ["new", "string", 3, "nil", "got"])
     r(["call", COUNT[1], VAL, "Text"], ["new", "Text", "body", 3, "got"])
     r(["call", COUNT[2], STYLES, VAL, "Text"], ["new", "Text", 3, 4, "got"])
@@ -2030,5 +2054,7 @@ def runtime(m):
     syntax(m, look, take, remove, OP, copy, drop)
     # Install the final error destination after all value-list and
     # character conversion continuations have registered their unwind.
+    for i, count in enumerate(RESULTS[:-1]):
+        r(["raise", VAL, ["logPiece", "logField"], count, *[VAL] * i], ["raise", 2])
     r(["raise", VAL], ["runtime.error.raised", 2])
     return output(m, proj, copy, drop, register, promote) | rename(tagged, SOURCE)

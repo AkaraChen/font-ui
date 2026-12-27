@@ -105,7 +105,7 @@ class Machine:
         markers = {}
         finishing = []
         for states, rules in groups.items():
-            if len(rules) < 70:
+            if len(rules) < 30:
                 continue
             tails = []
             for _, ops in rules:

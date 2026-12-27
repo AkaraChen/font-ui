@@ -13,6 +13,9 @@ import uharfbuzz as hb
 from standard import ALL, FONT, ROOT, dump, sha, shape, wire
 
 FILES = {
+    "code": "b63335ff980dd318f1cc4aa81bbd54952afc7ac3688c7d9042ea4c45e9993663",
+    "cstack": "52ad964a0cf6161c58161d9dd0fcbec81bec949fb7ebd4ea1201c5c978df899c",
+    "verybig": "2b6d30c69cbe6974068881108eae297bdedd275b429be8ec614bf5f8ee89707e",
     "db": "82ed710f0aa5ab23eb86fc0ad73705e6d8f8b0cd9c8a3d1b4da31623c3e40f10",
     "gc": "e1768dd5a40921af0e5d24b1d61c9fd4727c45716e28bf167246a45e38735a99",
     "gengc": "5a7a6e525752c97221fbabc4ea4374692e59b3167f6f836d10ceffef16574e03",
@@ -66,6 +69,7 @@ def run_case(
     glyph_counts=None,
     tail=None,
     inspect_heap=False,
+    stdout=None,
 ):
     data = data.encode() if isinstance(data, str) else data
     try:
@@ -86,6 +90,9 @@ def run_case(
     if branches is not None:
         assert [g for g in value["trace"] if g.startswith("if")] == branches, name
     assert not value["output"] and not value["complete"]
+    if stdout is not None:
+        raw = bytes.fromhex(value["stdout_hex"])
+        assert raw == stdout, (name, stdout, raw)
     if required_glyph is not None:
         assert any(g == required_glyph for _, g, _ in value["glyphs"]), name
     if glyph_counts is not None:
@@ -116,7 +123,12 @@ def run_case(
         "bytes": len(data),
         "source_sha256": sha(data),
         "fuel": fuel,
-        "expected": {"syntax": syntax, "status": status, "assertions": passed},
+        "expected": {
+            "syntax": syntax,
+            "status": status,
+            "assertions": passed,
+            **({"stdout_hex": stdout.hex()} if stdout is not None else {}),
+        },
         **{k: v for k, v in value.items() if k not in ["glyphs", "output", "complete"]},
     }
 
@@ -131,6 +143,470 @@ def cases_by_name():
         cases[name] = partial(run_case, name, *args, **kwargs)
 
     # These are controls, separate from the byte-exact upstream examples.
+    for i, (src, count, status, fuel) in enumerate(
+        [
+            (
+                'local t=table.pack(pcall(assert,false,"xyz",3,4,5,6,7,8,9,10,11,12,13)) assert(t.n==2 and t[1]==false and t[2]=="xyz")',
+                1,
+                RETURNED,
+                0,
+            ),
+            (
+                "local t=table.pack(pcall(assert,1,nil,3,4,5,6,7,8,9,10,11,12,13)) assert(t.n==14 and t[1] and t[2]==1 and t[3]==nil and t[14]==13)",
+                2,
+                RETURNED,
+                8192,
+            ),
+            (
+                'local t=table.pack(pcall(select,"#",nil,2,3,4,nil,6,nil,8,9,10,11,12,13,14)) assert(t.n==2 and t[1] and t[2]==14)',
+                1,
+                RETURNED,
+                0,
+            ),
+            (
+                "local t=table.pack(pcall(select,-2,nil,2,3,4,nil,6,nil,8,9,10,11,12,13,14)) assert(t.n==3 and t[1] and t[2]==13 and t[3]==14)",
+                1,
+                RETURNED,
+                8192,
+            ),
+            (
+                "local t=table.pack(xpcall(assert,tostring,true,2,nil,4,5,6,7,8,9,10,11,12,13,nil)) assert(t.n==15 and t[1] and t[2] and t[14]==13)",
+                2,
+                RETURNED,
+                8192,
+            ),
+            (
+                "local t=table.pack(pcall(table.pack,nil,2,3,4,nil,6,nil,8,9,10,11,12,nil)) assert(t.n==2 and t[1] and t[2].n==13 and t[2][8]==8)",
+                1,
+                RETURNED,
+                0,
+            ),
+            (
+                "local t=table.pack(pcall(function()return assert(false,77,3,4,5,6,7,8,9,10,11,12,13)end)) assert(t.n==2 and not t[1] and t[2]==77)",
+                1,
+                RETURNED,
+                0,
+            ),
+            (
+                "local t=table.pack(xpcall(function()return assert(false,77,3,4,5,6,7,8,9,10,11,12,13)end,function(v)return v+1 end)) assert(t.n==2 and not t[1] and t[2]==78)",
+                1,
+                RETURNED,
+                0,
+            ),
+            (
+                "local function f()return true,nil,3,4,5,6,7,8,9,10,11,12,13 end local t=table.pack(assert(f())) assert(t.n==13 and t[1] and t[13]==13)",
+                2,
+                RETURNED,
+                0,
+            ),
+            (
+                'local function f() return "#",2,nil,4,5,6,7,8,9,10,11,12,nil end assert(select(f())==12)',
+                1,
+                RETURNED,
+                0,
+            ),
+            (
+                'local function f() return "#",nil,3,4,5,6,7,8,9,10,11,12,13 end assert(select(f())==12)',
+                1,
+                RETURNED,
+                0,
+            ),
+            (
+                "local function f() return 2,1,2,3,4,5,6,7,8,9,10,11,12,13 end local t=table.pack(select(f())) assert(t.n==12 and t[1]==2 and t[12]==13)",
+                1,
+                RETURNED,
+                8192,
+            ),
+            (
+                "local function f()return 13,14,nil end local t=table.pack(pcall(assert,true,2,3,4,5,6,7,8,9,10,11,12,f())) assert(t.n==16 and t[15]==14)",
+                2,
+                RETURNED,
+                8192,
+            ),
+            (
+                'local function f()return nil,"fail",3,4,5,6,7,8,9,10,11,12,13 end local ok,msg=pcall(assert,f()) assert(not ok and msg=="fail")',
+                1,
+                RETURNED,
+                0,
+            ),
+            (
+                "local function k()return 0 end local ok,msg=pcall(select,k(),1,2,3,4,5,6,7,8,9,10,11,12,13) assert(not ok)",
+                1,
+                RETURNED,
+                0,
+            ),
+            (
+                'local ok,msg=pcall(assert,false,nil,3,4,5,6,7,8,9,10,11,12,nil) assert(not ok and msg=="<no error object>")',
+                1,
+                RETURNED,
+                0,
+            ),
+            (
+                "local t=table.pack(pcall(assert,true,2,3,4,5,6,7,8,9,10,11,12,13)) assert(t.n==13)",
+                1,
+                FAILED,
+                8192,
+            ),
+            (
+                'local t=table.pack(pcall(select,"#",1,2,3,4,5,6,7,8,9,10,11,12,13)) assert(t[2]==12)',
+                0,
+                FAILED,
+                0,
+            ),
+            (
+                'local ok,msg=pcall(assert) assert(not ok and string.find(msg,"value expected"))',
+                1,
+                RETURNED,
+                0,
+            ),
+            (
+                'local ok,msg=pcall(assert,false) assert(not ok and msg=="assertion failed!")',
+                1,
+                RETURNED,
+                0,
+            ),
+            (
+                'local ok,msg=pcall(assert,false,nil) assert(not ok and msg=="<no error object>")',
+                1,
+                RETURNED,
+                0,
+            ),
+            (
+                'local ok,msg=pcall(function()assert(false)end) assert(not ok and string.find(msg,"assertion failed!"))',
+                1,
+                RETURNED,
+                0,
+            ),
+            (
+                'local ok,msg=xpcall(assert,function(e)return e.." actual" end,false,"failed") assert(not ok and msg=="failed actual")',
+                1,
+                RETURNED,
+                0,
+            ),
+            (
+                "local ok,msg=xpcall(assert,function(v)return 9 end,false,nil) assert(not ok and msg==9)",
+                1,
+                RETURNED,
+                0,
+            ),
+            (
+                "local ok,msg=coroutine.resume(coroutine.create(function() assert(false,34) end)) assert(not ok and msg==34)",
+                1,
+                RETURNED,
+                0,
+            ),
+            (
+                "local a=table.pack(xpcall(function()return 1,2,nil,4,5,6,7,8,9,10,11,nil end,error)) assert(a.n==13 and a[1] and a[2]==1 and a[12]==11 and a[13]==nil)",
+                1,
+                RETURNED,
+                8192,
+            ),
+            (
+                "local a=table.pack(xpcall(function()return 1,2,nil,4,5,6,7,8,9,10,11,nil,13 end,error)) assert(a.n==14 and a[1] and a[2]==1 and a[12]==11 and a[13]==nil and a[14]==13)",
+                1,
+                RETURNED,
+                8192,
+            ),
+            (
+                "local ok,msg=pcall(function()local a <close> = setmetatable({}, {__close=function() error(91) end}) assert(false,8) end) assert(not ok and msg==91)",
+                1,
+                RETURNED,
+                0,
+            ),
+            (
+                "local ok,msg=pcall(function() local a=function()assert(false,7)end a() end) assert(not ok and msg==7)",
+                1,
+                RETURNED,
+                0,
+            ),
+            (
+                'local s,t=pcall(function() return pcall(assert,false,"bad") end) assert(s and not t)',
+                1,
+                RETURNED,
+                0,
+            ),
+            ("local s,t=pcall(assert, nil, false) assert(not s and t==false)", 1, RETURNED, 0),
+            (
+                "local a=table.pack(pcall(select,-13,1,2,3,4,5,6,7,8,9,10,11,12,13)) assert(a.n==14 and a[1] and a[2]==1 and a[14]==13)",
+                1,
+                RETURNED,
+                8192,
+            ),
+            (
+                "local a=table.pack(pcall(select,-14,1,2,3,4,5,6,7,8,9,10,11,12,13)) assert(not a[1])",
+                1,
+                RETURNED,
+                0,
+            ),
+            (
+                "local a=table.pack(pcall(select,1279,1,2,3,4,5,6,7,8,9,10,11,12,13)) assert(a.n==1 and a[1])",
+                1,
+                RETURNED,
+                0,
+            ),
+            (
+                "local a=table.pack(pcall(select,string.char(35),1,2,3,4,5,6,7,8,9,10,11,12,13)) assert(a.n==2 and a[1] and a[2]==13)",
+                1,
+                RETURNED,
+                0,
+            ),
+            ("local ok,msg=pcall(assert,false,nil) assert(msg==nil)", 0, FAILED, 0),
+            ('local ok,msg=pcall(function()assert(false,"fail")end) assert(ok)', 0, FAILED, 0),
+        ],
+        1,
+    ):
+        check(f"protected-slices-{i}", src, count, status=status, fuel=fuel)
+
+    for i, (src, count, status, fuel) in enumerate(
+        [
+            ("global = 1; assert(global == 1)", 1, RETURNED, 0),
+            ("global = 2; assert(global * 3 == 6 and global < 3)", 1, RETURNED, 0),
+            ("local global = 9 assert(global == 9 and _G.global == nil)", 1, RETURNED, 0),
+            ("local t={global=8} assert(t.global==8 and t['global']==8)", 1, RETURNED, 0),
+            ("local global = {x=3} global.x = 2 assert(global.x==2)", 1, RETURNED, 0),
+            ("local function global(a) return a*2 end assert(global(3)==6)", 1, RETURNED, 0),
+            ("local function f(global) return global * 3 end assert(f(4)==12)", 1, RETURNED, 0),
+            ("function global(v) return v+2 end assert(global(0)==2)", 1, RETURNED, 0),
+            ("local s=0 local global=function(v) s=v end global(7) assert(s==7)", 1, RETURNED, 0),
+            ('assert(load("global = 1;return global")()==1)', 1, RETURNED, 0),
+            ('assert(load("local global=8;return global*2")()==16)', 1, RETURNED, 0),
+            ("local m,n=0,0 global,m=2,4 assert(m==4 and global==2)", 1, RETURNED, 0),
+            ("global *; x=3 assert(x==3)", 1, RETURNED, 0),
+            ("global global = 2; assert(global==2 and _G.global==2)", 1, RETURNED, 8192),
+            (
+                'local f,msg=load("global none; a2=2") assert(not f and string.find(msg,"variable \'a2\'"))',
+                1,
+                RETURNED,
+                0,
+            ),
+            (
+                'local f,msg=load("global none; function ABz() end") assert(not f and string.find(msg,"variable \'ABz\'"))',
+                1,
+                RETURNED,
+                0,
+            ),
+            (
+                'local f,msg=load("global <const> *; zz = 1") assert(not f and string.find(msg,"const variable \'zz\'"))',
+                1,
+                RETURNED,
+                0,
+            ),
+            (
+                'local f,msg=load("global none; local x=bcd") assert(not f and string.find(msg,"variable \'bcd\'"))',
+                1,
+                RETURNED,
+                0,
+            ),
+            (
+                'local f,msg=load("global v<close>") assert(not f and string.find(msg,"cannot be"))',
+                1,
+                RETURNED,
+                0,
+            ),
+            (
+                'local f,msg=load("global <close> *") assert(not f and string.find(msg,"cannot be"))',
+                1,
+                RETURNED,
+                0,
+            ),
+            ('local f=load("local global=4 return global") assert(f()==3)', 0, FAILED, 0),
+            (
+                'local f,msg=load("global none; xx=1") assert(not f and string.find(msg,"variable \'xy\'"))',
+                0,
+                FAILED,
+                0,
+            ),
+        ],
+        1,
+    ):
+        check(f"global-declaration-{i}", src, count, status=status, fuel=fuel)
+
+    for i, (src, count, status, fuel, stdout) in enumerate(
+        [
+            ('print("x",2,nil,true,false)', 0, RETURNED, 0, b"x\t2\tnil\ttrue\tfalse\n"),
+            ("print()", 0, RETURNED, 0, b"\n"),
+            ('print("a", "b", "c") print(10,20)', 0, RETURNED, 0, b"a\tb\tc\n10\t20\n"),
+            (
+                'local t=setmetatable({},{__tostring=function()return "T" end}) print(1,t,2)',
+                0,
+                RETURNED,
+                0,
+                b"1\tT\t2\n",
+            ),
+            ('assert(select("#",print("A",3))==0)', 1, RETURNED, 0, b"A\t3\n"),
+            ('assert(select("#",print("A"))==0)', 1, RETURNED, 0, b"A\n"),
+            ('assert(select("#",print())==0)', 1, RETURNED, 0, b"\n"),
+            (
+                'local seen="" local function f(s)seen=seen..s return s end print(f("1"),f("2"),f("3")) assert(seen=="123")',
+                1,
+                RETURNED,
+                0,
+                b"1\t2\t3\n",
+            ),
+            (
+                'local t=setmetatable({},{__tostring=function()error("bad")end}) local ok,e=pcall(print,3,t,4) assert(not ok and e=="bad")',
+                1,
+                RETURNED,
+                0,
+                b"3",
+            ),
+            (
+                'local t=setmetatable({},{__tostring=function()return "new"end}) print(t)',
+                0,
+                RETURNED,
+                0,
+                b"new\n",
+            ),
+            (
+                "print(1,2,3,4,5,6,7,8,9,10,11,12)",
+                0,
+                RETURNED,
+                0,
+                b"1\t2\t3\t4\t5\t6\t7\t8\t9\t10\t11\t12\n",
+            ),
+            ('print(1,"a\\0b",3,"\\n")', 0, RETURNED, 0, b"1\ta\x00b\t3\t\n\n"),
+            ('local function g()return "C",nil end print("A",g())', 0, RETURNED, 0, b"A\tC\tnil\n"),
+            ("local ok,msg = pcall(print,1,2) assert(ok and msg==nil)", 1, RETURNED, 0, b"1\t2\n"),
+            ("print(1,2) assert(false)", 0, FAILED, 0, b"1\t2\n"),
+            ("local a = {print(4,5)} assert(#a==1)", 0, FAILED, 0, b"4\t5\n"),
+        ],
+        1,
+    ):
+        check(f"printed-bytes-{i}", src, count, status=status, fuel=fuel, stdout=stdout)
+
+    for i, (src, count, status, fuel, stdout) in enumerate(
+        [
+            (
+                "print(1,2,3,4,5,6,7,8,9,10,11,12,13)",
+                0,
+                RETURNED,
+                8192,
+                b"1\t2\t3\t4\t5\t6\t7\t8\t9\t10\t11\t12\t13\n",
+            ),
+            (
+                'print("zero",nil,3,nil,5,nil,7,nil,9,nil,11,nil,13,nil)',
+                0,
+                RETURNED,
+                8192,
+                b"zero\tnil\t3\tnil\t5\tnil\t7\tnil\t9\tnil\t11\tnil\t13\tnil\n",
+            ),
+            (
+                "local function f()return 1,2,3,4,5,6,7,8,9,10,nil,12,13 end print(f())",
+                0,
+                RETURNED,
+                8192,
+                b"1\t2\t3\t4\t5\t6\t7\t8\t9\t10\tnil\t12\t13\n",
+            ),
+            (
+                'local function f()return 1,2,3,4,5,6,7,8,9,10,nil,12,13 end print("x",f())',
+                0,
+                RETURNED,
+                8192,
+                b"x\t1\t2\t3\t4\t5\t6\t7\t8\t9\t10\tnil\t12\t13\n",
+            ),
+            (
+                'local function f()return 1,2,3,4,5,6,7,8,9,10,nil,12,13 end assert(select("#",print(f()))==0)',
+                1,
+                RETURNED,
+                8192,
+                b"1\t2\t3\t4\t5\t6\t7\t8\t9\t10\tnil\t12\t13\n",
+            ),
+            (
+                "local function f()return true,2,3,4,5,6,7,8,9,10,nil,12,13 end local t=table.pack(xpcall(assert,tostring,true,f())) assert(t.n==15 and t[15]==13 and t[3])",
+                2,
+                RETURNED,
+                8192,
+                b"",
+            ),
+            (
+                'local function f()return true,2,3,4,5,6,7,8,9,10,nil,12,13 end local ok,msg=xpcall(assert,tostring,false,16,f()) assert(not ok and msg=="16")',
+                1,
+                RETURNED,
+                0,
+                b"",
+            ),
+            (
+                'local function f()return true,2,3,4,5,6,7,8,9,10,nil,12,13 end local ok,m=xpcall(select,error,"#",f()) assert(ok and m==13)',
+                1,
+                RETURNED,
+                0,
+                b"",
+            ),
+            (
+                "local function f()return true,2,3,4,5,6,7,8,9,10,nil,12,13 end local t=table.pack(xpcall(function(...)return ... end,tostring,99,nil,f())) assert(t.n==16 and t[2]==99 and not t[3] and t[16]==13)",
+                1,
+                RETURNED,
+                8192,
+                b"",
+            ),
+            (
+                "local function f()return true,2,3,4,5,6,7,8,9,10,nil,12,13 end local t=table.pack(xpcall(table.pack,tostring,1,2,3,4,f())) assert(t.n==2 and t[2].n==17 and t[2][17]==13)",
+                1,
+                RETURNED,
+                8192,
+                b"",
+            ),
+            (
+                "local function f()return true,2,3,4,5,6,7,8,9,10,nil,12,13 end local t=table.pack(xpcall(assert,tostring,true,f())) assert(t.n==14)",
+                1,
+                FAILED,
+                8192,
+                b"",
+            ),
+            (
+                'local function f()return 1,2,3,4,5,6,7,8,9,10,nil,12,13 end assert(select("#",print(f()))==1)',
+                0,
+                FAILED,
+                8192,
+                b"1\t2\t3\t4\t5\t6\t7\t8\t9\t10\tnil\t12\t13\n",
+            ),
+        ],
+        1,
+    ):
+        check(f"wide-output-{i}", src, count, status=status, fuel=fuel, stdout=stdout)
+
+    for i, (src, count, status, fuel, stdout) in enumerate(
+        [
+            (
+                'local t=setmetatable({},{__tostring=function()error("bad")end}) local ok,e=pcall(print,3,t,4,5,6,7,8,9,10,11,12,13,14) assert(not ok and e=="bad")',
+                1,
+                RETURNED,
+                8192,
+                b"3",
+            ),
+            (
+                "local t=setmetatable({},{__tostring=function()error(11)end}) local ok,e=pcall(print,1,2,3,4,5,6,7,8,9,10,11,12,t) assert(not ok and e==11)",
+                1,
+                RETURNED,
+                8192,
+                b"1\t2\t3\t4\t5\t6\t7\t8\t9\t10\t11\t12",
+            ),
+            (
+                'local v=setmetatable({},{__tostring=function() print(3,4) return "a" end}) print(1,v,2)',
+                0,
+                RETURNED,
+                0,
+                b"13\t4\n\ta\t2\n",
+            ),
+            (
+                'local t=setmetatable({},{__tostring=function()error(11)end}) local ok,e=pcall(print,t,2,3) assert(not ok and e==11) print("end")',
+                1,
+                RETURNED,
+                0,
+                b"end\n",
+            ),
+            (
+                "local t=setmetatable({},{__tostring=function()error(11)end}) local ok,e=pcall(print,1,2,t) assert(ok and e==11)",
+                0,
+                FAILED,
+                0,
+                b"1\t2",
+            ),
+        ],
+        1,
+    ):
+        check(f"print-error-{i}", src, count, status=status, fuel=fuel, stdout=stdout)
+
     for i, (src, count, status, fuel) in enumerate(
         [
             (

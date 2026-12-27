@@ -1087,7 +1087,7 @@ def lex(a):
         [*(SPELL[s] for s in LIBRARIES), *mutable, "require", SPELL["require"], "_G", *ENV_ACCESS],
     )
     change(mutable)
-    names = [*NAMES, *SPELL.values(), "_VERSION", "_G", "_ENV", "self", "n"]
+    names = [*NAMES, *SPELL.values(), "global", "_VERSION", "_G", "_ENV", "self", "n"]
     a.join(
         {("local", "function", n): "define" + n for n in names}
         | {("global", "function", n): "globalFunction" + n for n in names}
