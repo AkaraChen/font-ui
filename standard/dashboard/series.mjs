@@ -10,9 +10,8 @@ function extend(n, suffix) {
   return { ...n, letters: n.letters + suffix }
 }
 
-function indices(n, records, read, span) {
+function indices(n, records, span) {
   if (records.length > 128) throw Error('Relation capacity')
-  if (n.cap && (!Number.isInteger(+n.cap) || +n.cap < 0 || +n.cap > 127)) throw Error('Window capacity')
   const op = verb(n.selectBy)
   const input = records
     .map((r, i) => {
@@ -26,33 +25,59 @@ function indices(n, records, read, span) {
         if (width >= 4096) throw Error('Rank capacity')
         line += cp(0xf100 + (width >> 6), 0xf100 + (width & 63))
       }
-      if (n.channel) {
-        for (const c of read('\0'+n.channel))
-          line += cp(0xf180 + r.dataKey.charCodeAt(0), 0xef80 + c.charCodeAt(0))
-      }
-      if (n.cap) line += cp(0xf000 + records.length - 1 - i, 0xf080 + Number(n.cap))
       return line
     })
     .join('')
   return project(input)
 }
 
-export function prepare(model, view) {
-  function resolve(node, width, record, depth = 0) {
+// Serialized reads keep ports, dependencies and the single borrowed
+// Text in wire order. A layer/row can yield between two Lua calls.
+async function collect(items, invoke) {
+  const values = []
+  for (const item of items) values.push(await invoke(item))
+  return values
+}
+
+export function prepare(model, view, pause) {
+  async function resolve(node, width, record, depth = 0, subset) {
     if (!node.invoke) return node
-    return node.invoke(node.children.map(arg => {
-      if (arg.channel) return model.read('\0'+arg.channel) ?? ''
-      if (arg.source) return String(span(rows(arg.source, depth+1), arg.column))
-      if (arg.viewport === 'available') return String(width)
-      if (arg.viewport) return String(view[arg.viewport])
-      if (arg.column) return record.children[columns([arg.column])[0]].letters
-      if (arg.letters !== undefined) return arg.letters
-      throw Error('Missing component input')
-    }))
+    // A component may request another independent argument frame.
+    // Forward its bindings unchanged and only mount the final result.
+    const { invoke } = node
+    const seen = new Set()
+    for (;;) {
+      const args = await collect(node.children, async arg => {
+        if (arg.channel) return model.read('\0'+arg.channel) ?? ''
+        if (arg.source) {
+          // A second measurement is local to this invocation. The original
+          // relation is still needed by other views and future resizes.
+          const data = arg.source === subset?.port ? subset.items : await rows(arg.source, depth+1)
+          if (arg.dataKey) return data.map(r => r.dataKey).join('')
+          return String(span(data, arg.column))
+        }
+        if (arg.viewport === 'available') return String(width)
+        if (arg.viewport) return String(view[arg.viewport])
+        if (arg.column) return record.children[columns([arg.column])[0]].letters
+        if (arg.letters !== undefined) return arg.letters
+        throw Error('Missing component input')
+      })
+      await pause()
+      const id = JSON.stringify(args)
+      if (seen.has(id) || seen.size >= 128) throw Error('Circular component')
+      seen.add(id)
+      const request = node
+      node = invoke(args)
+      // Only replay the last request, including its original literals.
+      // Earlier layout decisions, such as the column count, stay fixed.
+      if (node.active === 'tracks' && request.children.some(arg => arg.source === node.item))
+        return { ...node, binding:{ ...request, invoke } }
+      if (node.active !== 'call') return node
+    }
   }
 
   const sources = new Map()
-  function rows(port, depth = 0) {
+  async function rows(port, depth = 0) {
     if (depth > 20) throw Error('Circular data port')
     const cached = sources.get(port)
     if (cached) {
@@ -60,19 +85,26 @@ export function prepare(model, view) {
       return cached.records
     }
     const start = model.reads.length
-    const records = model.get(port).flatMap(node => {
+    const groups = await collect(await model.get(port), async node => {
       if (node.active === 'each') {
-        return rows(node.source, depth+1).flatMap(row => {
-          const mapped = resolve(node, undefined, row, depth)
+        const rowsOut = await collect(await rows(node.source, depth+1), async row => {
+          const mapped = await resolve(node, undefined, row, depth)
           return mapped.children.map(c => c.inset === 'self' ? row : c)
         })
+        return rowsOut.flat()
       }
-      const n = resolve(node, undefined, undefined, depth)
+      const n = await resolve(node, undefined, undefined, depth)
       if (!n.source) return [n]
-      const data = rows(n.source, depth + 1)
+      const data = await rows(n.source, depth + 1)
+      if (n.active === 'refs') return n.children.flatMap(ref => {
+        const [start,end] = columns([ref.column, ref.high])
+        if (start < 0 || end < start || end >= data.length) throw Error('Invalid row range')
+        return data.slice(start,end+1)
+      })
       if (!n.selectBy) return data
-      return indices(n, data, model.read, span).map((i) => data[i])
+      return indices(n, data, span).map((i) => data[i])
     })
+    const records = groups.flat()
     sources.set(port, {records, reads:model.reads.slice(start)})
     return records
   }
@@ -87,39 +119,40 @@ export function prepare(model, view) {
       }
     return Math.round(advance(run))
   }
-  function label(n) {
-    const data = rows(n.source)
+  function label(n, data) {
     const width = span(data, n.column)
     const amount = n.divisor ? ratio(width, span(data, n.divisor), n.shift) : width
     const digits = Array.from(String(amount), (c) => cp(0xf200 + Number(c))).join('')
     return cp(...project(verb(n.summary) + digits))
   }
-  return function mount(node, parent, visible, width) {
-    if (visible) node = resolve(node, width, node.record || parent)
+  return async function mount(input, parent, visible, width, subset) {
+    const node = visible ? await resolve(input, width, input.record || parent, 0, subset) : input
     const record = node.record || parent
     const show = visible && model.enabled(node) &&
-      (!node.selectBy || indices(node, [record], model.read, span).length)
+      (!node.selectBy || indices(node, [record], span).length)
     const column = node.source && !node.axis ? 0 : node.column
     const [target, ink, data, dest, field] = layout(21, [show, !!node.slot, !!record, column,
       node.rowFill, node.ink, record?.ink, node.labelFrom, !!node.series, !!node.axis,
       !!node.summary, !!node.source], 5)
-    if (!target) return
+    if (!target) return null
     if (target === 1) return model.get(node.slot)
     if (target === 2) return record.children[ink]
     const template = !data && (node.template || (node.port && node))
     const n = { ...node, record, ink, template }
     if (!data) return n
-    if (n.inset) n.commands = model.get(n.inset).map(c => ({first:resolve(c), invoke:c.invoke}))
-    const templates = n.children, records = data === 2 ? [record] : rows(n.source)
+    if (n.inset) n.commands = await collect(await model.get(n.inset),
+      async c => ({first:await resolve(c), invoke:c.invoke}))
+    const templates = n.children, records = data === 2 ? [record] : await rows(n.source)
     const refs = layout(22, [templates.length, records.length, field], 32, 2048)
+    const samples = field === -3 && await rows(n.series)
     n.children = []
     n[['children', 'ticks', 'layers'][dest]] = tuples(refs, 2).map(([j,i]) => {
       const c = templates[j]
       if (field === -1) return { ...c, template:c, record:records[i] }
-      if (field === -2) return extend(c, label(n))
+      if (field === -2) return extend(c, label(n, records))
       if (field === -3) {
         n.extent = span(records, n.column)
-        return { ...c, spans:rows(n.series).map(r => span([r], c.column)) }
+        return { ...c, spans:samples.map(r => span([r], c.column)) }
       }
       return extend(c, records[i].children[field].letters)
     })
@@ -146,7 +179,7 @@ function* records(chunks) {
 // Port 26 supplies sliding references, including the end conditions.
 // Negative references index the second vector, starting at -1.
 export async function plot(output, n, x, y, pause) {
-  const { w, h, swatch, extent, curve, layers } = n
+  const { w, h, swatch, extent, layers } = n
   const k = layers.length
   const style = layers.flatMap(c => [c.swatch, c.stroke])
   const values = layers.map(c => c.spans)
@@ -154,34 +187,41 @@ export async function plot(output, n, x, y, pause) {
   const banks = tuples(palette, 3)
   const count = values[0].length
   const xs = layout(14, [width, count], count, 2048)
-  const spans = tuples(layout(26, [count, curve], 24), 8)
   const levels = []
-  const batch = Math.max(1, Math.floor(12/k))
+  const batch = +n.cap
+  if (!Number.isSafeInteger(batch) || batch < 1 || batch*k > 12) throw Error('Invalid batch')
   for (let i=0; i<count; i+=batch) {
     const rows = xs.slice(i, i+batch)
     const input = rows.flatMap((_,j) => values.map(v => v[i+j]))
     levels.push(...tuples(layout(15, [h, extent, -k, rows.length, ...input], input.length, 2048), k))
     await pause()
   }
-  const paths = []
+  const paths = new Map()
   for (const command of records(n.commands)) {
     await pause()
-    const {column, py, px, high} = command
-    const j = +column, dy = +py, ink = +px, size = +high
-    if (![j,dy,ink,size].every(Number.isSafeInteger) || j >= k) throw Error('Invalid layer record')
-    if (j < 0) output.plane(j, x, y+dy, width, size, swatch)
-    else {
-      if (!paths[j]) {
-        const points = paths[j] = []
-        for (const [length,mode,...refs] of spans) {
-          for (let i=0; i<length; i++) {
-            const args = refs.map(r => r < 0 ? levels[i + ~r][j] : xs[i+r])
-            points.push(...unfold(16, [...args,mode], 7, 3))
-            await pause()
-          }
+    const j = +command.column
+    if (!Number.isInteger(j) || j >= k) throw Error('Invalid layer record')
+    if (command.active === 'trace') {
+      if (j < 0 || command.item === undefined) throw Error('Invalid path source')
+      const points = []
+      const spans = layout(26, [count, command.curve], 24)
+      for (const [length,mode,...refs] of tuples(spans, 8)) {
+        for (let i=0; i<length; i++) {
+          const args = refs.map(r => r < 0 ? levels[i + ~r][j] : xs[i+r])
+          points.push(...unfold(16, [...args,mode], 7, 3))
+          await pause()
         }
       }
-      output.path(x, y+dy, paths[j], banks[j][ink], banks[j][size])
+      paths.set(command.item, points)
+      continue
+    }
+    const dy = +command.py, ink = +command.px, size = +command.high
+    if (![dy,ink,size].every(Number.isSafeInteger)) throw Error('Invalid layer record')
+    if (j < 0) output.plane(j, x, y+dy, width, size, swatch)
+    else {
+      const path = paths.get(command.item ?? command.column)
+      if (!path) throw Error('Missing path')
+      output.path(x, y+dy, path, banks[j][ink], banks[j][size])
     }
   }
 }

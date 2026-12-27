@@ -1,4 +1,5 @@
 import { instrument, audit, legacyToggle, fonts, controls } from './standard-dashboard-audit.mjs'
+import { decode } from '../standard/decode.mjs'
 import { recovery } from './standard-dashboard-recovery.mjs'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
@@ -360,6 +361,19 @@ async function exercise(width, dpr) {
     has(frame, i + 1 + ' of 10 selected')
     assert.ok(find(frame, k).label.endsWith(', checked'))
   }
+  // The ninth single check exhausted a shared-language font when the
+  // Lua component emitted a separate Row for every adjacent index.
+  // Inspect the actual frame, including a reverse-ordered selection.
+  const ranges = await page.evaluate(() => self.probes.filter(
+    q => q.args?.[0] === 'cieadbghjk' && ['jhgbdaeic','kjhgbdaeic'].includes(q.args[1])
+  ))
+  for (const n of [9,10]) {
+    const probe = ranges.find(q => q.args[1].length === n)
+    assert.equal(probe?.source, modules.get('docs/sources'))
+    assert.equal(probe.marks.at(-1), 0)
+    const refs = decode(probe.marks, (node, id, value) => node[id] = value, true)
+    assert.deepEqual(refs.children.map(r => [r[32],r[5]]), [['1',String(n)]])
+  }
   await tap('u')
   has(frame, '0 of 10 selected')
   if (!mobile) {
@@ -467,13 +481,21 @@ async function exercise(width, dpr) {
     const advances = JSON.parse(readFileSync(dir + 'advances.json'))
     // The renderer must no longer fetch interpolation coefficients.
     // Probe the legacy paged port explicitly to retain the transport test.
-    const ports = await page.evaluate(async () => {
+    // These operations are now emitted as row references by Lua.
+    // Keep the original browser-vs-ot assertions on their retired ports
+    // and prove that the real application didn't invoke them.
+    const retired = ['tail90','tail30','tail7','selection'].map(name => expected[name].input)
+    const ports = await page.evaluate(async retired => {
       const keys = [...queries.keys()]
       if (keys.some(key => key.startsWith('\ue800\uf302'))) throw Error('Legacy profile requested')
       const url = performance.getEntriesByType('resource').find(e => e.name.includes('/port.mjs?')).name
       const { measure, node } = await import(url)
       const frame = node.data
       try {
+        for (const input of retired) {
+          if (keys.includes(input)) throw Error('Legacy selector requested')
+          measure(input, 130)
+        }
         for (let j = 0; j < 64; j++) {
           const s = '\ue800\uf302' + String.fromCharCode(0xf380 + j) + '\ue801' + '\ue813'.repeat(256)
           if (measure(s, 66).length < 64) break
@@ -482,7 +504,7 @@ async function exercise(width, dpr) {
         node.data = frame
       }
       return [...new Set(keys.map(k => k.codePointAt(0) - 0xf9100).filter(i => i > 0))]
-    })
+    }, retired)
     for (let i = 1; i <= 27; i++) assert.ok(ports.includes(i), 'missing layout port ' + i)
     const data = await page.evaluate(() => ({
       queries: Object.fromEntries(queries),

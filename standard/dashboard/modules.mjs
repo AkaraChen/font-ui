@@ -27,10 +27,14 @@ function legacy(n, prior) {
     label:save ? value : undefined }
 }
 
-export async function load(bundle, pause) {
+export async function load(bundle, pause, previous) {
   const handlers = new Map(), initial = new Map(), slots = new Map()
   const fragments = new WeakMap()
   const records = bundle.split('\x1e'), ids = new Set()
+  // Only immutable initial frame bytes survive a source replacement.
+  // Decode into fresh nodes, handlers and caches even on a hit. A failed
+  // load cannot publish any of its newly read records.
+  const inputs = new Map()
   let root
   for (const [done, record] of records.entries()) {
     const [id, source] = record.includes('\x1f') ? record.split('\x1f') : ['main', record]
@@ -49,7 +53,9 @@ export async function load(bundle, pause) {
     let n
     try {
       const notify = pause && (bytes => pause(done, records.length, bytes))
-      n = shape('', await readSource(source, notify))
+      const bytes = previous?.inputs.get(source) ?? await readSource(source, notify)
+      n = shape('', bytes)
+      inputs.set(source, Object.freeze(bytes))
     } catch (e) {
       throw Error(id + ' · ' + e.message, { cause: e })
     }
@@ -82,7 +88,7 @@ export async function load(bundle, pause) {
     return next.set(name, snapshot ? n : legacy(n, prior))
   }
 
-  function project(state) {
+  function project(state, yieldInput) {
     const values = new Map(), route = [], reads = []
     for (const [name,n] of state) {
       if (!name) continue
@@ -99,20 +105,23 @@ export async function load(bundle, pause) {
     }
     const binding = (n, bind) =>
       layout(20, [!!n.visible, read(n.visible), read(n.hidden), read(bind)], 2)
-    function get(port) {
+    async function get(port) {
       if (!slots.has(port)) throw Error('Unknown port ' + port)
-      return slots.get(port).flatMap(({node, resolve, bind, shape}) => {
+      const results = []
+      for (const {node, resolve, bind, shape} of slots.get(port)) {
         const [show, event] = binding(node, bind)
-        if (!show) return []
+        if (!show) continue
+        if (event) await yieldInput?.()
         const item = event ? resolve(String.fromCharCode(event)) : node
         if (item.active === 'call' || item.active === 'each') item.invoke = shape
-        return item
-      })
+        results.push(item)
+      }
+      return results
     }
     const tree = root(state.get(''))
     return { root:tree, line:tree.active === 'wrap' && root,
       get, enabled:n => binding(n)[0], values, read, reads, fragments,
       route:route.join('|') }
   }
-  return { initial, step, project }
+  return { initial, step, project, inputs }
 }

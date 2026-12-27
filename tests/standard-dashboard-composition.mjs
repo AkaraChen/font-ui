@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { chromium } from 'playwright'
-import { audit, instrument, fonts } from './standard-dashboard-audit.mjs'
+import { audit, instrument, fonts, extra, handler } from './standard-dashboard-audit.mjs'
 import { dashboardSite } from './standard-dashboard-site.mjs'
 
 const dir = 'test-results/standard-dashboard/'
@@ -59,17 +59,6 @@ try {
   await shot('queued')
   const rows = readFileSync('dist/standard-dashboard/app.txt','utf8').split('\x1e')
   const card = key => rows.find(r => r.startsWith('cards/'+key+'+'))
-  const extra = `new\x1flocal caption = "Incoming"
-Action("Y", function() caption = "Archived" end)
-return function()
-  return Column { port="cards", bind="extraZ", onClick="Z", padding=12, fill="shade",
-    Row { gap=9, Text(caption,"title"), Text("48","large") },
-    Column { below="720", Text("Compact") },
-    Column { above="720", Text("Expanded") } }
-end`
-  const handler = `switch\x1flocal id = ""
-Action("Z", function() id = "Z" end)
-return function() return Row { channel="extra", listen="Z", toggle=id } end`
   const program = [...rows,extra,handler].join('\x1e')
   await paste(program)
   const five = await wait(6)

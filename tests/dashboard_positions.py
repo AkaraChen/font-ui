@@ -16,11 +16,19 @@ def display_address(family, u, v):
     return family * 256 + u
 
 
-def positions(font, display, shaped):
+def positions(font, display, shaped, *, spacing=False):
+    cursor = 0
     block = frac = col = row = 0
     for g, p in shaped:
-        assert g.codepoint and not p.x_advance and not p.y_advance
+        assert g.codepoint and not p.y_advance
         value = ord(display[g.cluster])
+        if spacing and 0xEA00 < value < 0xEE00:
+            assert g.codepoint == font.get_nominal_glyph(value)
+            assert not p.x_offset and not p.y_offset
+            assert p.x_advance == (value - 0xEA00) * 16
+            cursor += p.x_advance
+            continue
+        assert not p.x_advance
         if value == 0x2060:  # Zero-width shaping boundary around a movable range
             assert g.codepoint == font.get_nominal_glyph(32) and not p.x_offset and not p.y_offset
         elif 0xF800 <= value < 0xF900:
@@ -37,11 +45,13 @@ def positions(font, display, shaped):
             y = (58 - block // 8 * 1024 - row - (value - 0xF600)) * 16 - frac // 16 * 4
         else:
             assert (p.x_offset, p.y_offset) == (x, y)
+            if spacing:
+                assert abs(x) <= 8  # Only the residual half pixel can depend on offsets.
             if value >= 0x100000:
                 a, b = map(ord, display[g.cluster + 1 : g.cluster + 3])
                 assert 0xEA00 <= a < 0xEE00 and 0xEA00 <= b < 0xEE00
                 assert g.codepoint != font.get_nominal_glyph(value)
                 value = display_address(value - 0x100000, a - 0xEA00, b - 0xEA00)
             assert g.codepoint == font.get_nominal_glyph(value)
-            yield g, value, x / 16, 50 - y / 16
+            yield g, value, (cursor + x) / 16, 50 - y / 16
             block = frac = col = row = 0
