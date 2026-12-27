@@ -210,7 +210,7 @@ node tests/standard-dashboard-profile.mjs
 
 - [滚动测试](../tests/standard-dashboard-scroll.mjs)使用 1450×838、DPR 2，断网后以滚轮和触摸连续往返。对 Chrome 实际合成的 PNG 逐帧比较左栏像素，检查正文确实在移动。另测菜单与复选框拖出取消、控件内轻微移动、按住时滚动、触摸命中、Tab 焦点、切页返回、矮窗口、窄屏和缩放。`scroll/scroll.json` 记录每帧时间、滚动量、侧栏哈希及操作结果。设置 `SAVE_FILM=1` 可保存全部合成帧。
 - 改变视口会触发整页重新排版。`scroll/scroll.json` 的 `resizes` 记录每次变更后的累计读数和提交时间。累计值包括实际读到的 Lua 记录次数、不同排版请求数和不同测宽串数。连续 10 秒没有新增读数或提交即失败，单次等待上限 60 秒。提交后核对实际布局宽度和前两行的选择状态。点击、按键和缩放仍须在 10 秒内提交。
-- [重排中的输入](../tests/standard-dashboard-resize-input.mjs)使用带原生滚动条的 Chromium、1440×820 和 DPR 1。断网选七天和前两行，进入 Analytics、Team 并两次返回。分别切到 1370 和 1315 宽，在重排让出期间按下 Analytics，再按 Tab。检查可信事件与三次提交的顺序，随后覆盖跨帧移动、拖出、空隙、消失、滚动、换源和测量故障恢复。唯一故障注入是让一次 Range 读取抛错，不提供替代宽度。`resize-input/input.json` 和同目录原图可对照按下时的命中、提交后的代次与焦点。
+- [重排中的输入](../tests/standard-dashboard-resize-input.mjs)使用带原生滚动条的 Chromium、1440×820 和 DPR 1。断网选七天和前两行，进入 Analytics、Team 并两次返回。分别切到 1370 和 1315 宽，在重排让出期间按下 Analytics，再按 Tab。检查可信事件与三次提交的顺序，随后覆盖跨帧移动、拖出、空隙、消失、滚动、换源和测量故障恢复。拖出与空隙用例在同一 CDP 会话内按序发出鼠标事件，两次按下之间不等待渲染进程逐条应答。两次按下都必须命中旧帧，第二次按下处必须是空隙。新帧中同一位置为 A，松开时不得激活它，后续 Tab 应聚焦到 8。等待指定焦点超时也保存事件和提交帧。唯一故障注入是让一次 Range 读取抛错，不提供替代宽度。`resize-input/input.json` 和同目录原图可对照按下时的命中、提交后的代次与焦点。
 - `browser.json` 记录 Chromium 版本、响应哈希、CDP 实际字体、输入点、状态、截图文件名和两次动画帧后的延迟。`recovery.json` 包含重排、滚动、切页时的错误粘贴和有效宽 305 px 的实测。
 - `initial.json` 和 `native.json` 保存原文、控制码、探测格数、预算字符数、回读结果与中间记录。`display.txt` 是初次呈交的完整文字。`operations.json`、`glyphs.json` 和 `advances.json` 是独立排版与删除 GSUB 对照。`replay.json`、`clusters.json`、`placements.json` 保存复算结果。
 - `boundaries.json` 复现混用脚本、长表和分页的差别。`controls.json` 记录关字体、去 GSUB、去 GPOS、去 COLR 时的首格宽度与实际字体。去 GSUB 后最终三字符记录不能合字，也不能执行新输入。去 GPOS 后首格仍可读，加权和二维定位失效。

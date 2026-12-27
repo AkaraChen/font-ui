@@ -106,11 +106,17 @@ async function navigation(name, width, press) {
 }
 async function barrier(name, n, key) {
   await page.keyboard.press('Tab')
-  await page.waitForFunction(
-    ({ n, key }) => seen.slice(n).some((f) => f.focus === key || f.error),
-    { n, key },
-    { timeout: 120000 }
-  )
+  try {
+    await page.waitForFunction(
+      ({ n, key }) => seen.slice(n).some((f) => f.focus === key || f.error),
+      { n, key },
+      { timeout: 120000 }
+    )
+  } catch (error) {
+    // Keep the actual press and focus sequence even on a missed barrier.
+    await record(name, n)
+    throw error
+  }
   const result = await record(name, n)
   assert.ok(result.inputs.every((e) => e.trusted))
   assert.ok(result.commits.every((c) => !c.error))
@@ -145,17 +151,32 @@ async function pressAcrossResize() {
   await home()
 }
 async function cancelAndGap() {
+  const mouse = await page.context().newCDPSession(page)
+  const dispatch = (type, x, y, buttons) =>
+    mouse.send('Input.dispatchMouseEvent', {
+      type, x, y, buttons,
+      button: type === 'mouseMoved' ? 'none' : 'left',
+      clickCount: type === 'mouseMoved' ? 0 : 1
+    })
   const n = await busy(1301)
-  await page.mouse.move(124, 200)
-  await page.mouse.down()
-  await page.mouse.move(124, 282)
-  await page.mouse.up()
+  // Send in order on one channel without waiting for six round trips
+  // through the renderer. Both presses must land on the old frame.
+  await Promise.all([
+    dispatch('mouseMoved', 124, 200, 0),
+    dispatch('mousePressed', 124, 200, 1),
+    dispatch('mouseMoved', 124, 282, 1),
+    dispatch('mouseReleased', 124, 282, 0),
+    dispatch('mouseMoved', 551, 140, 0),
+    dispatch('mousePressed', 551, 140, 1)
+  ])
   // The gutter between A and B becomes part of A before release.
-  await page.mouse.move(551, 140)
-  await page.mouse.down()
   await page.waitForFunction((n) => seen.length > n, n)
-  await page.mouse.up()
+  await dispatch('mouseReleased', 551, 140, 0)
+  await mouse.detach()
   const { inputs, commits } = await barrier('cancel-gap', n, '8')
+  assert.deepEqual(inputs.map(e => e.type), [
+    'pointerdown', 'pointerup', 'click', 'pointerdown', 'pointerup', 'click', 'keydown'
+  ])
   const downs = inputs.filter((e) => e.type === 'pointerdown')
   assert.equal(downs.length, 2)
   assert.ok(downs.every((e) => e.busy && e.n === n))
