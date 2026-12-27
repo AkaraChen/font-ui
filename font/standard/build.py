@@ -9,12 +9,12 @@ from fontTools.fontBuilder import FontBuilder
 from fontTools.pens.ttGlyphPen import TTGlyphPen
 from lex import lex
 from machine import Machine
-from ot import Assembler
+from packing import PackedAssembler
 from runtime import runtime
 
 
 def build():
-    a = Assembler()
+    a = PackedAssembler()
     a.gid(".notdef")
     lex(a)
     m = Machine(a)

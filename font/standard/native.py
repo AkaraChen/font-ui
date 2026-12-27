@@ -28,6 +28,9 @@ def native(a, out, add):
     a.context(
         [(["cell"], [(0, a.change({"cell": "activeCell"})), (0, copy)])], repeat=1
     )
+    from lex import KEYS
+    for value in [0, *map(ord, KEYS)]:
+        a.cmap[0xF9200 + value] = add("hit." + str(value))
     positioning(a, add)
 
 
@@ -222,9 +225,10 @@ def tiles(a, out, add, cells, ui, colors):
             )
     a.context(requests, repeat=1)
     for i in range(WASH):
-        for k in (1, 4):
-            put(0xF6200 + 16 * i + k, 0xE920 + i, ui.tile(1 << k, BAND))
         # Translucent pieces must meet without overlapping. The compositor
         # can pick a width close to a whole number of device pixels.
         for width in range(1, 64):
             put(0xFE000 + 64 * i + width, 0xE920 + i, ui.tile(width, BAND))
+        # The old dyadic addresses denote exactly the same glyphs.
+        for k in (1, 4):
+            a.cmap[0xF6200 + 16 * i + k] = a.cmap[0xFE000 + 64 * i + (1 << k)]

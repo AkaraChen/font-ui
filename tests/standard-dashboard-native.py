@@ -6,6 +6,7 @@ from pathlib import Path
 import uharfbuzz as hb
 
 from standard import FONT, sha
+from dashboard_positions import positions
 
 dest = Path("test-results/standard-dashboard")
 actual = json.loads((dest / "native.json").read_text())
@@ -68,31 +69,10 @@ summary["advances"] = len(actual["advances"])
 
 # All visible glyphs must be placed by GPOS at the marked coordinates.
 display = (dest / "display.txt").read_text()
-placed = []
-block = frac = col = row = 0
-for g, p in run(display):
-    assert g.codepoint and not p.x_advance and not p.y_advance
-    value = ord(display[g.cluster])
-    if value == 0x2060:  # Zero-width shaping boundary around a movable range
-        assert g.codepoint == font.get_nominal_glyph(32) and not p.x_offset and not p.y_offset
-    elif 0xF800 <= value < 0xF900:
-        block = value - 0xF800
-    elif 0xF340 <= value < 0xF380:
-        frac = value - 0xF340
-    elif 0xF440 <= value < 0xF460:
-        col = 32 * (value - 0xF440)
-    elif 0xF640 <= value < 0xF660:
-        row = 32 * (value - 0xF640)
-    elif 0xF400 <= value < 0xF600:
-        x = (block % 8 * 1024 + col + value - 0xF400 - 8) * 16 + frac % 16
-    elif 0xF600 <= value < 0xF800:
-        y = (58 - block // 8 * 1024 - row - (value - 0xF600)) * 16 - frac // 16 * 4
-    else:
-        assert (p.x_offset, p.y_offset) == (x, y)
-        placed.append(
-            [g.cluster, font.glyph_to_string(g.codepoint), x / 16, 50 - y / 16]
-        )
-        block = frac = col = row = 0
+placed = [
+    [g.cluster, font.glyph_to_string(g.codepoint), x, y]
+    for g, _, x, y in positions(font, display, run(display))
+]
 assert len(placed) > 1000
 control = hb.Font(hb.Face((dest / "no-GPOS.ttf").read_bytes()))
 assert all(not p.x_offset and not p.y_offset for _, p in run(display, control))
