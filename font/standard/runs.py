@@ -40,25 +40,16 @@ def runs(m, register, promote):
     r(["runHead", PTR, U, STRING, U, PTR], ["read", 2, "tryRun", 2, 3, 4, 5, 6])
     # When reading the old head, retain the pointer for reuse or for
     # linking a divergent entry. No value equality metamethod is invoked.
+    # grow already checked that the key equals the new length. Keep
+    # that length on the stack, so only copies of the head pointer
+    # cross the bus before the table record is replaced.
     for s in STRING:
         r(
             ["tryRun", s, U, "uniform", PTR, U, s, U, PTR],
-            [
-                "replace",
-                "?",
-                2,
-                (5, ptr),
-                (5, ptr),
-                6,
-                (6, pos),
-                "uniform",
-                "record",
-                "?2",
-                9,
-                "?3",
-            ],
-            after=[*get, promote("?2"), *get, promote("?3"), *read_pos],
+            ["replace", "?", 2, (5, ptr), (5, ptr), 6, "uniform", "runLength", "?2", 8, 9],
+            after=[*get, promote("?2"), *get],
         )
+    r(["runLength", PTR, U, PTR], ["replace", "?", "table", 2, 3, (4, ptr)], after=get)
     r(["tryRun", DATA, DATA, DATA, PTR, U, STRING, U, PTR], [(5, previous), "addEntry", 6, 7, 8, 9])
     # Full dense joins can keep a single unit. A slice or nonuniform
     # sequence still uses normal numeric indexing.
