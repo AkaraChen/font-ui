@@ -60,7 +60,8 @@ try {
     window.inputs = []
     window.done = []
     window.busy = []
-    addEventListener('pointerdown', e => inputs.push({trusted:e.isTrusted, stamp:e.timeStamp, x:e.clientX, y:e.clientY}))
+    addEventListener('pointerdown', e => inputs.push({trusted:e.isTrusted, stamp:e.timeStamp, x:e.clientX, y:e.clientY,
+      commits:done.length, busy:document.querySelector('main').hasAttribute('aria-busy')}))
     addEventListener('presentation', ({detail:d}) => {
       if (!d.pending && !d.repositioned) done.push({at:performance.now(),length:d.length,error:d.error})
     })
@@ -95,7 +96,7 @@ try {
     await page.mouse.click(x,y)
   }
   const refs = [ref]
-  const actions = 'ABciciABABAt'
+  const actions = 'ABciciABABAtwci'
   let n=await page.evaluate(() => seen.length)
   const initial = n-1
   for (const key of 'ABciciAB') {
@@ -108,14 +109,25 @@ try {
   await wait(n+=3)
   await settle()
   await click('t')
-  await wait(++n)
+  await page.waitForFunction(()=>document.querySelector('main').hasAttribute('aria-busy'))
+  for (const key of 'wci') await click(key)
+  await wait(n+=4)
   await settle()
-  refs.push(refs[1], refs[2], refs[7], await page.screenshot({path:dir+'/end.png'}))
-  await settle()
+  const end = await page.screenshot({path:dir+'/end.png'})
   await cdp.send('Page.stopScreencast')
   await Promise.all(acks)
   Object.assign(log, await page.evaluate(() => ({inputs,busy,done,
     states:seen.map(f => ({labels:f.targets.map(t=>t.label),text:f.runs.map(r=>r.text).join('')}))})))
+  // Obtain independent full-frame references by walking the last three
+  // transitions backwards, one trusted click and settled capture at a time.
+  const back = []
+  for (const key of 'ict') {
+    await click(key)
+    await wait(n+back.length+1)
+    await settle()
+    back.unshift(await page.screenshot({path:dir+'/ref-'+(14-back.length)+'.png'}))
+  }
+  refs.push(refs[1], refs[2], refs[7], ...back, end)
   log.audit = await audit(page)
   frames.sort((a,b) => a.at-b.at)
   for(const [i,f] of frames.entries()) {
@@ -127,7 +139,8 @@ try {
   assert.deepEqual(log.requests,[])
   assert.deepEqual(log.errors,[])
   assert.ok(log.inputs.every(e=>e.trusted))
-  assert.equal(log.inputs.length,12)
+  assert.equal(log.inputs.length,actions.length)
+  assert.ok(log.inputs[12].busy && log.inputs[12].commits===log.inputs[11].commits)
   assert.ok(log.initial.dark>500)
   assert.ok(log.frames.every(f=>f.rail===log.initial.rail),'Static rail changed')
   assert.equal(log.states.length,n)
@@ -142,7 +155,7 @@ try {
     assert.ok(text.includes((+c + +i)+' of 10 selected'))
     assert.ok(labels.includes('Cover page, '+(c?'checked':'unchecked')))
     assert.ok(labels.includes('Table of contents, '+(i?'checked':'unchecked')))
-    assert.ok(text.includes(key==='t'?'8,192':'25,210'))
+    assert.ok(text.includes(key==='t'?'8,192':j>=12?'2,025':'25,210'))
   }
   const hashes=refs.map(r=>inspect(r).hash)
   assert.equal(hashes[0],hashes[8])
@@ -172,7 +185,7 @@ try {
     }
   }
   assert.equal(step,actions.length,'Missing intermediate presentation')
-  assert.ok(log.steps.at(-1).indicator, 'Long input had no visible feedback')
+  assert.ok(log.steps[11].indicator, 'Long input had no visible feedback')
 } finally {
   writeFileSync(dir+'/film.json',JSON.stringify(log,null,2))
   await browser.close()

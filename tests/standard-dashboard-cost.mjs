@@ -24,6 +24,18 @@ try {
         })
       })
       const responses = []
+      // The shared language face can exceed Playwright's default
+      // per-response inspector cache. Count the original binary once.
+      const session = await page.context().newCDPSession(page)
+      let fontId
+      if (!j) {
+        await session.send('Network.enable', {
+          maxResourceBufferSize: 64*1024*1024, maxTotalBufferSize: 96*1024*1024
+        })
+        session.on('Network.responseReceived', ({response,requestId}) => {
+          if (new URL(response.url).pathname.endsWith('/Standard.ttf')) fontId=requestId
+        })
+      }
       page.on('response', (r) => responses.push(r))
       await page.goto(url)
       await page.waitForFunction(() => events.length || document.querySelector('.retry'), null, {
@@ -34,9 +46,14 @@ try {
         for (const r of responses) {
           const type = r.request().resourceType()
           const name = new URL(r.url()).pathname.split('/').pop()
-          const body = await r.body()
-          if (name === 'Standard.ttf') report.font = body.length
+          if (name === 'Standard.ttf') {
+            const result = await session.send('Network.getResponseBody',{requestId:fontId})
+            assert.ok(result.base64Encoded)
+            report.font = Buffer.byteLength(result.body, 'base64')
+            continue
+          }
           if (!['document', 'script'].includes(type)) continue
+          const body = await r.body()
           const code =
             type === 'script'
               ? body.toString()

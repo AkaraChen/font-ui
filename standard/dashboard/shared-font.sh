@@ -3,7 +3,7 @@
 # from an immutable commit. Never read or change another checkout.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
-language=eaa51f9b216e47265cbc2bcb72cabe20bf1489c6
+language=03faaa73ebfe6835069ea6b5ba63d1661b161d0d
 if ! git cat-file -e "$language^{commit}" 2>/dev/null; then
   git fetch --no-tags --depth=1 origin "$language"
 fi

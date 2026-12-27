@@ -2,7 +2,7 @@
 
 ## 打开与操作
 
-在仓库根目录执行以下命令。验证环境为 Linux、Python 3.13、Node 24 和 Chromium。构建先运行[标准字体与计数器的原构建](../standard/build.sh)，再将同一份 TTF 复制给 Dashboard。
+在仓库根目录执行以下命令。验证环境为 Linux、Python 3.13、Node 24 和 Chromium。[隔离构建](../standard/dashboard/shared-font.sh)从 Git 只读导出语言版本 `03faaa73ebfe6835069ea6b5ba63d1661b161d0d` 的 font/standard，核对四个显示文件的原始对象哈希，再覆盖本分支的 compositor、layout、native 和 typeset。缺少对象时会从 origin 获取这个提交。字体构建不读应用。Dashboard 与计数器使用同一份 dist/standard/Standard.ttf。单独运行 standard/build.sh 会切回当前分支自带的语言版本，不能代替这次组合构建。
 
 ```sh
 python3 -m pip install -r requirements.txt
@@ -25,18 +25,37 @@ HTML 自带一个可读的文本节点。网络请求开始前就能显示状态
 
 ## 修改应用
 
-[模块清单](../standard/dashboard/lua/modules.txt)的每一行列出一个 Lua chunk 按顺序使用的源文件。路径相对清单，省略 `.lua`。构建只在相邻文件之间添加换行。发布的 `app.txt` 以 ASCII RS 分隔记录、US 分隔名称和多行原文。首个模块返回入口函数，其余模块导出显示片段或事件处理器。单独粘贴[计数器](../standard/app.lua)时无需记录头。
+[模块清单](../standard/dashboard/lua/modules.txt)的每一行列出一个 Lua chunk 按顺序使用的源文件。可选的 `名:` 前缀只指定传输标识。路径相对清单，省略 `.lua`。构建只在相邻文件之间添加换行。发布的 `app.txt` 以 ASCII RS 分隔记录、US 分隔名称和多行原文。首个模块返回入口函数，其余模块导出显示片段或事件处理器。单独粘贴[计数器](../standard/app.lua)时无需记录头。
 
 修改 [a_data.lua](../standard/dashboard/lua/cards/a_data.lua) 的金额、[samples16.lua](../standard/dashboard/lua/graph/samples16.lua) 的最后一个访问值，或把清单中前两张卡的整行交换。要改变回调，可以在 [range.lua](../standard/dashboard/lua/events/range.lua) 中把 w 的赋值改成 t。先完成一次正常构建，此后只改应用可运行 `SKIP_FONT=1 bash standard/dashboard/build.sh`，刷新或复制完整 `app.txt` 后粘贴。保持 RS、US 不变。更改字体规则需重新完整构建。
 
-添加一页时可参考 [More](../standard/dashboard/lua/pages/more.lua)。用新的单字符页号注册一个 `port="pages"` 的流，以 `visible="pageX"` 订阅页号 X。按 [导航链接](../standard/dashboard/lua/nav/link.lua) 添加与之配对的标题和菜单，选用未占用的事件键，在 [Router](../standard/dashboard/lua/events/router.lua) 的调用模块中注册映射并更新 listen。把这些模块加入清单。单个模块若已接近容量上限，允许同一频道使用多个不重叠的键集。
+### 练习一次离线扩展
+
+[Review 示例](../standard/dashboard/examples/review/page.lua)将已选文档绑定到新页面。编辑 [清单](../standard/dashboard/lua/modules.txt)，将 `events/router events/back` 一行替换成以下四行。这里改了返回行为，保留其余所有路由。
+
+```text
+review/back: ../examples/review/back
+review/open: events/router ../examples/review/open
+review/link: ../examples/review/link nav/link
+review/page: framework/view ../examples/review/page
+```
+
+重新打包后将 app.txt 粘贴到已断网的原页。打开文档库，勾选前两行，返回首页，再依次点击 Analytics、Review。Review 显示余量 7 和 20 of 27。点 Back 直接回到首页。取消第一行，再打开 Review 应为 3 和 12 of 15。[浏览器回归](../tests/standard-dashboard-layout.mjs)把同样的源码放在末尾，还把图表改为 13 天、三条参考线、割线、反向描边和向上取整。Dec 19 到 Dec 31 合计 6,275，均值上取整为 483。原页的分析、团队和两次返回仍逐级退栈。
+
+### 可复用的 Lua 接口
+
+- [View](../standard/dashboard/lua/framework/view.lua) 以零参调用声明输入，以独立字符串参数调用渲染闭包。每次执行都有新的 Lua 环境。`State` 绑定频道当前值，`Width` 取视口，`Available` 取父项实际提供的宽度，`Measure` 取某个关系的字形推进量。绑定顺序就是参数顺序。用 `active="call"` 让挂载器回送这些值。不要把输入拼进原文。
+- [Selection](../standard/dashboard/lua/framework/selection.lua) 将一组可选键、订阅键、全选键和初值封装成闭包。四卡和全局切换共享 month，十行和表头共享 pick。前一值由 `initial` 原样续传，`dataKey` 是发布的成员串，`tag` 是 Lua 计算的额外信号。[Router](../standard/dashboard/lua/events/router.lua) 还把路由标识放入 `label`，由宿主比较标识以恢复焦点与滚动规则。快捷键表支持具名键和带方括号的字符串键。遍历表时使用 `Action` 返回的注册键，独立按钮写法见 [action-fields](../tests/dashboard-lua/action-fields.lua)。
+- [Where 和 Keep](../standard/dashboard/lua/framework/records.lua) 以 `active="each"` 订阅每条记录的一列。回调可返回空组、原行引用或新行。团队按第六列姓名筛选，生命周期按第三列状态筛选。[Badge](../standard/dashboard/lua/docs/status.lua) 则直接接收当前行的状态并组合文字和色标。
+- [Columns](../standard/dashboard/lua/framework/grid.lua) 用数量、最小列宽和间距均衡行列。[Line](../standard/dashboard/lua/framework/lines.lua) 在文字溢出时取可容纳字数和空格位置，选择断点、跳过分隔符并返回下一起点、基线和高度。[Target](../standard/dashboard/lua/framework/frame.lua) 明确给出相对命中框和子框，十个文档行均以 44 px 响应区容纳 18 px 的勾选符号。
+- [Samples](../standard/dashboard/lua/graph/window.lua) 用窗口表和实际样本数求截取长度。[Analytics](../standard/dashboard/lua/graph/analytics.lua) 与 [Share](../standard/dashboard/lua/graph/share.lua) 用 Lua 整数运算求均值和占比，显式处理零分母。[Layers](../standard/dashboard/lua/framework/layers.lua) 把参考线、填充、渐变和描边拆成多条记录，每次由 Lua 指定下一阶段。宿主只按返回的顺序解引用。同一条路径可以多次使用。
 
 ## 执行和显示
 
 1. [通用字体](standard.md)每次执行一个完整的多行 Lua chunk。一次使用一个独立的有界环境。[Metric](../standard/dashboard/lua/cards/metric.lua)、[Document](../standard/dashboard/lua/docs/row.lua)、分组、快捷入口等复用源码。组件使用函数、局部绑定和闭包。对照 [4189 源码](../shaper/browser/site/dashboard.lua)，这里把单文件重构为多个可独立求值的片段，保留四卡两期、92 天、十行记录及十个入口。大于 127 的原始读数和尺寸可以用十进制文本表示。
-2. `port` 注册同名片段，`slot` 按原顺序挂载。频道的 `listen` 给出事件键。命中时宿主将键送入处理模块，由字体执行 Action 并返回频道和变更。第二次[标准排版](../font/standard/strip.py)用前一状态和变更完成单选、单项/整组切换、压栈去重或返回。状态仅存在内存中。宿主回填各频道和集合成员关系，字体选择可见性、订阅事件和空/半/全选状态。订阅 `bind` 的模块在激活时收到 Y，执行其 Lua 回调。每次换源重建模块缓存。字宽和完整数值包的测量结果仅依赖当前字体和原始输入，可跨程序复用。
+2. `port` 注册同名片段，`slot` 按原顺序挂载。频道的 `listen` 给出事件键。命中时宿主将上次返回的状态和键送给 Lua。空状态使用 Action 入口。路由压栈、同页去重、快捷映射、切换、整组选择与空/半/全选信号由 Lua 实现。订阅 `bind` 的模块在激活时收到 Y，执行其 Lua 回调。每次换源重建模块缓存。旧程序显式请求栈或集合操作时仍可使用旧协议。测试在粘贴兼容用例前确认原应用从未请求端口 7、27。
 3. [回读端口](../standard/dashboard/port.mjs)把原文、事件及控制码写入同一个 Text，用 Range 测量独立的前缀字符。每次回到浏览器事件循环之前都会把节点恢复成已提交的显示串。[应用入口](../standard/dashboard/app.mjs)在首次执行和替换程序时分批让出主线程。解析失败时保留上一次成功的文字、命中区、滚动位置及焦点。有效程序仅在排版完成后提交。
-4. [通用布局](../standard/dashboard/flow.mjs)接收视口及字体输出的边界条件、布局记录、图标号、事件键与标签。[字体内的排版规则](../font/standard/layout.py)用这些输入分配尺寸、网格、换行和命中矩形。宿主沿模块树回填这些结果。坐标在宿主侧与已显示的矩形比较。事件按输入顺序处理，提交时检查目标代次。中途消失的键即使再次出现，也不会接收旧点击。切换路由时同步把文字和滚动位置切到新页。
+4. [通用布局](../standard/dashboard/flow.mjs)接收视口及字体输出的边界条件、布局记录、图标号、事件键与标签。[字体内的排版规则](../font/standard/layout.py)用这些输入计算固有尺寸、间距、字形度量、绝对命中矩形和图元位置。宿主沿模块树回填这些结果。坐标在宿主侧与已显示的矩形比较。事件按输入顺序处理，提交时检查目标代次。中途消失的键即使再次出现，也不会接收旧点击。切换路由时同步把文字和滚动位置切到新页。
 5. 侧栏会压缩可用宽度，滚动条还可能占用额外空间。[标题栏](../standard/dashboard/lua/header.lua)在可用宽度小于 275 时省略分隔线。[图例](../standard/dashboard/lua/graph/legend.lua)在内宽小于 240 时上下排列标签与数值。两个判断均使用通用排版约束。
 
 ### 滚动与焦点
@@ -56,6 +75,7 @@ HTML 自带一个可读的文本节点。网络请求开始前就能显示状态
 | 阶段 | 送进 Text 的内容 | 读出的结果 |
 | --- | --- | --- |
 | Lua | U+01B2/01B3 共 320 格，原文，U+0100，事件串，U+01B0 × 字体预算 | 宽度 129 开始，每次读取一对数位，130 结束 |
+| 带参 Lua | 同一原文后接 U+01B4，每个实参以 U+01B5 开头，UTF-8 每字节 b 映到 U+1E00+b，末尾 U+01B6 和预算补位 | 0–8 个字节串，零参与一个空串含义不同。起止格同上 |
 | 状态、行选择、商、格式化 | U+E811/E814 共 130 格，U+E800，操作码及操作数，U+E801 | 相同的起止符、索引或字符 |
 | 排版 | U+E811/E814 前缀，U+F9100 加端口号，U+F9000 加七位数位，U+E813 补位 | 同样的起止符，每两个输出字节组成一个有符号字段 |
 | 自然宽度和合计 | 字母、图标或 U+EA00 加单项量的字符序列 | Range 直接读 hmtx 累计推进量 |
@@ -69,7 +89,9 @@ HTML 自带一个可读的文本节点。网络请求开始前就能显示状态
 
 若探测原文的首格为零，使用第二种逐码传输重试。将可打印 ASCII 的码值统一加 512，字体 cmap 直接映射回相同字形，控制符和事件保持原样。此举避免 WebKit 对标点和空格的分段。宿主不分析任何关键字或字面量。
 
-逐码传输从 64 格起读，尾部保留 256 格预算。读满后前缀翻倍，重新验证已读前缀。普通 HarfBuzz 独立检查增长前后的每组输出。此路径中一次模块回读超过一秒时，加载器在格子之间交还主线程，用同一节点显示本条记录实际读回的字节数。该时间只决定何时显示进度。读取结束仍须验证末格，未完成时没有可交互目标。每次 Range 仍同步。排版在节点和曲线分段之间检查耗时。首次检查的时限为加载 100 ms、交互 65 ms。到期时恢复上一条显示串，加载阶段更新进度，交互阶段在同一表面设置忙碌状态，第一次保留 34 ms 的绘制机会。此后每次让出主线程时将下一次时限设为 190 ms。单次查询或初次挂载可能超过这个间隔。
+逐码传输从 64 格起读。Action 传输使用 256 格预算，独立实参使用字体声明的完整预算。以 256 格验证时，合计 45,724 和手机 20,514 的占比计算不能完成。读满后前缀翻倍并复核前缀。普通 HarfBuzz 独立检查各组输出。无起始格或无结束格均视为失败。长读取在格子之间用唯一节点显示已读字节数。
+
+在 5404aca 上，65 ms 首次让出和 34 ms 停留会把整页的忙碌透明度显示出来。现在只保留忙碌属性和光标。在节点和曲线分段之间，首次可让出时检查 125 ms，后续 140 ms。恢复原串后由端口 8 按当前目标框给出局部提示，仍写回同一 Text。滚动时提示跟随目标，提交或回滚后去掉。排队动作之间留出一次呈现机会。单个 Range 仍同步。整页截屏或旋转可能短暂报告 1 px 视口，尺寸通知跨两帧合并。真实输入在派发时直接采样。
 
 ### 字体决定哪些值
 
@@ -78,30 +100,30 @@ HTML 自带一个可读的文本节点。网络请求开始前就能显示状态
 | 端口 | 字体读入 | 字体决定并返回 |
 | --- | --- | --- |
 | 1–2 | 视口和容器宽、阈值、内边距、子项和实测字宽 | 显隐、作用域、测量需求、自然宽度 |
-| 3–5 | 分配宽、方向、间隔、网格最小宽、伸缩标志、实测子项高度 | 子项引用、重新测量、列数、起点与宽度、同排等高、对齐与吸附上限 |
-| 6 | 行宽、样式与字符、行高、基线 | 每行的起止索引、基线和总高 |
-| 7、20 | 栈和集合长度、成员关系 | 当前值长度、能否返回、三态、可见性、订阅事件 |
+| 3–5 | 分配宽、方向、间隔、Lua 给出的列数、伸缩标志、实测子项高度 | 子项引用、重新测量、起点与宽度、同排等高、对齐与吸附上限 |
+| 6 | 行宽、样式与字符、行高、基线 | 前缀容量与末空格位置，或无需回调时的默认行记录 |
+| 7、20 | 集合与成员关系 | 20 返回可见性与订阅事件。7 仅供旧协议使用 |
 | 8–10 | 组件颜色、焦点、图标、宽高、半径、设备倍率 | 叠放顺序、边和角的位置、字形页与偏移、每块的位置与索引 |
 | 11–12、18 | 倍率、宽高 | 透明色带分块位置、字形组、色阶、纵向位置 |
-| 13–17 | 刻度间距和字宽、峰值、各层原始读数、曲线、配色和网格数 | 标签索引和起点、横坐标、累计高度、弦和描边编号、填充深度、绘制次序 |
+| 13–17 | 刻度间距和字宽、峰值、各层原始读数、曲线、配色 | 标签索引和起点、横坐标、累计高度、弦和描边编号、填充深度、画笔字形组 |
 | 19 | 事件键、父原点、已排子框 | 有效命中的键和两个绝对角点，合成两个无墨迹字形 |
 | 21–23 | 可见性、引用、记录作用域、列、模板数量 | 跳过、挂载、取单元格、继承底色、选择子投影、行与模板配对、度量列索引 |
 | 24 | 层标志、子项数 | 背景、命中、序列、文字和子项的访问顺序 |
 | 25 | 字体样式编号、字符 | 字形组、每个字的十六分之一像素起点和总宽 |
 | 26 | 样本数、曲线模式 | 端点与相邻点的有符号索引、重复长度、模式 |
-| 27 | 回调返回的操作字段 | 状态操作、是否为栈、是否计入路由、是否传值 |
+| 27 | 旧协议回调返回的操作字段 | 状态操作、是否为栈、是否计入路由、是否传值 |
 
 端口号与入口函数的关系见 `layout.py` 中的 `PORTS`。输入、输出的有符号整数由低、高两个七位数位组成。补位让排版引擎为较长的计算预留预算。扩容数值包时逐字节复核原前缀。例如端口 19 输入 `65 20 3 7 5 45 21`，输出 `65 27 8 72 29`。无效尺寸不产生目标。端口 16 输入两个横坐标、两个高度、邻点和曲线号，首字为 1 时将剩余字段每七个一组依次送回同一端口。首字为 0 时第二字和末字给出整批的水平起点与步长，中间每三个字段给出相对基底的四分之一像素偏移、实色深度和轮廓索引。
 
 ### 对照 5ae4920 的实页调用路径
 
-本次同时升级 TTF、入口和传递依赖。新旧版本不可混用。Lua 原文和模块清单未变。
+对照 main 的 5ae4920 和后续 5404aca，本次同时升级 Lua、TTF、入口和传递依赖。新旧版本不可混用。
 
-- [模块](../standard/dashboard/modules.mjs)原先先建立名称表，再二次遍历注册端口。现在每个模块持有独立的原文、回调和事件缓存。端口 7 给出 Back、Empty、Mixed、Full 的实际字符，20 一并给出可见性和订阅键，27 保持频道操作的选择权。
+- [模块](../standard/dashboard/modules.mjs)原先按动作分派，再由专用规则做栈和集合更新。现在 step 只查订阅并传回参数，project 建立信号索引。更新逻辑和投影结果从 Lua 返回，端口 20 仍给出可见性和订阅键。
 - [布局](../standard/dashboard/flow.mjs)原先沿每棵子树执行 children、box、place，再依据分配宽重走 grow 子树。现在 open 向 1 请求本征测量需求。返回 −1 表示暂缓展开，0 表示无需本征宽，1 只请求固定子项，2 需要所有子项。3 返回有序三元组，负引用表示以获批宽度重新打开该项。4 选定视口高度策略。24 仅在需要访问子树时派发 −5，5 一次返回引用、纵坐标、高度与吸附上限。测量阶段不会触发未获批宽度上的插槽。可复现例见 [deferred](../tests/standard-dashboard-layout.mjs)，1367 宽度先扣除 1000，剩余 367 不应尝试展开仅在 650 以上可见的缺失插槽。
 - [数据](../standard/dashboard/series.mjs)原有六个投影函数。现在 21 同时决定来源、目的集合、列与继承颜色。22 产生模板和行引用，普通子项、单标签、刻度、汇总和序列共用一次挂载过程。端口 23 继续区分完整列号和度量串。
-- 原来 15 逐点缩放，16 每跨八个节距由 JS 追踪两个子段，17 由宿主读取嵌套指令。现在 15 接受多行，26 用带符号的基址选择两个向量。16 在 GSUB 操作数流上压入右子段，按序返回至多 32 个节距的结果或后续请求。17 给出字形组表与定长图层记录，填色、色带与描边次序以及共用轮廓由字体指定。图表样本、端点处理、切线、尺寸与曲率均在运行时给出。
-- [文字与图元](../standard/dashboard/text.mjs)原来用 Range 测每个字符和整串，将字宽拆成两部分再送两次。6 和 25 现在用与 hmtx 相同的数据将样式与字符展开。25 返回整串宽度和绝对起点，超过 512 像素时发出续页标记。6 决定换行，宿主把行首移到统一原点。10 和 12 输出每个色块的位置与字形操作数，每批最多 48 个重复块，宿主只回送尾部游标。实色深度的负向原点也在字体里确定。
+- 原来 15 逐点缩放，16 每跨八个节距由 JS 追踪两个子段，17 由宿主读取嵌套指令。现在 15 接受多行，26 用带符号的基址选择两个向量。16 在 GSUB 操作数流上压入右子段，按序返回至多 32 个节距的结果或后续请求。17 只给出字形组表。原有的图层调度已从 GSUB 删除，绘制阶段和共用轮廓来自 Lua。图表样本、端点处理、切线、尺寸与曲率均在运行时给出。
+- [文字与图元](../standard/dashboard/text.mjs)原来用 Range 测每个字符和整串，将字宽拆成两部分再送两次。6 和 25 现在用与 hmtx 相同的数据将样式与字符展开。25 返回整串宽度和绝对起点，超过 512 像素时发出续页标记。6 给出容量，Lua 决定断行，宿主把行首移到统一原点。10 和 12 输出每个色块的位置与字形操作数，每批最多 48 个重复块，宿主只回送尾部游标。实色深度的负向原点也在字体里确定。
 - [原生适配](../standard/dashboard/port.mjs)直接将加权格对读为有符号字。原文、关系、事件仍用字节。宿主保留对象引用、按引用遍历、参数序列化、通用图元输出、设备像素取整、滚动、命中和队列。独立排版调用没有共享的对象堆。单次下发完整组件树会遇到数据依赖和执行上限。把 8184 宽、16 上限、5 步长的透明色带一次读完会超过普通 ot 的工作预算，分批回送能连续覆盖全部宽度。首个同步调用本身无法中断，交互期间只在恢复原有 Text 后让出主线程。
 
 以下输入可单独检查宿主仍参与哪些步骤。复验时保留同一个字体与同一 Text。
@@ -133,10 +155,10 @@ HTML 自带一个可读的文本节点。网络请求开始前就能显示状态
 
 [Lua 数据源](../standard/dashboard/lua/docs/sources.lua)通过 `source` 引用上一个片段，`selectBy` 指定操作。宿主按列号绑定字体已经输出的字段。通用[记录规则](../font/standard/records.py)用 GSUB 把操作名、行号及操作数变成要挂载的行号序列。排版器只按返回的顺序装配行。
 
-- `tail` 比较末端序号与 Lua 的 `cap`。`first`、`last` 取首尾。`equal`、`except` 比较逐字节配对的文本。`member` 判断键是否属于回填的频道。筛选、状态徽标、分组、选中汇总均使用这一协议。
+- `tail` 比较末端序号与 Lua 的 `cap`。`first`、`last` 取首尾。`equal`、`except` 比较逐字节配对的文本。`member` 判断键是否属于回填的频道。项目筛选、选中汇总使用这一协议，团队分组与状态徽标使用 Lua 回调。
 - 单元格、坐标轴标签和文本筛选的 `column` 是完整列号，从 1 开始。[窄版文档](../standard/dashboard/lua/docs/narrow.lua)的 `column=10` 交给端口 21，返回单元格引用 `2, 9`。文本筛选把整列号作为一个操作数传给端口 23。
 - 度量的 `column` 按数字逐列引用，0 表示单位推进量。合计取对应度量字形串的排版宽度。[访问量片段](../standard/dashboard/lua/graph/reductions.lua)指定 `column="23"`，即测量第 2、3 列的堆叠。`highest` 按 12 个二进制位从高到低淘汰较小者，再取首个并列项。峰值数字、日期和坐标轴共用同一个返回行。
-- `divisor` 选择分母的度量列。`shift` 指定分子十进制移位。商来自字体内的[十进制标尺](../font/standard/ruler.py)。`summary` 指定 `number` 或 `percent`，千位分隔与百分号由字体输出。
+- `divisor` 选择分母的度量列。`shift` 指定分子十进制移位。商来自字体内的[十进制标尺](../font/standard/ruler.py)。`summary` 指定 `number` 或 `percent`，千位分隔与百分号由字体输出。 Dashboard 的平均数和百分比已移入 Lua，标尺留给使用 divisor 的旧程序。
 - [图表 Lua](../standard/dashboard/lua/graph/area.lua)选择高度、层、调色板、曲线和网格数。[通用轮廓](../font/standard/plots.py)只提供字库。排版时由 GSUB 累加各层，按实测峰值缩放到四分之一像素。曲线 1 在累计高度上取相邻同号差值中绝对值较小者为切线，异号处取零，用三次 Hermite 二分插值。曲线 2 使用割线。短区间最多细分五次，长区间返回子段。每条弦按连接点量化。相比旧版逐层浮点插值，曲线拐点和个别边缘像素会有变化。没有路径绘制、像素写入、叠加控件或旧引擎回退。
 
 只改 Lua 即可验证下列变化。将 Dec 31 的桌面访问量从 355 改成 755，30 天最忙日从 Dec 17 的 821 变为 Dec 31 的 1,016。把 [filter.lua](../standard/dashboard/lua/docs/filter.lua) 的排除条件从 Done 改成 In progress，Projects 过滤后应保留 Table of contents 并隐藏 Cover page。把 `curve=1, guides=5` 换为 `curve=2, guides=3` 可以切换到直线和三根网格线。
@@ -150,6 +172,9 @@ npm ci
 npx playwright install chromium
 node tests/standard-dashboard.mjs
 node tests/standard-dashboard-scroll.mjs
+node tests/standard-dashboard-direct.mjs
+node tests/standard-dashboard-film.mjs
+node tests/standard-dashboard-reuse.mjs
 node tests/standard-dashboard-layout.mjs
 node tests/standard-dashboard-composition.mjs
 node tests/standard-dashboard-feedback.mjs
@@ -160,6 +185,7 @@ node tests/standard-dashboard-columns.mjs
 
 ```sh
 python3 tests/standard-dashboard-native.py
+python3 tests/standard-dashboard-direct.py
 python3 tests/standard-dashboard-layout.py
 python3 tests/standard-dashboard-disable.py
 node tests/standard-dashboard-cost.mjs
@@ -168,6 +194,8 @@ node tests/standard-dashboard-profile.mjs
 
 验收目录为 `test-results/standard-dashboard/`。
 
+- `film/film.json` 用可信点击和 CDP 合成帧验证静止侧栏、局部反馈和每次提交。只改变 aria-busy 不计为已看到反馈。
+- `direct.json` 和 `direct-replay.json` 对照字符串参数、旧 Action、两种表键写法的点击顺序、原始格宽和最终命中。
 - `feedback.json` 记录真实滚轮、切页和换源时的可信点击。旧点击不能跨来源改变同名计数器。
 - `composition.json` 记录首次切图期间注入的 ABA、五卡和三卡换源、旧目标失效、719/720 边界和重置。
 - `single-rule.json` 逐项清空指定入口的 MultipleSubst 序列或指定显示组的 LigatureSet，验证该请求失效且旁路样例仍可用。
@@ -210,6 +238,6 @@ ENGINE=webkit SHOTS=test-results/full-webkit node tests/standard-dashboard-paint
 
 - 端口 16 的输入 `86 93 536 358 672 232 1` 在早期逐条运算实现中，Chromium 以 4096 补位回读第 0 格为 0，增加到 8192 才能完成。将加法拆成两组数位替换、分块展开并二分长段后，本版共享中点后使用 768 补位，测试检查首段 `0 172 -536 128 186`。端口 13 曾在窄轴长序列时超过 6144 步，现在允许 28,672 步。预算耗尽不会得到有效结束格。
 - 数值包扩容曾使监测器丢失此前读过的格子。端口 10 的 `248 0 1024 1` 只留下后 29 个输出字节。现在扩容重新验证每一格。空序列的端口 14 输出空表，单样本只给原点。端口 18 对 145 px 高的最后一个 4 px 色带限制为第 47 号，避免访问未分配的第 48 号。
-- 与并行语言分支组合时，先用 `git merge-tree --write-tree HEAD origin/experiment/standard-lua-branches` 生成临时树，再用 `git archive` 导出到独立目录。重新构建、执行前面的原文及换源回放命令。与 48b04cb 的组合实测 65,210 个字形，剩余 325 个。将 224 轮改为 56 轮、每轮 512 步，保持总预算并避开 LookupList 中的 Offset16 溢出。更新语言版本时应重测预算、字形数和 LookupList 的偏移。语言套件由独立分支维护。
+- 语言与显示的组合入口为 `bash standard/dashboard/shared-font.sh`。升级前对照受保护的四个 Git 对象，升级后记录实际 SHA-256、字形数和 LookupList 偏移，并对同一份字体运行完整应用和计数器。应用回归不代表语言官方套件的覆盖。
 
 - 端口 16 输入 `0 28 552 244 552 182 1`，Chromium 以 1024 补位读得首对宽度 2，1536 时恢复。统一水平步长后，超过八个节距的请求预留 2048。端口 6 在 220 个宽字符换行时也需增加补位，现按长度预留。

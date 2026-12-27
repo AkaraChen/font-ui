@@ -5,6 +5,12 @@ local function Router(listen, shortcuts)
     local k = string.sub(listen, i, i)
     Action(k, function() tapped = k end)
   end
+  -- Use the actual registered key even when pairs produces an interned
+  -- field name. The declaration order has no routing significance.
+  for key in pairs(shortcuts) do
+    local action = Action(key, function() tapped = key end)
+    listen = listen .. action
+  end
   local function navigate(stack, key)
     if key == "r" then
       if #stack > 1 then return string.sub(stack, 2) end

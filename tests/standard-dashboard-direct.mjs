@@ -23,7 +23,8 @@ try {
     ['input',[],'missing'], ['input',[''],''], ['input',['420'],'420'],
     ['input',['007'],'007'], ['input',['") error("code") --'],'") error("code") --'],
     ['router',['420','r'],'20'], ['router',['20','2'],'20'],
-    ['replay','','0'], ['replay','24','420'], ['replay','24r','20'], ['replay','24rr','0']
+    ['replay','','0'], ['replay','24','420'], ['replay','24r','20'], ['replay','24rr','0'],
+    ['action-key','q','2']
   ]
   for (const [file,args,expected] of tests) {
     const source=readFileSync('tests/dashboard-lua/'+file+'.lua','utf8')
@@ -42,6 +43,34 @@ try {
     assert.equal(result.probe.source,source)
     assert.deepEqual(result.probe.args ?? result.probe.event,args)
     assert.equal(result.text,expected)
+  }
+  log.clicks=[]
+  for (const file of ['action-fields','action-index']) {
+    const source=readFileSync('tests/dashboard-lua/'+file+'.lua','utf8')
+    let count=await page.evaluate(() => seen.length)
+    await page.evaluate(source => {
+      const clipboardData=new DataTransfer()
+      clipboardData.setData('text/plain',source)
+      dispatchEvent(new ClipboardEvent('paste',{clipboardData}))
+    },source)
+    for (const [args,expected] of [['','0'],['M','03'],['Mq','032'],['MqM','0323'],['MqMz','03231']]) {
+      if (args) {
+        const key=args.at(-1)
+        const hit=await page.evaluate(k=>displayed.targets.find(t=>t.key===k),key)
+        await page.mouse.click(hit.x+hit.w/2,hit.y+hit.h/2)
+      }
+      await page.waitForFunction(n=>seen.length>n,count++,{timeout:120000})
+      const {frame,probe,display}=await page.evaluate(()=>({
+        frame:seen.at(-1),probe:probes.at(-1),display:document.querySelector('main').textContent
+      }))
+      assert.ok(!frame.error,frame.error)
+      assert.deepEqual(frame.targets.map(t=>t.key),['M','q','z'])
+      assert.equal(frame.runs[0].text,expected)
+      assert.equal(probe.source,source)
+      assert.equal(probe.event,args)
+      log.clicks.push({file,args,expected,probe,frame,display})
+      await page.screenshot({path:dir+file+'-'+(args||'start')+'.png'})
+    }
   }
   assert.deepEqual(log.requests,[])
   log.audit=await audit(page)
