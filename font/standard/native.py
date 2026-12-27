@@ -8,6 +8,10 @@ def native(a, out, add):
     a.cmap[0xE811] = "cell"
     a.cmap[0xE813] = "fuel"
     a.cmap[0x1B3] = a.cmap[0xE814] = "pairCell"
+    # Advertise the input budget in Ki characters via hmtx. The long
+    # execution batches need a larger buffer for the shaper's work limit.
+    # This aliases an existing metric and costs no additional glyph.
+    a.cmap[0xE815] = "magnitude16" if a.execution else "magnitude2"
     a.change({"pairCell": ["weight", "cell"]}, repeat=1)
     symbols = [*out, "complete", "halt"]
     retire = a.change(dict.fromkeys(symbols, "retired"))

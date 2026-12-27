@@ -1,6 +1,6 @@
 import { load } from './modules.mjs'
 import { flow, position } from './flow.mjs'
-import { mount, node, useLatinTransport } from './port.mjs'
+import { mount, node, readBudget, useLatinTransport } from './port.mjs'
 
 let example
 let app, state, view, frame, focus, keyboard, regions
@@ -297,6 +297,7 @@ export async function start(program, probe, status) {
         if (bytes) await show('Checking font layout…' + note(bytes))
       })
     }
+    readBudget()
     await flow(test.project(test.initial), size())
   } catch (e) {
     throw Error('Font layout check failed. ' + e.message + '\nTry a current Chrome or Firefox.')

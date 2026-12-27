@@ -1,4 +1,10 @@
-const pad = '\u01b0'.repeat(2048)
+let pad = '\u01b0'.repeat(2048)
+// After the short transport probe, ask this face for its Lua run budget.
+export function readBudget() {
+  const units = advance('\ue815')
+  if (!Number.isInteger(units) || units < 1 || units > 16) throw Error('Invalid font budget')
+  pad = '\u01b0'.repeat(units * 1024)
+}
 // Some text engines word-segment even preformatted source. Use a
 // reversible, one-codepoint Latin transport only if the probe needs it.
 let latin = false
