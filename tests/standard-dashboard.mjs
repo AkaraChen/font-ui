@@ -1,4 +1,5 @@
 import { instrument, audit, legacyToggle, fonts, controls } from './standard-dashboard-audit.mjs'
+import { decode } from '../standard/decode.mjs'
 import { recovery } from './standard-dashboard-recovery.mjs'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
@@ -359,6 +360,19 @@ async function exercise(width, dpr) {
     await tap(k)
     has(frame, i + 1 + ' of 10 selected')
     assert.ok(find(frame, k).label.endsWith(', checked'))
+  }
+  // The ninth single check exhausted a shared-language font when the
+  // Lua component emitted a separate Row for every adjacent index.
+  // Inspect the actual frame, including a reverse-ordered selection.
+  const ranges = await page.evaluate(() => self.probes.filter(
+    q => q.args?.[0] === 'cieadbghjk' && ['jhgbdaeic','kjhgbdaeic'].includes(q.args[1])
+  ))
+  for (const n of [9,10]) {
+    const probe = ranges.find(q => q.args[1].length === n)
+    assert.equal(probe?.source, modules.get('docs/sources'))
+    assert.equal(probe.marks.at(-1), 0)
+    const refs = decode(probe.marks, (node, id, value) => node[id] = value, true)
+    assert.deepEqual(refs.children.map(r => [r[32],r[5]]), [['1',String(n)]])
   }
   await tap('u')
   has(frame, '0 of 10 selected')

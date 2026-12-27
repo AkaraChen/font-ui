@@ -263,19 +263,22 @@ try {
     // round trip after movement can miss the entire gesture under load.
     const touch = y === 802
     const moved = await act([touch ? 'tap' : 'click', 100, y], async () => {
-      await page.evaluate(() => new Promise((resolve, reject) => {
-        const timer = setTimeout(() => reject(Error('Scroll did not start')), 10000)
-        const firstMove = () => {
-          if (scrollY <= 120) return
-          removeEventListener('scroll', firstMove)
-          clearTimeout(timer)
-          resolve()
-        }
-        addEventListener('pointerdown', () => { window.pressY = scrollY }, { once: true })
-        addEventListener('scroll', firstMove)
-        scrollTo({ top: 460, behavior: 'smooth' })
-      }))
+      // A time-based CSS scroll can finish in a single frame on a
+      // busy runner. Drive a continuous native wheel gesture instead.
+      // Require actual movement and record the trusted press in-page.
+      await page.evaluate(() => {
+        window.pressY = null
+        addEventListener('pointerdown', e => {
+          if (e.isTrusted) window.pressY = scrollY
+        }, { once: true })
+      })
+      const scrolling = cdp.send('Input.synthesizeScrollGesture', {
+        x: 800, y: 500, yDistance: -340, speed: 240,
+        gestureSourceType: 'mouse', preventFling: true
+      })
+      await page.waitForFunction(() => scrollY > 120, null, { timeout: 10000 })
       await press(100, y, touch)
+      await scrolling
     })
     assert.equal(moved.route, route)
     const position = await page.evaluate(() => pressY)

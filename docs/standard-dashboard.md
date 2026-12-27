@@ -57,7 +57,7 @@ review/page: framework/view ../examples/review/page
 | 修改点 | bee18f3 中的调用 | 现在的选择与可见效果 |
 |---|---|---|
 | [Tracks](../standard/dashboard/lua/framework/tracks.lua) | 由脚本依次打开 cards，用 3 号端口分配每个子项，再按需要展开 | Lua 分开指定来源和轨道。`inset=slot` 改为 `inset=cols+1-slot` 可左右镜像。按镜像位置点 A 仍切换 A。宿主只取一次字体给的列坐标，按 Lua 引用在最终宽度下打开子项 |
-| [Range 和 Selected](../standard/dashboard/lua/framework/ranges.lua) | series 为每行编码尾序和所有选中键对，交给固定选择规则 | Lua 取得源键串及当前选择，返回一组从 1 开始、两端都包含的引用。将遍历改成 `for pos = 1, #keys do local i = #keys + 1 - pos`，选中前两行后 Review 先显示目录，再显示封面，合计仍为 20 和 27。不要在同一个选择器里引用自己 |
+| [Range 和 Selected](../standard/dashboard/lua/framework/ranges.lua) | series 为每行编码尾序和所有选中键对，交给固定选择规则 | Lua 取得源键串及当前选择，返回一组从 1 开始、两端都包含的引用。遇到跳号或逆序就结束上一区间。例如传入 `cieadbghjk` 和 `jhgbdaeic` 只生成一个 1 到 9 的引用。逐条生成的版本在语言线 `457a901` 的浏览器组合试验中第九次勾选时未返回起始格。将遍历改成 `for pos = 1, #keys do local i = #keys + 1 - pos`，选中前两行后 Review 先显示目录，再显示封面，合计仍为 20 和 27。不要在同一个选择器里引用自己 |
 | [Samples](../standard/dashboard/lua/graph/window.lua) | Lua 给出天数，脚本装配 tail 请求 | Lua 直接返回首尾。将最后一个区间替换为 `Range(stop-days+2,stop), Range(stop-days+1,stop-days+1)`，13 天窗口的首尾由 Dec 19、Dec 31 变成 Dec 20、Dec 19。这一改法要求至少两条样本 |
 | [Trace](../standard/dashboard/lua/framework/layers.lua) | 在首次着色时按调色板序号隐式生成同号路径 | Lua 分开发出建路径与使用路径的命令。交换两条 Trace 的第二个参数即可交换数据来源，保持文字、量程和绘制顺序。图层继续通过 initial 给出下一批工作，`cap` 控制每批的行数，行数乘以序列数不能超过 12 |
 
@@ -221,7 +221,7 @@ node tests/standard-dashboard-profile.mjs
 - `layout-inputs.json` 保留 1367×851、DPR 1.25 的实际输入、前缀、输出和测量。只改 Lua 调换卡片、改网格与间距、改长短文案、设 17 天窗口、把最后两天改成双零和双 1023，再触发改过的回调。独立脚本用 ot 重放所有包，再排五条终态显示串，逐个核对字形和命中。它不运行 JS，也不自行从 Lua 求解整棵树。对照字体只从 calt 跳过排版入口，保留 Lua 与 GPOS。结果见 `layout-controls.json` 和 `layout-replay.json`。
 - `standard-dashboard-cost.mjs` 可传多个独立服务 URL，对每版开三个新上下文。按实际响应统计全部脚本，内联从首个代码行算到末行换行。active 排除空行和整行 // 注释。首帧取导航起点到首次有效 presentation，后六列取 A、B、A、30、90、7 点击前到有效提交的毫秒数。可将 eae75b0 和侧栏提交分别用 git archive 导出到独立目录，各运行构建与独立端口服务。
 
-- [滚动测试](../tests/standard-dashboard-scroll.mjs)使用 1450×838、DPR 2，断网后以滚轮和触摸连续往返。对 Chrome 实际合成的 PNG 逐帧比较左栏像素，检查正文确实在移动。另测菜单与复选框拖出取消、控件内轻微移动、按住时滚动、触摸命中、Tab 焦点、切页返回、矮窗口、窄屏和缩放。`scroll/scroll.json` 记录每帧时间、滚动量、侧栏哈希及操作结果。设置 `SAVE_FILM=1` 可保存全部合成帧。
+- [滚动测试](../tests/standard-dashboard-scroll.mjs)使用 1450×838、DPR 2，断网后以滚轮和触摸连续往返。对 Chrome 实际合成的 PNG 逐帧比较左栏像素，检查正文确实在移动。滚动中激活使用 CDP 连续原生滚轮手势。记录真实按下时的位置，须严格位于 120 和 460 之间。另测菜单与复选框拖出取消、控件内轻微移动、按住时滚动、触摸命中、Tab 焦点、切页返回、矮窗口、窄屏和缩放。`scroll/scroll.json` 记录每帧时间、滚动量、侧栏哈希及操作结果。设置 `SAVE_FILM=1` 可保存全部合成帧。
 - 改变视口会触发整页重新排版。`scroll/scroll.json` 的 `resizes` 记录每次变更后的累计读数和提交时间。累计值包括实际读到的 Lua 记录次数、不同排版请求数和不同测宽串数。连续 10 秒没有新增读数或提交即失败，单次等待上限 60 秒。提交后核对实际布局宽度和前两行的选择状态。点击、按键和缩放仍须在 10 秒内提交。
 - [重排中的输入](../tests/standard-dashboard-resize-input.mjs)使用带原生滚动条的 Chromium、1440×820 和 DPR 1。断网选七天和前两行，进入 Analytics、Team 并两次返回。分别切到 1370 和 1315 宽，在重排让出期间按下 Analytics，再按 Tab。检查可信事件与三次提交的顺序，随后覆盖跨帧移动、拖出、空隙、消失、滚动、换源和测量故障恢复。唯一故障注入是让一次 Range 读取抛错，不提供替代宽度。`resize-input/input.json` 和同目录原图可对照按下时的命中、提交后的代次与焦点。
 - `browser.json` 记录 Chromium 版本、响应哈希、CDP 实际字体、输入点、状态、截图文件名和两次动画帧后的延迟。`recovery.json` 包含重排、滚动、切页时的错误粘贴和有效宽 305 px 的实测。
