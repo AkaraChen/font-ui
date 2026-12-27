@@ -191,22 +191,33 @@ const send = (type, fields) => {
   if (type === 'apply' || (!fields?.repeat && ['r', 'e'].includes(fields?.key))) revision++
   enqueue({ type, revision, ...fields })
 }
+function contains(t, x, y) {
+  return x >= t.x && x < t.x + t.w && y >= t.y && y < t.y + t.h
+}
 function hit(e) {
   if (view.width !== viewport.width || view.height !== viewport.height) return
-  const x = e.clientX + scrollX
-  const y = e.clientY + (compensation ? sampledY : scrollY)
-  return frame.targets.findLast(t => x >= t.x && x < t.x + t.w && y >= t.y && y < t.y + t.h)
+  const left = scrollX, top = compensation ? sampledY : scrollY
+  const t = frame.targets.findLast(t => contains(t, e.clientX + left, e.clientY + top))
+  // Freeze the displayed client bounds. Scrolling mutates the live targets.
+  return t && { ...t, x: t.x - left, y: t.y - top }
 }
 function listen() {
-  // Bind a press to the displayed frame even if the body keeps moving
-  // between pointerdown and click. A cancelled drag never activates it.
+  // All controls share one native element. Releasing outside a virtual
+  // control still produces a click, even over a different control.
   let press
   mount.onpointerdown = e => { press = { id: e.pointerId, hit: hit(e) } }
-  mount.onpointercancel = () => { press = undefined }
+  mount.onpointerup = e => {
+    if (press?.id === e.pointerId && press.hit && !contains(press.hit, e.clientX, e.clientY))
+      press.cancelled = true
+  }
+  mount.onpointercancel = e => {
+    if (press?.id === e.pointerId) press.cancelled = true
+  }
   mount.onclick = (e) => {
-    const target = press && press.id === e.pointerId ? press.hit : hit(e)
+    const down = press
     press = undefined
-    send('click', { hit: target })
+    if (down?.cancelled) return
+    send('click', { hit: down && down.id === e.pointerId ? down.hit : hit(e) })
   }
   addEventListener('scroll', onScroll)
   window.visualViewport?.addEventListener('scroll', onScroll)

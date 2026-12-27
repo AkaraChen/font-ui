@@ -48,6 +48,12 @@ async function tap(k, touch) {
   assert.ok(y > 0 && y < page.viewportSize().height, 'not on screen: ' + k)
   return click(t.x + t.w / 2, y, touch)
 }
+async function drag([x, y], [toX, toY]) {
+  await page.mouse.move(x, y)
+  await page.mouse.down()
+  await page.mouse.move(toX, toY, { steps: 10 })
+  await page.mouse.up()
+}
 function digest(png, left, right) {
   const hash = createHash('sha256')
   for (let y = 0; y < png.height; y++)
@@ -149,6 +155,29 @@ try {
     await go(0)
     await tap('s')
   }
+  // The browser dispatches a click on the same main even if the pointer
+  // left the pressed control. Neither end of the drag should activate.
+  await go(460)
+  const initial = await shot('drag-start')
+  const commits = await page.evaluate(() => seen.length)
+  for (const [name, from, to] of [
+    ['analytics', [100, 200], [520, 508]],
+    ['account-to-team', [100, 802], [105, 282]],
+    ['row', [302, 310], [1000, 375]]
+  ]) {
+    await drag(from, to)
+    const png = await shot('drag-' + name)
+    const f = await frame()
+    log.actions.push({ name, from, to, route: f.route, scroll: await at(), row: target(f, 'c')?.label })
+    assert.equal(f.route, '0', name)
+    assert.equal(await at(), 460, name)
+    assert.ok(text(f).includes('0 of 10 selected'), name)
+    assert.equal(await page.evaluate(() => seen.length), commits, name)
+    assert.equal(digest(png, 0, png.width), digest(initial, 0, initial.width), name)
+  }
+  const slight = await act('small pointer movement', () => drag([302, 310], [305, 308]))
+  assert.equal(target(slight, 'c').label, 'Cover page, checked')
+  assert.equal(target(await tap('c'), 'c').label, 'Cover page, unchecked')
   await go(304)
   const selected = await click(1340, 22)
   assert.ok(text(selected).includes('Dec 25 - Dec 31'))
