@@ -14,6 +14,6 @@ end)
 return function()
   return Row {port="entries", dataKey=key, bind="pick" .. key, fill=fillColor, tag=status,
     Text(name,"medium"), Text(kind,"muted"), Text(status,"badge"), Text(target), Text(limit), Text(owner),
-    Row {onClick=key, label=name .. mark, high=44, px=13, box()},
+    Target(key, name .. mark, 44, 18, box()),
     Text("Target " .. target,"small"), Text("Limit " .. limit,"small"), Text("Reviewer: " .. owner,"small") }
 end

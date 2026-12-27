@@ -162,6 +162,33 @@ def compile_layout(a, out, programs, entries):
         "inc": [increment, propagate],
         "neg": [invert, increment, propagate],
     }
+    # Expand an ASCII/style pair using the same advances that populate
+    # hmtx. For wrapping expose the space marker and split the advance.
+    # For pen motion keep it in sixteenths. No second font metric store
+    # or per-character DOM measurements are needed.
+    from lex import STYLES
+
+    for name in ("letter", "advance"):
+        rules = []
+        for style in range(len(STYLES)):
+            expand = {}
+            for c in range(32, 127):
+                width = a.metrics[a.cmap[0xE000 + style * N + c]]
+                values = (width,) if name == "advance" else (c, *divmod(width, 16))
+                expand[lo[c]] = [stream[d] for w in values for d in (w % N, w // N)]
+            drop = a.change({hi[style]: ()})
+            rules.append(([head, lo, hi[style]], [(2, drop), (1, a.change(expand))]))
+        actions[name] = [take, select(rules, lo, hi)]
+
+    # Prepend a word to the operand stream. Selected register digits
+    # already have the right lifetime and can be copied into an input
+    # cell without a second stack alphabet. The original operands and
+    # any suspended right siblings remain beyond this new pair.
+    actions["push"] = [
+        step([high], [(1, a.change({h: [h, lo[0], hi[0]] for h in high}))]),
+        *copy(lo, low, stream),
+        *copy(hi, high, stream),
+    ]
     for i in range(REGISTERS):
         mark = step(
             [reg] * (2 * i + 2),
@@ -267,10 +294,13 @@ def compile_layout(a, out, programs, entries):
     dispatch = a.context(cases)
     active = sorted(ordinary) + list(start) + [skip, go]
     tick = select([([run, active], [(1, dispatch)])], [run], active, [op("done")])
+    # Keep the same instruction budget with fewer LookupList offsets
+    # when sharing the header space with the larger Lua instruction set.
+    batch = 512 if a.execution else 128
     a.context(
-        [([run], [(0, tick)] * 128, [], [active])],
+        [([run], [(0, tick)] * batch, [], [active])],
         visible=[run, *active, op("done")],
-        repeat=112,
+        repeat=28672 // batch,
     )
     a.context(
         [

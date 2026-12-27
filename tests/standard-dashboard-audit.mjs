@@ -80,7 +80,11 @@ export async function instrument(page) {
         if (s.startsWith('\u01b2') || s.startsWith('\ue811')) {
           record = { input, prefix:s.slice(0,s.length-payload.length), cells: s.length - payload.length, fuel: payload.length - input.length, marks: [] }
           if (s.startsWith('\u01b2')) {
-            const [source, event] = input.split('\u0100')
+            const [source, event] = input.split(/[\u0100\u01b4]/)
+            if (input.includes('\u01b4')) {
+              const fields = event.slice(0,-1).split('\u01b5').slice(1)
+              record.args = fields.map(s => new TextDecoder().decode(Uint8Array.from(s,c => c.charCodeAt(0)-0x1e00)))
+            }
             record.source = source.replace(/[\u01a0-\u01a4]/g, (c) => '\n\r\t\v\f'[c.charCodeAt(0) - 0x1a0])
             record.event = event
             probes.push(record)
@@ -203,4 +207,13 @@ export async function controls(page, dir) {
     document.querySelector('main').style.fontFamily = 'Standard'
   })
   return results
+}
+
+// A legacy declarative toggle must still work when pasted into the same
+// surface. The actual Dashboard has already emitted complete Lua snapshots.
+export async function legacyToggle(page) {
+  const prior = await page.evaluate(() => [...queries.keys()].map(k => k.codePointAt(0)-0xf9100))
+  assert.ok(!prior.includes(7) && !prior.includes(27), 'Dashboard requested a legacy channel operation')
+  return 'legacy\x1flocal id=""\nAction("Z", function() id="Z" end)\n' +
+    'return function() return Row {channel="extra", listen="Z", toggle=id} end'
 }

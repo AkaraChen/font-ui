@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/../.."
-if [[ ${SKIP_FONT:-} != 1 ]]; then bash standard/build.sh; fi
+if [[ ${SKIP_FONT:-} != 1 ]]; then bash standard/dashboard/shared-font.sh; fi
 out=dist/standard-dashboard
 mkdir -p "$out"
 rm -f "$out"/{layout,worker}.mjs
@@ -16,9 +16,10 @@ for line in (src / 'modules.txt').read_text().splitlines():
     paths = line.split()
     if not paths or line.startswith('#'):
         continue
+    name = paths.pop(0)[:-1] if paths[0].endswith(':') else "+".join(paths)
     body = b'\n'.join((src / (p + '.lua')).read_bytes() for p in paths)
     assert b'\x1e' not in body and b'\x1f' not in body
-    parts.append("+".join(paths).encode() + b'\x1f' + body)
+    parts.append(name.encode() + b'\x1f' + body)
 Path('dist/standard-dashboard/app.txt').write_bytes(b'\x1e'.join(parts))
 
 # One content version covers the complete module graph, Lua and font.

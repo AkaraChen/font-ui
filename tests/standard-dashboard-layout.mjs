@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { chromium } from 'playwright'
-import { audit, instrument, fonts } from './standard-dashboard-audit.mjs'
+import { audit, instrument, legacyToggle, fonts } from './standard-dashboard-audit.mjs'
 import { dashboardSite } from './standard-dashboard-site.mjs'
 
 const dir = 'test-results/standard-dashboard/'
@@ -46,6 +46,7 @@ try {
   const a = rows.findIndex((r) => r.startsWith('cards/a+'))
   const b = rows.findIndex((r) => r.startsWith('cards/b+'))
   ;[rows[a], rows[b]] = [rows[b], rows[a]]
+  rows.push(await legacyToggle(page))
   const program = rows
     .join('\x1e')
     .replace('Window("n",90)', 'Window("n",17)')
@@ -73,6 +74,55 @@ try {
   await page.mouse.click(w.x + 8, w.y + 8)
   const redirected = await check('redirected')
   assert.ok(redirected.runs.some((r) => r.text.includes('Dec 2')))
+
+  // Install a new route using only the documented plain Lua records.
+  // No host code or font can be fetched after the initial load.
+  const lua = file => readFileSync('standard/dashboard/' + file + '.lua','utf8')
+  const module = (name, ...paths) => name + '\x1f' + paths.map(lua).join('\n')
+  const review = readFileSync('dist/standard-dashboard/app.txt','utf8').split('\x1e')
+    .map(r => r.startsWith('events/router+events/back\x1f')
+      ? module('review/back','examples/review/back') : r)
+  review.push(
+    module('review/open','lua/events/router','examples/review/open'),
+    module('review/link','examples/review/link','lua/nav/link'),
+    module('review/page','lua/framework/view','examples/review/page')
+  )
+  const changed = review.join('\x1e')
+    .replace('Window("n",90)', 'Window("n",13)')
+    .replace('days = "n", 90','days = "n", 13')
+    .replace('tonumber(total) // tonumber(count)', '(tonumber(total) + tonumber(count) - 1) // tonumber(count)')
+    .replace('Daily average','Daily ceiling')
+    .replaceAll('curve=1, guides=5', 'curve=2, guides=3')
+    .replaceAll('Path(1,height,1,-1), Path(0,height,1,-1)', 'Path(0,height,1,-1), Path(1,height,1,-1)')
+  writeFileSync(dir + 'review-bundle.txt',changed)
+  await paste(changed)
+  let current = await check('thirteen')
+  assert.ok(current.runs.some(r => r.text === 'Dec 19'))
+  assert.ok(current.runs.some(r => r.text === 'Last 13 days'))
+  async function tap(k, name) {
+    const t = key(current,k)
+    assert.ok(t && t.y+t.h <= viewport.height,k)
+    await page.mouse.click(t.x+t.w/2,t.y+t.h/2)
+    current = await check(name)
+    return current.runs.map(r => r.text)
+  }
+  await tap('5','documents')
+  await tap('c','first-choice')
+  await tap('i','second-choice')
+  await tap('r','return-home')
+  const analytics = await tap('2','ceiling')
+  assert.equal(analytics[analytics.indexOf('Daily ceiling')+1], '483') // ceil(6275 / 13)
+  const totals = await tap('V','review')
+  assert.equal(current.route,'V20')
+  assert.deepEqual(totals.slice(-6), ['7','20 of 27','Cover page','Eddie Lake','Table of contents','Eddie Lake'])
+  await tap('r','exit-review')
+  assert.equal(current.route,'0')
+  assert.ok(key(current,'c').label.endsWith(', checked'))
+  assert.ok(key(current,'i').label.endsWith(', checked'))
+  assert.ok(!key(current,'r'))
+  await tap('5','edit')
+  await tap('c','uncheck')
+  assert.deepEqual((await tap('V','review-one')).slice(-4), ['3','12 of 15','Table of contents','Eddie Lake'])
   // The same column field can be an index or a sequence of measures.
   // The final measure deliberately exceeds the scalar wire capacity.
   const record = (name, a, b, color, label) => `${name}\x1freturn function()
@@ -96,6 +146,20 @@ try {
   const columns = await check('columns')
   assert.deepEqual(columns.runs.map(r => r.text),
     ['North', 'red', 'South', 'blue', 'second', 'North', 'South', '19', '45'])
+  // The slot with no definition is unreachable at the width actually
+  // granted. Speculative expansion at the outer width would fail.
+  const title = 'W'.repeat(32)
+  await paste(`return function()
+    return Row {
+      Column {wide="1000", Text("${title}", "large")},
+      Column {grow=1,
+        Column {above="650", slot="absent"},
+        Column {below="650", Text("Granted")} } }
+  end`)
+  const deferred = await check('deferred')
+  assert.deepEqual(deferred.runs.map(r => r.text), [title, 'Granted'])
+  assert.equal(deferred.runs[1].x, 1000)
+  assert.equal(deferred.runs[1].w, 367)
   assert.equal(log.requests.length, requests)
   log.audit = await audit(page)
   const trace = await page.evaluate(() => ({
@@ -103,6 +167,11 @@ try {
     queries: [...queries.values()],
     advances: Object.fromEntries(widths)
   }))
+  const args = trace.probes.filter(r => r.args)
+  assert.ok(args.some(r => r.source.includes('local function Line(') && r.args.length === 7))
+  assert.ok(args.some(r => r.source.includes('local function Review(') && r.args.join() === '20,27,1367'))
+  assert.ok(args.some(r => r.args.join() === 'V20,r'))
+  assert.ok(args.some(r => r.args[0] === 'stroke' && r.source.includes('Path(0,height,1,-1), Path(1,height,1,-1)')))
   writeFileSync(dir + 'layout-inputs.json', JSON.stringify(trace))
   writeFileSync(dir + 'layout-frames.json', JSON.stringify(log, null, 2))
 } finally {

@@ -1,4 +1,9 @@
+const cp = String.fromCharCode
 let pad = '\u01b0'.repeat(2048)
+// Calls with runtime arguments can exhaust the ordinary Action budget
+// even on a short source. Keep space for the source and cell prefix in
+// a 32K browser run. No partial record is ever returned to the caller.
+const argumentPad = '\u01b0'.repeat(27 * 1024)
 // After the short transport probe, ask this face for its Lua run budget.
 export function readBudget() {
   const units = advance('\ue815')
@@ -13,17 +18,21 @@ export function useLatinTransport() {
 }
 const aliases = '\n\r\t\v\f'
 export function wire(source, events = '') {
-  return (
-    Array.from(source, (c) => {
-      const n = aliases.indexOf(c)
-      if (n >= 0) return String.fromCharCode(0x1a0 + n)
-      if (c < ' ' || c > '~') throw Error('Unsupported source character')
-      return latin ? String.fromCharCode(c.charCodeAt(0) + 512) : c
-    }).join('') +
-    '\u0100' +
-    events +
-    (latin ? pad.slice(0, 256) : pad)
-  )
+  const body = Array.from(source, c => {
+    const n = aliases.indexOf(c)
+    if (n >= 0) return cp(0x1a0 + n)
+    if (c < ' ' || c > '~') throw Error('Unsupported source character')
+    return latin ? cp(c.charCodeAt(0) + 512) : c
+  })
+  if (!Array.isArray(events))
+    return body.join('') + '\u0100' + events + (latin ? pad.slice(0, 256) : pad)
+  if (events.length > 8) throw Error('Too many arguments')
+  let args = '\u01b4'
+  for (const arg of events) {
+    args += '\u01b5'
+    for (const b of new TextEncoder().encode(arg)) args += cp(0x1e00+b)
+  }
+  return body.join('') + args + '\u01b6' + argumentPad
 }
 
 export const mount = document.querySelector('main')
@@ -37,7 +46,7 @@ function width(i, j) {
 
 // Alternate ordinary and weighted cells. The first and last cells stay
 // independent, so an exhausted budget cannot masquerade as an empty row.
-function* read(input, count, incremental) {
+function* read(input, count, incremental, packed = false) {
   const control = input.startsWith('\ue800') || input.codePointAt(0) >= 0xf9100
   const cell = control ? '\ue811' : '\u01b2'
   const pair = cell + (control ? '\ue814' : '\u01b3')
@@ -66,11 +75,16 @@ function* read(input, count, incremental) {
       const n = sample(i, 2)
       if (n === 130) return result
       const word = n - 131
-      result.push(word & 127)
-      if ((word >> 7) === 129) return result
-      if ((word >> 7) === 128) throw Error('Unexpected OpenType start')
-      result.push(word >> 7)
-      if (i < prefix.length && (result[i-1] !== prefix[i-1] || result[i] !== prefix[i]))
+      if (packed) {
+        if (word >= 16384) throw Error('Truncated layout record')
+        result.push(word >= 8192 ? word - 16384 : word)
+      } else {
+        result.push(word & 127)
+        if ((word >> 7) === 129) return result
+        if ((word >> 7) === 128) throw Error('Unexpected OpenType start')
+        result.push(word >> 7)
+      }
+      if (result.length === prefix.length && prefix.some((v,j) => result[j] !== v))
         throw Error('Changed OpenType prefix')
       if (incremental && performance.now() - start >= 1000) {
         yield result.length
@@ -97,36 +111,34 @@ export async function readSource(source, progress) {
   }
 }
 
-// Only immutable measurements of display glyphs and magnitudes are cached.
-const widths = new Map()
-export function advance(run) {
-  if (!run.length) return 0
-  if (!widths.has(run)) {
-    if (widths.size >= 4096) widths.clear()
-    node.data = run
-    widths.set(run, width(0, run.length))
+// Key only by immutable wire input. Never cache mounted objects or state.
+function memo(fn, capacity = 4096) {
+  const cache = new Map()
+  return (key, ...args) => {
+    if (!cache.has(key)) {
+      if (cache.size >= capacity) cache.clear()
+      cache.set(key, Object.freeze(fn(key, ...args)))
+    }
+    return cache.get(key)
   }
-  return widths.get(run)
 }
+export const project = memo(s => measure('\ue800' + s + '\ue801'))
+export const advance = memo(run => {
+  if (!run) return 0
+  node.data = run
+  return width(0, run.length)
+})
 
 const keys = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789'
 const codes = (value, base) =>
   Array.from(value, (k) => {
     const i = keys.indexOf(k)
     if (i < 0) throw Error('Invalid state key')
-    return String.fromCharCode(base + i)
+    return cp(base + i)
   }).join('')
 
 export function transition(prior, kind, candidate) {
-  return String.fromCharCode(
-    ...measure(
-      '\ue800' +
-        String.fromCharCode(0xe802 + kind) +
-        codes(candidate, 0xe840) +
-        codes(prior, 0xe880) +
-        '\ue801'
-    )
-  )
+  return cp(...project(cp(0xe802 + kind) + codes(candidate, 0xe840) + codes(prior, 0xe880)))
 }
 
 // Both inputs are measured text advances. Four quotient digits are
@@ -134,21 +146,19 @@ export function transition(prior, kind, candidate) {
 export function ratio(width, unit, places = 0) {
   if (!Number.isInteger(+places) || +places < 0 || String(width).length + Number(places) > 10 || unit >= 1e7)
     throw Error('Ratio capacity')
-  const digits = (s, offset) =>
-    Array.from(s.padStart(10, '0'))
-      .reverse()
-      .map((c) => String.fromCharCode(offset + Number(c)))
-  const x = digits(String(width) + '0'.repeat(places), 0xe820)
-  const y = digits(String(unit) + '000', 0xe830)
-  const pairs = x.map((g, i) => y[i] + g).join('')
-  const marks = measure('\ue800' + pairs + '\ue812\ue801')
+  const x = (String(width) + '0'.repeat(places)).padStart(10, '0')
+  const y = (String(unit) + '000').padStart(10, '0')
+  let pairs = ''
+  for (let i=9; i>=0; i--) pairs += cp(0xe830 + Number(y[i]), 0xe820 + Number(x[i]))
+  const marks = project(pairs + '\ue812')
   if (marks.length !== 4) throw Error('Incomplete ratio')
-  return Number(String.fromCharCode(...marks.reverse()))
+  return Number(cp(...marks.slice().reverse()))
 }
 
-// Typed layout records. Cache by the entire immutable request, including
-// the selector, measurements and any state the caller passed in.
-const records = new Map()
+// A weighted pair is already a signed 14-bit word.
+const records = memo((input, size, fuel) =>
+  read(input + '\ue813'.repeat(fuel), 2 + 2 * size, false, true).next().value, 16384)
+
 export function layout(op, args, size = 8, fuel = 512) {
   let input = String.fromCodePoint(0xf9100 + op)
   for (const arg of args) {
@@ -156,24 +166,24 @@ export function layout(op, args, size = 8, fuel = 512) {
     if (!Number.isInteger(n) || n < -8192 || n >= 8192) throw Error('Layout capacity ' + op + ' / ' + n)
     input += String.fromCodePoint(0xf9000 + (n & 127), 0xf9000 + ((n >> 7) & 127))
   }
-  if (!records.has(input)) {
-    let bytes
-    try {
-      bytes = measure(input + '\ue813'.repeat(fuel), 2 + 2 * size)
-    } catch (e) {
-      throw Error('Layout ' + op + ' (' + args.slice(0, 12) + ') ' + e.message)
-    }
-    if (bytes.length % 2) throw Error('Truncated layout record')
-    const result = []
-    for (let i = 0; i < bytes.length; i += 2)
-      result.push(((bytes[i] + 128 * bytes[i + 1] + 8192) % 16384) - 8192)
-    if (records.size >= 16384) records.clear()
-    records.set(input, result)
+  try {
+    return records(input, size, fuel)
+  } catch (e) {
+    throw Error('Layout ' + op + ' (' + args.slice(0, 12) + ') ' + e.message)
   }
-  return records.get(input)
+}
+
+// A terminal vector carries a single origin and step for its regular
+// axis. A nonterminal contains more requests in wire order.
+export function unfold(port, args, request, stride) {
+  const count = Math.min(32, args[1] - args[0])
+  const [more, ...data] = layout(port, args, 3 + stride*count, count <= 8 ? 768 : 2048)
+  if (more) return tuples(data, request).flatMap(v => unfold(port, v, request, stride))
+  const step = data.pop(), start = data.shift()
+  return tuples(data, stride).map((v,i) => [start+i*step, ...v])
 }
 
 export function tuples(words, stride) {
-  if (words.length % stride) throw Error('Invalid record size ' + words.length + '/' + stride + ' ' + words.slice(0,12))
+  if (words.length % stride) throw Error('Invalid record size ' + words.length + '/' + stride)
   return Array.from({ length: words.length / stride }, (_, i) => words.slice(i * stride, (i + 1) * stride))
 }

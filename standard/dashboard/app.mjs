@@ -1,56 +1,84 @@
 import { load } from './modules.mjs'
 import { flow, position } from './flow.mjs'
+import { compose } from './text.mjs'
 import { mount, node, readBudget, useLatinTransport } from './port.mjs'
 
-let example
-let app, state, view, frame, focus, keyboard, regions
-let generation = 0,
-  revision = 0
-const emit = (detail) => dispatchEvent(new CustomEvent('presentation', { detail }))
-
-// Before returning to the browser always restore the last valid string.
-// The mount keeps its extent while the same node is borrowed by Range.
-let content = ''
+let example, app, state, view, frame, focus, keyboard, regions, mark
+let generation = 0, revision = 0, current = 0, content = ''
+const emit = detail => dispatchEvent(new CustomEvent('presentation', { detail }))
+const delay = () => new Promise(resolve => setTimeout(resolve))
+function paintTurn() {
+  return new Promise(resolve => {
+    const timer = setTimeout(resolve, document.hidden ? 0 : 100)
+    requestAnimationFrame(() => {
+      clearTimeout(timer)
+      setTimeout(resolve)
+    })
+  })
+}
+const pixelRatio = () => devicePixelRatio * (window.visualViewport?.scale || 1)
+const pageTop = () => window.visualViewport?.pageTop ?? scrollY
 function restore() {
   if (node.data !== content) node.data = content
 }
 
-// Native scrolling can composite an old text run at a newer scroll offset
-// before the scroll event. Cancel just that difference across the whole
-// node. The timeline contributes +liveY, the last text commit -sampledY.
-// They sum to zero at every matching frame. Neither knows any control.
-const pageTop = () => window.visualViewport?.pageTop ?? scrollY
-let compensation, extent = 0, sampledY = 0
+// Range temporarily borrows the only text node. Restore the last commit
+// before yielding, including during source changes and failed attempts.
+function scheduler(progress, key) {
+  let deadline = performance.now() + (progress ? 100 : 125)
+  return async () => {
+    if (performance.now() < deadline) return
+    if (progress) await progress()
+    else {
+      if (!mount.hasAttribute('aria-busy')) {
+        restore()
+        mount.setAttribute('aria-busy', 'true')
+        await Promise.resolve()
+        const t = frame.targets.find(t => t.key === key)
+        if (t && frame.swatch) {
+          const output = compose(view.density)
+          const range = await output.record(() => output.paint(t, t.x, t.y, 0, -frame.swatch))
+          mark = { range, t, y:t.y }
+          content += range.at(0)
+          restore()
+          report({ repositioned:true, feedback:key })
+        }
+      } else restore()
+      await paintTurn()
+    }
+    deadline = performance.now() + (progress ? 190 : 140)
+  }
+}
+
+// Keep the entire run at its sampled offset until both the sticky
+// range and the body can move together. Native scroll owns the extent.
+let sampledY = 0
 function syncScroll() {
-  const distance = regions.length ? Math.max(0, frame.height - innerHeight) : 0
-  if (distance === extent || typeof ScrollTimeline !== 'function') return
-  compensation?.cancel()
-  extent = distance
-  compensation = undefined
+  document.body.style.height = regions.length ? mount.style.height : ''
+  mount.style.position = regions.length ? 'fixed' : ''
   mount.style.translate = ''
   mount.style.clipPath = ''
-  if (extent) {
-    compensation = mount.animate(
-      [{ transform: 'translateY(0)' }, { transform: 'translateY(' + extent + 'px)' }],
-      { timeline: new ScrollTimeline({ source: document.documentElement }), fill: 'both' }
-    )
-  }
 }
 
 function reposition() {
   if (!regions.length) return false
-  if (compensation) {
-    sampledY = scrollY
-    mount.style.translate = '0 ' + -sampledY + 'px'
-    // Keep the animated raster within the viewport. Oversized surfaces
-    // can be downsampled and filtered across fractional glyph joins.
-    mount.style.clipPath = 'inset(' + sampledY + 'px 0 ' + (extent - sampledY) + 'px 0)'
-  }
+  sampledY = scrollY
+  mount.style.translate = '0 ' + -sampledY + 'px'
+  const below = frame.height - innerHeight - sampledY
+  mount.style.clipPath = 'inset(' + sampledY + 'px 0 ' + Math.max(0, below) + 'px 0)'
   const top = Math.round(pageTop() * 4) / 4
   const moved = position(regions, top, view.visibleHeight, (start, length, text) => {
     node.replaceData(start, length, text)
   })
-  if (moved) content = node.data
+  if (moved) {
+    if (mark) {
+      const {range,t,y} = mark
+      const part = range.at(t.y-y)
+      node.replaceData(node.length-range.length, range.length, part)
+      range.length = part.length
+    }
+    content = node.data
+  }
   return moved
 }
 
@@ -63,24 +91,14 @@ function onScroll() {
 }
 
 async function commit(next, proposed, viewport, { key, show, reset, resized, progress } = {}) {
-  let last = performance.now()
-  async function pause() {
-    if (performance.now() - last < 260) return
-    if (progress) await progress()
-    else {
-      restore()
-      mount.setAttribute('aria-busy', 'true')
-      await new Promise(resolve => setTimeout(resolve, 0))
-    }
-    last = performance.now()
-  }
+  const pause = scheduler(progress, resized ? undefined : key)
+  if (typeof proposed === 'function') proposed = proposed()
   const model = next.project(proposed)
   const changed = reset || model.route !== frame?.route
-  const { content: text, regions: groups, ...result } = await flow(model, viewport, !changed && show && key, pause)
-  // A queued click may cross several navigations, even a round trip.
-  // Keep the capability only while the same target remains visible.
+  const { content:text, regions:groups, ...result } = await flow(model, viewport, !changed && show ? key : undefined, pause)
+  // Revoke queued clicks when a key disappears, even on a round trip.
   for (const t of result.targets) {
-    const old = !reset && frame?.targets.find((prev) => prev.key === t.key)
+    const old = !reset && frame?.targets.find(prev => prev.key === t.key)
     t.generation = old ? old.generation : ++generation
   }
   const target = result.targets.find((t) => t.key === key)
@@ -91,6 +109,7 @@ async function commit(next, proposed, viewport, { key, show, reset, resized, pro
   regions = groups
   focus = changed ? undefined : target?.key
   keyboard = !!(focus && show)
+  mark = undefined
   content = text
   mount.style.width = frame.width + 'px'
   mount.style.height = frame.height + 'px'
@@ -106,60 +125,49 @@ async function commit(next, proposed, viewport, { key, show, reset, resized, pro
   report({ reveal })
 }
 
-let current
-async function process(data) {
-  current = data.revision
+async function process({type, key:k, hit, shift, revision, program, size}) {
+  current = revision
   try {
-    if (data.repeat) return
-    const k = data.key
-    if (data.type === 'apply' || k === 'e') {
-      let last = 0
-      const next = await load(data.program || example, async () => {
-        if (performance.now() - last < 240) return
-        restore()
-        await new Promise((resolve) => setTimeout(resolve, 0))
-        last = performance.now()
-      })
-      return await commit(next, next.initial, view, { reset: true })
+    if (type === 'apply' || k === 'e' || k === 'r') {
+      const next = k === 'r' ? app : await load(program || example, scheduler())
+      return await commit(next, next.initial, view, { reset:true })
     }
-    if (!frame) return
-    if (data.type === 'resize') {
-      if (sameSize(view, data)) return
-      return await commit(app, state, data, { key: focus, show: keyboard, resized: true })
-    }
-    if (data.type === 'blur' || k === 'Escape') {
-      if (focus) return await commit(app, state, view)
-      return
-    }
-    if (k === 'r') return await commit(app, app.initial, view, { reset: true })
+    if (size) return await commit(app, state, size, { key:focus, show:keyboard, resized:true })
     const { targets } = frame
     if (k === 'Tab' && targets.length) {
-      let i = targets.findIndex((t) => t.key === focus)
-      if (i < 0 && data.shift) i = 0
-      const next = targets[(i + (data.shift ? -1 : 1) + targets.length) % targets.length]
-      return await commit(app, state, view, { key: next.key, show: true })
+      const i = targets.findIndex(t => t.key === focus)
+      const n = targets.length
+      const next = targets[((i < 0 && shift ? 0 : i) + (shift ? -1 : 1) + n) % n]
+      return await commit(app, state, view, { key:next.key, show:true })
     }
-    const click = data.type === 'click'
-    if (!click && !['Enter', ' '].includes(k)) return
-    const key = click ? data.hit?.key : focus
-    if (!targets.some((t) => t.key === key && (!click || t.generation === data.hit.generation))) {
-      if (keyboard) await commit(app, state, view)
-      else focus = undefined
-      return
-    }
-    await commit(app, app.step(state, key), view, { key, show: !click })
+    const click = type === 'click'
+    if (click || k === 'Enter' || k === ' ') {
+      const key = click ? hit?.key : focus
+      if (targets.some(t => t.key === key && (!click || t.generation === hit.generation)))
+        return await commit(app, () => app.step(state, key), view, { key, show:!click })
+      if (click && hit) return // A revoked press cannot clear the new frame's focus.
+      if (!keyboard) focus = undefined
+    } else if (type !== 'blur' && k !== 'Escape') return
+    if (focus) await commit(app, state, view)
   } catch (e) {
-    console.warn(e.message)
+    // Keep the last frame interactive. Retry the latest failed size on
+    // real input, without looping on resize observers or density changes.
+    if (size && size === viewport) retryResize = true
+    if (mark) {
+      content = content.slice(0, content.length-mark.range.length)
+      mark = undefined
+      restore()
+      report({ repositioned:true })
+    }
     restore()
-    emit({ error: e.message, revision: current })
+    emit({ error:e.message, revision })
   } finally {
     mount.removeAttribute('aria-busy')
     restore()
   }
 }
 
-// Keep a scrollbar gutter once it appears until the next viewport change.
-// Otherwise a breakpoint could alternate between a short and a tall frame.
+// Keep the scrollbar gutter until the viewport changes to avoid oscillation.
 let viewportWidth, viewportHeight, available
 function size() {
   if (viewportWidth !== innerWidth || viewportHeight !== innerHeight) {
@@ -169,53 +177,50 @@ function size() {
   }
   available = Math.min(available, document.documentElement.clientWidth || innerWidth)
   // Keep the layout width on pinch, but fit sticky groups to the visible height.
-  const density = devicePixelRatio * (window.visualViewport?.scale || 1)
   const visibleHeight = Math.round(window.visualViewport?.height || innerHeight)
-  return { width: available, height: innerHeight, visibleHeight, density }
+  return { width: available, height: innerHeight, visibleHeight, density:pixelRatio() }
 }
-function sameSize(a, b) {
-  return a.width === b.width && a.height === b.height && a.density === b.density && a.visibleHeight === b.visibleHeight
+// Snapshot coordinates at dispatch and serialize commits, including
+// source replacement. No program can publish over a later one.
+let viewport, tail, retryResize = false, pending = Promise.resolve()
+function enqueue(event) {
+  // Coalesce only adjacent, unstarted resizes. Input freezes its viewport.
+  if (event.size && tail?.size) return Object.assign(tail, event)
+  tail = event
+  pending = pending.then(delay).then(async () => {
+    if (tail === event) tail = undefined
+    await process(event)
+    if (tail) await paintTurn()
+  })
 }
-
-// Bind coordinates at event time. Process the resulting capabilities in
-// order, including events queued while a new program is still loading.
-const queue = []
-function enqueue(data) {
-  queue.push(data)
-  if (queue.length === 1)
-    setTimeout(async () => {
-      while (queue.length) {
-        await process(queue[0])
-        queue.shift()
-      }
-    }, 0)
-}
-let viewport
-const send = (type, fields) => {
-  if (type === 'resize' || type === 'click' || type === 'key') {
+function send(type, fields) {
+  // A paste can arrive from the very same resize event. Settle that
+  // viewport before replacing the program, even if the new source fails.
+  if (type !== 'blur') {
     const next = size()
-    if (!sameSize(next, viewport)) {
+    if ((retryResize && type !== 'resize') || Object.keys(next).some(k => next[k] !== viewport[k])) {
+      retryResize = false
       viewport = next
-      enqueue({ type: 'resize', revision: ++revision, ...viewport })
+      enqueue({ size:next, revision:++revision })
     }
     if (type === 'resize') return
   }
-  if (type === 'apply' || (!fields?.repeat && ['r', 'e'].includes(fields?.key))) revision++
+  if (type === 'apply' || ['r', 'e'].includes(fields?.key)) revision++
   enqueue({ type, revision, ...fields })
 }
 function contains(t, x, y) {
   return x >= t.x && x < t.x + t.w && y >= t.y && y < t.y + t.h
 }
 function hit(e) {
-  if (view.width !== viewport.width || view.height !== viewport.height) return
-  const left = scrollX, top = compensation ? sampledY : scrollY
+  // The pending viewport has no hit map yet. Capture the target the
+  // user can see, then check its generation when the queue reaches it.
+  const left = scrollX, top = regions.length ? sampledY : scrollY
   const t = frame.targets.findLast(t => contains(t, e.clientX + left, e.clientY + top))
   // Freeze the displayed client bounds. Scrolling mutates the live targets.
-  return t && { ...t, x: t.x - left, y: t.y - top }
+  return t && { key:t.key, generation:t.generation, x:t.x-left, y:t.y-top, w:t.w, h:t.h }
 }
 function listen() {
-  // All controls share one native element. Releasing outside a virtual
-  // control still produces a click, even over a different control.
+  // A release over another control still generates a native click.
   let press
   mount.onpointerdown = e => { press = { id: e.pointerId, hit: hit(e) } }
   mount.onpointerup = e => {
@@ -227,9 +232,11 @@ function listen() {
   }
   mount.onclick = (e) => {
     const down = press
+    if (down && e.pointerId != null && down.id !== e.pointerId) return
     press = undefined
     if (down?.cancelled) return
-    send('click', { hit: down && down.id === e.pointerId ? down.hit : hit(e) })
+    // Even an empty press remains empty if layout moves a button under it.
+    send('click', { hit: down ? down.hit : hit(e) })
   }
   addEventListener('scroll', onScroll)
   window.visualViewport?.addEventListener('scroll', onScroll)
@@ -237,31 +244,31 @@ function listen() {
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) send('blur')
   })
-  addEventListener('resize', () => send('resize'))
-  // Switch tile limits immediately. Refine band joins once a pinch settles.
-  let settle
-  window.visualViewport?.addEventListener('resize', () => {
-    clearTimeout(settle)
-    const dense = devicePixelRatio * visualViewport.scale > 3
-    if (dense !== (viewport.density > 3)) send('resize')
-    else settle = setTimeout(() => send('resize'), 120)
-  })
-  // Chromium can change density without firing resize or a media query
-  // change. Only sample the ratio here. No layout reads or paints at rest.
-  let density = devicePixelRatio
-  requestAnimationFrame(function watchDensity() {
-    if (density !== devicePixelRatio) {
-      density = devicePixelRatio
+  // A capture or rotation can expose a transient backing viewport.
+  // Read once across two animation frames. Real input samples size itself.
+  let measuring = false
+  function resize() {
+    if (measuring) return
+    measuring = true
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      measuring = false
       send('resize')
-    }
+    }))
+  }
+  addEventListener('resize', resize)
+  // The font chooses the tile limit. Sample pinch and device scale
+  // together, including changes with no window resize event.
+  window.visualViewport?.addEventListener('resize', resize)
+  requestAnimationFrame(function watchDensity() {
+    if (pixelRatio() !== viewport.density) resize()
     requestAnimationFrame(watchDensity)
   })
-  // A native scrollbar can change the usable width without a window resize.
-  new ResizeObserver(() => send('resize')).observe(document.documentElement)
+  // A scrollbar can change width without resizing the window.
+  new ResizeObserver(resize).observe(document.documentElement)
   addEventListener('keydown', (e) => {
     if (e.altKey || e.ctrlKey || e.metaKey) return
     if (['Tab', 'Enter', ' ', 'Escape'].includes(e.key)) e.preventDefault()
-    send('key', { key: e.key, shift: e.shiftKey, repeat: e.repeat })
+    if (!e.repeat) send('key', { key:e.key, shift:e.shiftKey })
   })
   addEventListener('paste', (e) => {
     const program = e.clipboardData.getData('text/plain')
@@ -273,10 +280,9 @@ function listen() {
 // Never yield to the renderer with a raw wire input in the node.
 export async function start(program, probe, status) {
   example = program
-  current = revision
   const show = async message => {
     status(message)
-    await new Promise(resolve => setTimeout(resolve, 0))
+    await delay()
     mount.className = ''
   }
   await show('Checking font layout…')

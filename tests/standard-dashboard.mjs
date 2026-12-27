@@ -1,4 +1,4 @@
-import { instrument, audit, fonts, controls } from './standard-dashboard-audit.mjs'
+import { instrument, audit, legacyToggle, fonts, controls } from './standard-dashboard-audit.mjs'
 import { recovery } from './standard-dashboard-recovery.mjs'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
@@ -206,13 +206,18 @@ async function exercise(width, dpr) {
   const budget = await page.evaluate(() => widths.get('\ue815'))
   assert.ok(Number.isInteger(budget) && budget > 0 && budget <= 16)
   for (const entry of traces) {
-    assert.equal(entry.fuel, entry === traces[0] ? 2048 : budget * 1024)
+    if (entry.args) assert.equal(entry.fuel, 27 * 1024)
+    else assert.equal(entry.fuel, entry === traces[0] ? 2048 : budget * 1024)
     const id = entry.source === disk('loading.lua').toString() ? 'loading' :
       [...modules].find(([, v]) => v === entry.source)?.[0]
     assert.ok(id)
     assert.equal(entry.start, 129)
     assert.equal(entry.end, 130)
-    assert.deepEqual(entry.marks, streams[id + ':' + entry.event], id)
+    if (entry.args) {
+      // Deferred calls have runtime arguments. native.json verifies each
+      // complete record against ot, independently of the initial strip.
+      assert.ok(entry.args.length && entry.marks.at(-1) === 0)
+    } else assert.deepEqual(entry.marks, streams[id + ':' + entry.event], id)
   }
   if (!mobile) {
     writeFileSync(dir + 'initial.json', JSON.stringify(traces, null, 2))
@@ -429,6 +434,7 @@ async function exercise(width, dpr) {
     const first = fragments[left]
     fragments[left] = fragments[right]
     fragments[right] = first
+    fragments.push(await legacyToggle(page))
     const altered = fragments
       .join('\x1e')
       .replace('Total Revenue', 'Net revenue')
