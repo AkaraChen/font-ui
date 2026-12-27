@@ -136,7 +136,6 @@ def meta(m, register, promote, remove, pop, env, getenv, getcaller):
     r(["errorCaller", ENV, VAL], [(2, env), "raise", 3])
     for i, c in enumerate(RESULTS):
         r(["raise", VAL, "returnMore", c, *([VAL] * i)], ["raise", 2])
-    r(["raise", VAL], ["runtime.error.raised", 2])
 
 
 def access(m, register, promote):

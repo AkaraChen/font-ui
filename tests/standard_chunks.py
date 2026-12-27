@@ -371,6 +371,184 @@ def matrix(workers=1):
             fuel=fuel,
         )
 
+    # forward-chars
+    for i, (src, expected, fuel) in enumerate(
+        [
+            (
+                'local function r(i,j) if i<=j then return i,r(i+1,j) end end assert(string.char(r(64,85))=="@ABCDEFGHIJKLMNOPQRSTU")',
+                1,
+                8192,
+            ),
+            (
+                "local function r(i,j) if i<=j then return i,r(i+1,j) end end assert(utf8.char(r(122,145))==utf8.char(122)..utf8.char(r(123,145)))",
+                1,
+                16384,
+            ),
+            (
+                'local function f(n)if n>0 then return n,f(n-1) end end assert(select("#",f(25),89)==2)',
+                1,
+                8192,
+            ),
+            (
+                'local function f(n)if n>0 then return n,f(n-1) end end assert(string.char(f(22),65)==string.char(22).."A")',
+                1,
+                8192,
+            ),
+            (
+                "local function f(n)if n>0 then return n,f(n-1) end end local a=string.char(f(128)) assert(#a==128 and a:byte(1)==128 and a:byte(128)==1)",
+                1,
+                131072,
+            ),
+            (
+                'local function f(n)if n>0 then return n,f(n-1) end end assert(select("#",f(128))==128)',
+                1,
+                32768,
+            ),
+            (
+                'local function f(n)if n>0 then return n,f(n-1) end return nil, false, 50 end assert(select("#",f(22))==25)',
+                1,
+                8192,
+            ),
+            (
+                'local function f(n)if n>0 then return n,f(n-1) end end assert(select("#",f(32))==33)',
+                -1,
+                8192,
+            ),
+            (
+                "local function f(n)if n>0 then return n,f(n-1) end end assert(string.char(f(19)):byte(12)==9)",
+                -1,
+                8192,
+            ),
+            (
+                'local function f(n)if n>0 then return n,f(n-1) end return 88,89 end assert(string.char(f(21)):sub(-2)=="XY")',
+                1,
+                8192,
+            ),
+            (
+                'local function f(n)if n>0 then return n,f(n-1) end end local function g()return "a",false,f(20)end local a=table.pack(g()) assert(a.n==22 and a[1]=="a" and a[2]==false and a[3]==20 and a[22]==1)',
+                1,
+                8192,
+            ),
+            (
+                "local function f(n)if n>0 then return n,f(n-1) end end local function p()return string.char(f(19)) end local ok,s=pcall(p) assert(ok and #s==19)",
+                1,
+                8192,
+            ),
+            (
+                "local function f(n)if n>0 then return n,f(n-1) end return nil end local function p()return string.char(f(19)) end assert(not pcall(p))",
+                1,
+                8192,
+            ),
+            (
+                "local function f(n)if n>0 then return 300,f(n-1) end end local function p()return string.char(f(19)) end assert(not pcall(p))",
+                1,
+                8192,
+            ),
+            (
+                'local function f(n)if n>0 then return 0,f(n-1) end end assert(string.char(f(25))==string.rep("\\0",25))',
+                1,
+                8192,
+            ),
+            (
+                "local function r(i,j) if i<=j then return i,r(i+1,j) end end assert(utf8.char(r(95,124)):byte(16)==110)",
+                1,
+                8192,
+            ),
+        ],
+        1,
+    ):
+        check(
+            f"forward-chars-{i}",
+            src,
+            max(expected, 0),
+            status=FAILED if expected < 0 else RETURNED,
+            fuel=fuel,
+        )
+
+    # dyadic-boundary
+    for i, (src, expected, fuel) in enumerate(
+        [
+            ("assert(2^53/2==2^52)", 1, 8192),
+            ("assert(2^52/4==2^50)", 1, 8192),
+            ("assert(-2^50/8==-2^47)", 1, 8192),
+            ("assert(10000000/8==1250000.0)", 1, 8192),
+            ("assert(10000001/2==0x4c4b40.8)", 1, 8192),
+            ("assert((2^53/2-0.5)<4503599627370496)", 1, 8192),
+            ("assert(not(2^52-0.5>=4503599627370496))", 1, 8192),
+            ("assert(-(2^52-0.5)>-4503599627370496)", 1, 8192),
+            ("assert(2^52-0.5==0x1FFFFFFFFFFFFFp-1)", 1, 8192),
+            ("assert(2^52-0.5>4503599627370495)", 1, 8192),
+            ("assert(2^52-0.5<4503599627370496)", 1, 8192),
+            ("assert(2^52-0.5<=4503599627370496)", 1, 8192),
+            ("assert(4503599627370496>2^52-0.5)", 1, 8192),
+            ("assert(4503599627370496>=2^52-0.5)", 1, 8192),
+            ("assert(-4503599627370496<-(2^52-0.5))", 1, 8192),
+            ("assert(-4503599627370495>-(2^52-0.5))", 1, 8192),
+            ("assert(4503599627370495<2^52-0.5)", 1, 8192),
+            ("assert(2^52-0.5>=4503599627370496)", -1, 8192),
+            ("assert(2^52-0.5<4503599627370495)", -1, 8192),
+            ("assert(2^52-0.5==2^52)", -1, 8192),
+            ("assert(2^52-0.5==4503599627370495)", -1, 8192),
+            ("assert(100000.0-0.5==0x30D3Fp-1)", 1, 8192),
+            ("assert(100000.0-0.5>99999 and 100000.0-0.5<100000)", 1, 8192),
+            ("assert(2^53-0.5==2^53)", 1, 8192),
+            ("assert(2^50-0.5<2^50)", 1, 8192),
+            ('assert(math.type(2^53/2)=="float")', 1, 0),
+            ("assert(10000000/8==1250001)", -1, 8192),
+        ],
+        1,
+    ):
+        check(
+            f"dyadic-boundary-{i}",
+            src,
+            max(expected, 0),
+            status=FAILED if expected < 0 else RETURNED,
+            fuel=fuel,
+        )
+
+    # ratio-and-unary
+    for i, (src, expected, fuel) in enumerate(
+        [
+            ("assert(1/3==1/3)", 1, 0),
+            ("assert(1/2==1/3)", -1, 0),
+            ("assert(1/2~=1/3)", 1, 0),
+            ("assert(1/3~=1/2)", 1, 0),
+            ("assert(1/2==1/2)", 1, 0),
+            ("assert(1/3==1/4)", -1, 0),
+            ("assert(0.125==1/8 and 1/8==0.125)", 1, 0),
+            ("assert(-0.2==-1/5 and -1/5==-0.2)", 1, 0),
+            ("assert(1/3==0.333)", -1, 0),
+            (
+                'local n=0 local function f() n=n+1 return nil,"xx" end local x=math.sin(0,f()) assert(x==0 and n==1)',
+                1,
+                0,
+            ),
+            ("local x=math.abs(-7,1,2) assert(x==7)", 1, 0),
+            ("assert(math.abs(4,8)==8)", -1, 0),
+            ('assert(math.type(2.0,2)=="float")', 1, 0),
+            ("assert(math.floor(3.125,true)==3)", 1, 0),
+            (
+                'local x=0 local function f(k) if k>0 then return k,f(k-1) end end assert(select("#",f(37))==37)',
+                1,
+                8192,
+            ),
+            ("local s=0 for i=1,5 do if i%2==1 then s=s+i else s=s-i end end assert(s==3)", 1, 0),
+            (
+                "local a=0 do goto again a=1 ::again:: a=a+5 end do goto again a=1 ::again:: a=a+7 end assert(a==12)",
+                1,
+                0,
+            ),
+        ],
+        1,
+    ):
+        check(
+            f"ratio-and-unary-{i}",
+            src,
+            max(expected, 0),
+            status=FAILED if expected < 0 else RETURNED,
+            fuel=fuel,
+        )
+
     # repeated-return
     for i, (src, expected, fuel) in enumerate(
         [

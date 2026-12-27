@@ -22,13 +22,13 @@ from standard import FONT, ROOT, dump, sha, shape, wire
 # Remove an item from this set as soon as the real assertions succeed.
 OPEN_RANGES = [
     (
-        "language",
-        "math",
-        253,
-        254,
-        2,
-        "half unit either side of the integer precision boundary",
-        [(23, 30), (244, 245), (253, 254)],
+        "library",
+        "calls",
+        210,
+        219,
+        32,
+        "stack metadata counts callable-table receiver arguments",
+        [(196, 196), (210, 219)],
     ),
     (
         "library",
@@ -149,6 +149,69 @@ SYNTAX_RANGES = [
 ]
 
 RANGES = [
+    (
+        "language",
+        "math",
+        253,
+        254,
+        2,
+        "half unit either side of the integer precision boundary",
+        [(23, 30), (244, 245), (253, 254)],
+    ),
+    (
+        "language",
+        "calls",
+        283,
+        315,
+        18,
+        "recursive unpack, holes, adjusted returns and table constructor tails",
+    ),
+    ("library", "calls", 319, 322, 1, "surplus arguments to raw operations, sine and sort"),
+    ("language", "calls", 495, 501, 1, "long method name, implicit self and member access"),
+    (
+        "library",
+        "nextvar",
+        547,
+        570,
+        15,
+        "insert and remove preserve explicit n and a negative key",
+    ),
+    (
+        "library",
+        "nextvar",
+        572,
+        574,
+        15,
+        "insert and remove keep an absent n and a negative key",
+        [(547, 566), (572, 574)],
+    ),
+    (
+        "library",
+        "nextvar",
+        576,
+        578,
+        15,
+        "removing from the empty sequence leaves the minus-one key",
+        [(547, 566), (576, 578)],
+    ),
+    (
+        "language",
+        "math",
+        53,
+        54,
+        1,
+        "near the significand boundary a unit step down is distinguishable",
+        [(23, 30), (53, 54)],
+    ),
+    (
+        "library",
+        "pm",
+        131,
+        133,
+        1,
+        "string.char consumes two recursive lists of 128 bytes",
+        [(125, 133)],
+    ),
     ("language", "calls", 223, 238, 3, "__call chain overflow in regular and tail calls"),
     (
         "language",
@@ -2147,7 +2210,6 @@ RANGES = [
     ("library", "nextvar", 583, 587, 5, "insert at head and pop", [(580, 581), (583, 587)]),
     ("library", "nextvar", 589, 597, 6, "insert and shift sequence left"),
     ("library", "nextvar", 599, 606, 7, "remove, invalid indices and length"),
-    ("library", "nextvar", 547, 569, 14, "insert, remove and protected failures"),
     (
         "library",
         "coroutine",

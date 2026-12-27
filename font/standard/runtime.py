@@ -259,13 +259,53 @@ def runtime(m):
     clear = proj([(["H", tagged], [(1, release)])])
     take = at_cursor([(1, place_cursor), (0, const([PC], []))])
 
+    # Saving or removing the cursor releases the lookahead first.
+    # Each destination occurs once. Tag the labels of its page in one
+    # context, then restore all of them, inserting PC only at the
+    # requested column. Nested ends can appear in arbitrary order.
+    from labels import LABELS
+    from lex import BODY, REPEAT, WHILE
+
+    jump_width = 4
+    targets = list(dict.fromkeys([*END, *FUN, *BODY, *NEXT, *WHILE, *ELSE, *FI, *UNTIL, *REPEAT]))
+    src_targets = ["src." + t for t in targets]
+    active_targets = ["peek." + t for t in targets]
+
+    def project_page(keys, operation):
+        return a.classified(
+            [
+                (["H", *([keys] * k)], [(i, operation) for i in range(k, 0, -1)])
+                for k in range(jump_width, 0, -1)
+            ]
+        )
+
+    select_page = project_page(src_targets, ch(src_targets, active_targets))
+    pages = [
+        a.lookup(6, [select_page], visible=["H", *src_targets[i : i + jump_width]])
+        for i in range(0, len(targets), jump_width)
+    ]
+    columns = []
+    for col in range(jump_width):
+        mark = a.change(
+            {
+                g: [s, PC] if i % jump_width == col else [s]
+                for i, (g, s) in enumerate(zip(active_targets, src_targets))
+            }
+        )
+        columns.append(
+            a.lookup(6, [project_page(active_targets, mark)], visible=["H", *active_targets])
+        )
+    jumps = {t: (pages[i // jump_width], columns[i % jump_width]) for i, t in enumerate(targets)}
+
     def jump(labels):
-        # A filter exposes just the chosen label to a common jump rule.
-        # The same subtable is reusable for functions and every loop.
-        return [
-            a.context([(["H", SOURCE], [(1, place_cursor)])], visible=["H", "src." + t])
-            for t in labels
-        ]
+        # Named labels can be shadowed in a different block. A name
+        # does not have the one-occurrence property of numbered tokens.
+        if labels is LABELS:
+            return [
+                a.context([(["H", SOURCE], [(1, place_cursor)])], visible=["H", "src." + t])
+                for t in labels
+            ]
+        return [jumps[label] for label in labels]
 
     skip = jump(END)
     enter = jump(FUN)
@@ -626,6 +666,7 @@ def runtime(m):
         "tryRun",
         "joinHead",
         "prefixPart",
+        "prefixByte",
         "methodInfo",
         "printFirst",
         "suffixType",
@@ -662,6 +703,8 @@ def runtime(m):
         "fractionOther",
         "shorterRight",
         "ratioRight",
+        "integerPeer",
+        "wordPeer",
         "scaledRight",
         "powerBase",
         "roundMagnitude",
@@ -901,6 +944,7 @@ def runtime(m):
         "returnTable",
         "packedPrefix",
         "prefixNext",
+        "prefixCharNext",
         "converted",
         "foldText",
         "moreChars",
@@ -990,7 +1034,7 @@ def runtime(m):
     assignment_continuations(m, COUNT, look, register, promote)
     r(["stmt", "moreGlobals"], ["globalResults"])
     look(["stmt"], ["statement"])
-    from labels import JUMPS, LABELS, forward_jumps
+    from labels import JUMPS, forward_jumps
 
     forward_jumps(m, look, take, remove, jump, env, getenv)
 
@@ -1777,4 +1821,7 @@ def runtime(m):
 
     decimal64(m, register, promote, take)
     syntax(m, look, take, remove, OP, copy, drop)
+    # Install the final error destination after all value-list and
+    # character conversion continuations have registered their unwind.
+    r(["raise", VAL], ["runtime.error.raised", 2])
     return output(m, proj, copy, drop, register, promote) | rename(tagged, SOURCE)

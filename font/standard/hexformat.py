@@ -1,5 +1,7 @@
 """Binary normalization and hexadecimal floating point rendering."""
 
+from math import gcd
+
 from arithmetic import VALUES
 from lex import INTEGERS as U
 from lex import SIGNED
@@ -76,6 +78,21 @@ def hex_format(m, register, move, ch, opts, text):
     move(
         ["decimalTail", "dyadic", integer, neg, SIGNED, SIGNED, "compare"],
         ["hexValue", "decimalValue", 5, 6, empty, "hexMeet", 3, 4],
+    )
+    # A fraction of a unit on the fixed decimal grid has a small
+    # reduced denominator. The two cross-products fit in 22 bits.
+    # Comparing them directly also avoids expanding recurring binary
+    # digits when the rational numbers are plainly different.
+    reduced = {
+        VALUES[i]: [VALUES[i // gcd(i, 1000)], U[1000 // gcd(i, 1000)]] for i in range(-999, 1000)
+    }
+    r(
+        ["ratioRight", "decimalValue", list(reduced), zero, SIGNED, U[1:]],
+        ["ratioRight", "ratio", (3, reduced), 5, 6],
+    )
+    r(
+        ["decimalTail", "ratio", SIGNED, U[1:], list(reduced), zero, "compare"],
+        ["ratioRight", "ratio", 3, 4, (5, reduced)],
     )
     # A terminating binary fraction can also arrive as a ratio,
     # for example when a wide coefficient is repeatedly halved.

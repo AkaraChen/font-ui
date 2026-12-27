@@ -31,6 +31,11 @@ def wide_alu(m, ptr, get, rhs, operand, output, result):
     # The decimal reader already fetched one operand. Keep the two
     # limbs in order and feed them directly to the shared bit expander.
     r(
+        ["decimalHead", wide, numbers, numbers, PTR, PTR, ordered],
+        ["read", "?", "wordPeer", 5, 6, (6, ptr), 7],
+        after=get,
+    )
+    r(
         ["decimalHead", wide, numbers, numbers, PTR, numbers, ordered],
         ["wordKind", 2, 3, 4, "wideRhs", 6, 7],
     )

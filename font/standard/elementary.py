@@ -6,7 +6,7 @@ from arithmetic import VALUES, ZERO
 from lex import INTEGERS as U
 from lex import SIGNED
 from machine import rename
-from runtime import COUNT, PTR, SPECIAL
+from runtime import COUNT, PTR, RESULTS, SPECIAL, VAL
 from words32 import D
 
 
@@ -22,6 +22,22 @@ def elementary(m, register):
     r = m.rule
     pos, neg, nan = SPECIAL
     minus = SIGNED[: -len(U)]
+    # The arguments are already evaluated. Only the first value
+    # is inspected by a unary math function, even for open lists.
+    unary = [
+        "math.sin",
+        "math.cos",
+        "math.sqrt",
+        "math.exp",
+        "math.abs",
+        "math.ceil",
+        "math.floor",
+        "math.type",
+        "math.tointeger",
+        "math.modf",
+    ]
+    for i, c in enumerate(RESULTS[2:], 2):
+        r(["call", c, *([VAL] * i), unary], ["call", COUNT[1], i + 2, i + 3])
     # These are unary substitutions over the immediate integer alphabet.
     # Their run-time input is a value, including calculated arguments,
     # never the spelling of a literal or the name of the caller.

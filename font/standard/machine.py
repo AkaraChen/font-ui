@@ -57,7 +57,13 @@ class Machine:
                 k -= 1
             if len(cells[k]) > 1 and isinstance(cells[k][-1], str):
                 cells[j].append(cells[k].pop())
-        actions = [(0, k) for k in before]
+
+        def at_head(steps):
+            for step in steps:
+                for lookup in step if isinstance(step, tuple) else (step,):
+                    yield (0, lookup)
+
+        actions = list(at_head(before))
         for i in reversed(range(len(lhs))):
             values = seq(lhs[i])
             self.stack.update(values)
@@ -82,7 +88,7 @@ class Machine:
                     j = len(self.maps)
                     self.maps.append(mapping)
                 actions.append((i + 1, -1 - j))
-        actions.extend((0, k) for k in after)
+        actions.extend(at_head(after))
         self.rules.append((["H", *lhs], actions))
         self.heads.extend(seq(lhs[0]))
 

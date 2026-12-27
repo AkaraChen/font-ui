@@ -174,6 +174,67 @@ def numbers(m, take, register, look, promote):
     r(["got", integers, "dyadicFlip"], ["expandBits", 2, "invertBits", "dyadicFloor"])
     for order in ("le", "gt"):
         r(["got", integers, "dyadicFloor", SIGNED, order], [order, 2, 4])
+    # For integral peers keep all 64 bits.
+    from runtime import DATA
+
+    wide = ["longBits", "wideNumber"]
+    r(
+        ["decimalHead", dyadic, integers, scales, PTR, PTR, ORDERS],
+        ["read", "?", "integerPeer", 3, 4, 6, (6, transfer), 7],
+        after=collect,
+    )
+    for peer in ([wide, integers, integers], ["decimalValue", ZERO, integers]):
+        r(
+            ["integerPeer", *peer, integers, scales, PTR, ORDERS],
+            ["lt", 5, ZERO, "dyadicSign", 5, (6, inverse), 7, (8, rounded)],
+        )
+    for order in ("le", "gt"):
+        r(["got", integers, "dyadicFloor", PTR, order], [order, 2, 4])
+    # Resolve which operand is fractional *before* queuing either
+    # word for comparison. The sign test uses that same queue.
+    reverse_round = rename(ORDERS, ["gt", "le", "gt", "le"])
+    r(
+        ["wordPeer", dyadic, integers, scales, PTR, PTR, ORDERS],
+        ["lt", 3, ZERO, "dyadicSign", 3, (4, inverse), 5, (7, reverse_round)],
+    )
+    r(["wordPeer", DATA, DATA, DATA, PTR, PTR, ORDERS], ["expandBits", 5, "wideRhs", 6, 7])
+    # Division by a positive binary power uses the same normalizer as
+    # hexadecimal literals. Preserve a nonzero remainder as a dyadic.
+    downscale = {UINT[1 << e]: VALUES[-e] for e in range(1, 11)}
+    r(
+        ["decimalLeftOp", wide, integers, integers, list(downscale), "divide"],
+        ["wordKind", 2, 3, 4, "powerQuotient", (5, downscale)],
+    )
+    r(
+        ["bits", *[D] * 10, D[8:16], "powerQuotient", scales],
+        ["bits", *range(2, 13), "negativeBits", "absoluteCoefficient", 14, "negateProduct"],
+    )
+    r(
+        ["bits", *[D] * 10, D[:8], "powerQuotient", scales],
+        ["bits", *range(2, 13), "binaryHalve", 14],
+    )
+    # Subtract exact eighths from a wide integral value. Round the signed
+    # numerator only after combining the two operands. Reject a shift that
+    # would lose the sign before reaching the floating point conversion.
+    eighth = {VALUES[125 * n]: VALUES[n] for n in range(-7, 8) if n}
+    r(
+        ["wordKind", "decimalValue", list(eighth), ZERO, "wideRhs", PTR, "sub"],
+        ["expandBits", "?", "minusEighths", (3, eighth), (6, transfer)],
+        after=collect,
+    )
+    r(
+        ["wordKind", "decimalValue", ZERO, integers, "minusEighths"],
+        ["expandBits", 4, "minusEighths"],
+    )
+    for hi, top in ((D[:8], D[0]), (D[56:], D[15])):
+        r(
+            ["bits", *[D] * 9, hi, top, "minusEighths", SIGNED],
+            ["bits", *range(2, 13), "shiftBits", UINT[3], "shl", "subtractPart", 14],
+        )
+    reorder_number(
+        ["got", integers, "subtractPart", SIGNED],
+        ["sub", 4, 2, "asFloat", "scaledCoefficient", VALUES[-3]],
+    )
     # A full hexadecimal word can have its sign bit set. Round its
     # unsigned magnitude to 53 bits once, before applying the exponent.
     # Only the discarded bits and parity of the retained bit matter.

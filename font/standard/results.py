@@ -746,6 +746,41 @@ def sparse_results(m, look, take, env, getenv, getcaller, register, remove, pop,
         ["new", 9, 3, "nil", "packedPrefix", (4, advance), 5, 6],
     )
     r(["morePrefix", TOKENS, *prefix], ["prefixOutput", 3, 4, 5, 6, "spread"])
+    # Consumers that only walk forward need no intermediate table.
+    # Require the closing parenthesis before expanding the tail.
+    converters = ["string.char", "utf8.char"]
+    look(["linkedResult", *prefix, "arg", COUNT[0], converters], ["prefixChars", 2, 3, 4, 5, 8])
+    r(
+        ["prefixChars", "rp", PTR, U, U, PTR, converters],
+        ["read", 3, "prefixByte", 5, 6, "emptyString", 7],
+        [take],
+    )
+    r(
+        ["prefixChars", TOKENS, *prefix, converters],
+        ["prefixOutput", 3, 4, 5, 6, "spread", "arg", COUNT[0], 7],
+    )
+    tail = [U, PTR, [*STRING, *PTR], converters]
+    move(
+        ["prefixByte", VAL, ENV, "nil", *tail],
+        ["call", COUNT[1], 2, 8, "prefixConverted", 3, 5, 6, 7, 8],
+    )
+    r(["raise", VAL, "prefixConverted", ENV, *tail], ["raise", 2])
+    move(
+        ["got", [*STRING, *PTR], "prefixConverted", ENV, *tail],
+        ["new", "pair", 2, 7, "prefixCharNext", 4, 5, 6, 8],
+    )
+    move(["prefixCharNext", PTR, PTR, U, PTR, converters], ["read", 3, "prefixByte", 4, 5, 2, 6])
+    r(["prefixCharNext", PTR, "nil", U[0], PTR, converters], ["got", 2])
+    move(["prefixCharNext", PTR, "nil", U[1:], PTR, converters], ["charRun", U[1], 4, 5, 2, 6])
+    look(
+        ["linkedResult", *prefix, "arg", COUNT[1], SINGLE[35], "select"],
+        ["linkedCount", 2, 3, 4, 5],
+    )
+    r(["linkedCount", "rp", PTR, U, U, PTR], ["add", 4, 5], [take])
+    r(
+        ["linkedCount", TOKENS, *prefix],
+        ["prefixOutput", 3, 4, 5, 6, "spread", "arg", COUNT[1], SINGLE[35], "select"],
+    )
     r(["linkedResult", *prefix], ["prefixOutput", 2, 3, 4, 5, "spread"])
     r(["packedPrefix", *prefix], ["prefixOutput", 2, 3, 4, 5, "wideExit"])
     # The next link is live on the stack, so collection can safely
