@@ -1,7 +1,10 @@
-local function Metrics(width, count)
+local function Metrics(width, count, tracks)
   local style = {grid="262", gap=16}
+  if tracks then
+    return Tracks("metrics", "cards", tonumber(count), tonumber(tracks), style.gap)
+  end
   local cols = Columns(width, tonumber(count), tonumber(style.grid), style.gap)
-  return Tracks("metrics", "cards", tonumber(count), cols, style.gap)
+  return Row { active="call", Text("assign"), Text(count), Text(tostring(cols)) }
 end
 
 local function Page()

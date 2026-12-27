@@ -200,7 +200,7 @@ try {
   assert.ok(args.some(r => r.source.includes('local function Review(') && r.args.join() === '20,27,1367'))
   assert.ok(args.some(r => r.args.join() === 'V20,r'))
   assert.ok(args.some(r => r.args[0] === 'stroke' && r.source.includes('Path(0,height,1,-1), Path(1,height,1,-1)')))
-  assert.ok(args.some(r => r.source.includes('inset=cols+1-slot') && r.args[1] === '4'))
+  assert.ok(args.some(r => r.source.includes('inset=cols+1-slot') && r.args.join() === 'assign,4,2'))
   assert.ok(args.some(r => r.source.includes('Trace(0,1,curve)') && r.args[0] === 'paths'))
   assert.ok(args.some(r => r.source.includes('Range(stop - days + 2') && r.args[1] === '92'))
   assert.ok(args.some(r => r.source.includes('#keys + 1 - pos') && r.args[1] === 'ic'))

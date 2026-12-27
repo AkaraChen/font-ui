@@ -61,7 +61,7 @@ review/page: framework/view ../examples/review/page
 | [Samples](../standard/dashboard/lua/graph/window.lua) | Lua 给出天数，脚本装配 tail 请求 | Lua 直接返回首尾。将最后一个区间替换为 `Range(stop-days+2,stop), Range(stop-days+1,stop-days+1)`，13 天窗口的首尾由 Dec 19、Dec 31 变成 Dec 20、Dec 19。这一改法要求至少两条样本 |
 | [Trace](../standard/dashboard/lua/framework/layers.lua) | 在首次着色时按调色板序号隐式生成同号路径 | Lua 分开发出建路径与使用路径的命令。交换两条 Trace 的第二个参数即可交换数据来源，保持文字、量程和绘制顺序。图层继续通过 initial 给出下一批工作，`cap` 控制每批的行数，行数乘以序列数不能超过 12 |
 
-宿主仍通过 `get → resolve → rows → mount` 递归解引用、读取度量并把独立实参交还给 Lua。列索引由端口 23 转换。朝向、内边距、字形度量、滑动邻点、插值、轮廓和命中矩形继续走原有通用 OpenType 原语。尝试过让 Lua 对每张卡做两次像素整除。在 1143 宽、四卡的实验里独立 ot 能结束，Chromium 对逐项算边界的版本读不到完整首格。改为让 Lua 传轨道引用，同一标尺可跨行复用。没有增加按页面识别的字体规则。
+宿主仍通过 `get → resolve → rows → mount` 递归解引用、读取度量并把独立实参交还给 Lua。列索引由端口 23 转换。朝向、内边距、字形度量、滑动邻点、插值、轮廓和命中矩形继续走原有通用 OpenType 原语。尝试过让 Lua 对每张卡做两次像素整除。在 1143 宽、四卡的实验里独立 ot 能结束，Chromium 对逐项算边界的版本读不到完整首格。在 1450 宽收起侧栏后，将计列和分配合并在一次调用中仍可能没有起始格。现在 Metrics 先返回带有新实参的 active="call" 记录，下一次用 assign、数量和列数调用同一函数，分配源和轨道。同一列数可跨宽度复用。相同输入的循环会被拒绝。没有增加按页面识别的字体规则。
 
 ## 执行和显示
 

@@ -42,21 +42,31 @@ async function collect(items, invoke) {
 export function prepare(model, view, pause) {
   async function resolve(node, width, record, depth = 0) {
     if (!node.invoke) return node
-    const args = await collect(node.children, async arg => {
-      if (arg.channel) return model.read('\0'+arg.channel) ?? ''
-      if (arg.source) {
-        const data = await rows(arg.source, depth+1)
-        if (arg.dataKey) return data.map(r => r.dataKey).join('')
-        return String(span(data, arg.column))
-      }
-      if (arg.viewport === 'available') return String(width)
-      if (arg.viewport) return String(view[arg.viewport])
-      if (arg.column) return record.children[columns([arg.column])[0]].letters
-      if (arg.letters !== undefined) return arg.letters
-      throw Error('Missing component input')
-    })
-    await pause()
-    return node.invoke(args)
+    // A component may request another independent argument frame.
+    // Forward its bindings unchanged and only mount the final result.
+    const { invoke } = node
+    const seen = new Set()
+    for (;;) {
+      const args = await collect(node.children, async arg => {
+        if (arg.channel) return model.read('\0'+arg.channel) ?? ''
+        if (arg.source) {
+          const data = await rows(arg.source, depth+1)
+          if (arg.dataKey) return data.map(r => r.dataKey).join('')
+          return String(span(data, arg.column))
+        }
+        if (arg.viewport === 'available') return String(width)
+        if (arg.viewport) return String(view[arg.viewport])
+        if (arg.column) return record.children[columns([arg.column])[0]].letters
+        if (arg.letters !== undefined) return arg.letters
+        throw Error('Missing component input')
+      })
+      await pause()
+      const id = JSON.stringify(args)
+      if (seen.has(id) || seen.size >= 128) throw Error('Circular component')
+      seen.add(id)
+      node = invoke(args)
+      if (node.active !== 'call') return node
+    }
   }
 
   const sources = new Map()
