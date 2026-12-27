@@ -14,7 +14,7 @@ const viewport = { width: 1450, height: 838 }
 const browser = await chromium.launch({ channel: 'chromium', args: ['--js-flags=--jitless'] })
 const page = await browser.newPage({ viewport, deviceScaleFactor: 2, hasTouch: true })
 const cdp = await page.context().newCDPSession(page)
-const log = { version: browser.version(), viewport, dpr: 2, motion: {}, actions: [], errors: [] }
+const log = { version: browser.version(), viewport, dpr: 2, motion: {}, actions: [], resizes: [], errors: [] }
 page.on('pageerror', e => log.errors.push(e.message))
 const settle = () => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
 const at = () => page.evaluate(() => scrollY)
@@ -29,19 +29,50 @@ async function go(y) {
   await page.evaluate(y => scrollTo(0, y), y)
   await settle()
 }
-async function act(name, action) {
+async function act(name, action, rotation) {
   const count = await page.evaluate(() => seen.length)
   await action()
-  await page.waitForFunction(n => seen.length > n, count, { timeout: 10000 })
+  if (rotation) await waitForResize(count, rotation)
+  else await page.waitForFunction(n => seen.length > n, count, { timeout: 10000 })
+  const error = await page.evaluate(n => seen[n].error, count)
+  assert.ok(!error, name + ' failed: ' + error)
   await settle()
   const f = await frame()
   log.actions.push({ name, route: f.route, scroll: await at(), focus: f.focus })
   return f
 }
 const key = k => act(k, () => page.keyboard.press(k))
-const resize = (width, height) => act(width + 'x' + height, () => page.setViewportSize({ width, height }))
-const click = (x, y, touch = false) => act([touch ? 'tap' : 'click', x, y],
-  () => touch ? page.touchscreen.tap(x, y) : page.mouse.click(x, y))
+// Rotation can reflow every module and chart. Keep a ten-second stall
+// limit, extended only by new audited font reads, and bound total time.
+async function waitForResize(count, rotation) {
+  const start = performance.now()
+  let previous = rotation.before
+  for (;;) {
+    const remaining = 60000 - (performance.now() - start)
+    assert.ok(remaining > 0, 'Resize exceeded one minute')
+    const handle = await page.waitForFunction(({ count, previous }) => {
+      const reads = probes.length + queries.size + widths.size
+      const committed = seen.length > count
+      return (committed || reads > previous) && { reads, committed }
+    }, { count, previous }, { timeout: Math.min(10000, remaining) })
+    const { reads, committed } = await handle.jsonValue()
+    await handle.dispose()
+    rotation.samples.push({ ms: Math.round(performance.now() - start), reads, committed })
+    if (committed) return
+    previous = reads
+  }
+}
+async function resize(width, height) {
+  const before = await page.evaluate(() => probes.length + queries.size + widths.size)
+  const rotation = { width, height, before, samples: [] }
+  log.resizes.push(rotation)
+  const f = await act(width + 'x' + height, () => page.setViewportSize({ width, height }), rotation)
+  assert.equal(f.width, width)
+  assert.equal(target(f, 'c').label, 'Cover page, unchecked')
+  assert.equal(target(f, 'i').label, 'Table of contents, checked')
+}
+const press = (x, y, touch) => touch ? page.touchscreen.tap(x, y) : page.mouse.click(x, y)
+const click = (x, y, touch = false) => act([touch ? 'tap' : 'click', x, y], () => press(x, y, touch))
 async function tap(k, touch) {
   const t = target(await frame(), k)
   const y = t.y + t.h / 2 - await at()
@@ -154,6 +185,7 @@ try {
     }
     await go(0)
     await tap('s')
+    assert.equal(target(await frame(), '2').x, mode === 'open' ? 6 : 9)
   }
   // The browser dispatches a click on the same main even if the pointer
   // left the pressed control. Neither end of the drag should activate.
@@ -227,12 +259,25 @@ try {
   log.during = []
   for (const [y, route] of [[200, '20'], [802, '90']]) {
     await go(120)
-    await page.evaluate(() => {
-      addEventListener('pointerdown', () => { window.pressY = scrollY }, { once: true })
-      scrollTo({ top: 460, behavior: 'smooth' })
+    // Sample the commit count before starting the scroll. A second
+    // round trip after movement can miss the entire gesture under load.
+    const touch = y === 802
+    const moved = await act([touch ? 'tap' : 'click', 100, y], async () => {
+      await page.evaluate(() => new Promise((resolve, reject) => {
+        const timer = setTimeout(() => reject(Error('Scroll did not start')), 10000)
+        const firstMove = () => {
+          if (scrollY <= 120) return
+          removeEventListener('scroll', firstMove)
+          clearTimeout(timer)
+          resolve()
+        }
+        addEventListener('pointerdown', () => { window.pressY = scrollY }, { once: true })
+        addEventListener('scroll', firstMove)
+        scrollTo({ top: 460, behavior: 'smooth' })
+      }))
+      await press(100, y, touch)
     })
-    await page.waitForFunction(() => scrollY > 120)
-    assert.equal((await click(100, y, y === 802)).route, route)
+    assert.equal(moved.route, route)
     const position = await page.evaluate(() => pressY)
     log.during.push({ y, position, route })
     assert.ok(position > 120 && position < 460)

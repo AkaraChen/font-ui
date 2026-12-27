@@ -5,9 +5,10 @@
 <title>Opening Dashboard</title>
 <link rel="icon" href="data:,">
 <style>
-/* Temporary compositor offsets must not extend the native scroll range. */
-body { margin: 0; contain: paint }
+html { overflow-y: scroll }
+body { margin: 0 }
 main {
+  top: 0; left: 0;
   font: 64px/64px Standard;
   white-space: pre;
   text-rendering: geometricPrecision;
@@ -27,7 +28,7 @@ main.status {
 }
 .status::first-line { font-size: 24px; font-weight: 650; color: #18181b }
 .retry { cursor: pointer }
-main[aria-busy] { cursor: progress; opacity: .8 }
+main[aria-busy] { cursor: progress }
 </style>
 <script>
 addEventListener('DOMContentLoaded', async () => {

@@ -79,8 +79,8 @@ def words(values):
     ]
 
 
-def query(port, args):
-    text = "\ue811" * 256 + chr(0xF9100 + port)
+def query(port, args, cells=256):
+    text = "\ue811" * cells + chr(0xF9100 + port)
     text += "".join(
         chr(0xF9000 + ((v >> shift) & 127)) for v in args for shift in (0, 7)
     )
@@ -102,6 +102,55 @@ assert query(16, [86, 93, 536, 358, 672, 232, 1])[:5] == [0, 172, -536, 128, 186
 assert query(18, [145])[-2:] == [144, 47]
 assert query(19, [65, 20, 3, 7, 5, 45, 21]) == [65, 27, 8, 72, 29]
 assert query(19, [65, 20, 3, 7, 5, 0, 21]) == []
+assert query(8, [114, 32, 0, 0, -6, 0, 0, 0, -1, 0]) == [28, 28, 57, 3, 1, 6]
+assert query(8, [114, 7, 0, 0, -6, 0, 0, 0, -1, 0]) == []
+
+# Typed continuation packets, including an interval that formerly
+# exhausted the Chromium work budget with 1024 padding characters.
+assert query(1, [1367, 1367, 0, 0, 0, 0, 0, 0, 2, 1, 1])[-1] == -1
+assert query(15, [192, 2046, -2, 2, 1023, 1023, 0, 1023]) == [372, 744, 0, 372]
+run = query(16, [0, 28, 552, 244, 552, 182, 1])
+assert len(run) == 3 + 3 * 28 and run[:2] == [0, 0] and run[-1] == 2
+assert query(16, [0, 32, 500, 300, 490, 250, 1], 300)[0] == 0
+assert query(24, [0, 0, 0, 0, 0, 1, 0, 0, 1]) == [-2, -5]
+assert query(7, [1, 2, 0]) == [1, *b"Back\0Mixed"]
+
+
+def pages(port, args, stride):
+    cursor = 0
+    while True:
+        *out, next_cursor = query(port, [*args, cursor], 320)
+        assert len(out) % stride == 0
+        yield from zip(*[iter(out)] * stride, strict=True)
+        if not next_cursor:
+            break
+        assert cursor < next_cursor < args[0]
+        cursor = next_cursor
+
+
+for span in [64, 65, 1440, 8184]:
+    pieces = list(pages(12, [span, 16, 5], 3))
+    assert all(x + w == y for (x, w, _), (y, _, _) in zip(pieces, pieces[1:]))
+    assert pieces[0][0] == 0 and sum(w for _, w, _ in pieces) == span
+    bars = list(pages(10, [span, 2, 4096, 0], 2))
+    assert bars[0][0] == -span and bars[-1][0] + (1 << bars[-1][1]) == 0
+    assert all(x + (1 << k) - 1 == y for (x, k), (y, _) in zip(bars, bars[1:]))
+
+# Independent hmtx oracle, including a page crossing and fractional carry.
+for style in range(6):
+    codes = [style * 128 + c for c in range(32, 127)]
+    pen = query(25, [style, len(codes), *codes], 300)
+    total = page = 0
+    expected = [32 + style]
+    for code in codes:
+        if total // 8192 != page:
+            expected.append(-1)
+            page += 1
+        expected.append(total % 8192)
+        advance = font.get_glyph_h_advance(font.get_nominal_glyph(0xE000 + code))
+        total += advance
+    assert pen == [*expected, (total + 15) // 16]
+assert query(6, [144, 220, 5600, 22, 18] + [727] * 220, 512)[-1] > 22
 
 trace = json.loads((dest / "layout-inputs.json").read_text())
 frames = json.loads((dest / "layout-frames.json").read_text())
@@ -140,7 +189,7 @@ for r in trace["probes"] + trace["queries"]:
     if port == 23:
         measures[tuple(args[1:])] = output
 assert set(selectors) == set(range(1, 28)), selectors
-assert {90, 17, 30} <= series
+assert {90, 17, 13, 30} <= series
 assert references[10] == [2, 9] and references[11] == [2, 10]
 assert measures[(10,)] == [9]
 assert measures[2, 3] == [1, 2] and measures[2, 3, 2, 3, 2] == [1, 2, 1, 2, 1]

@@ -11,6 +11,9 @@ if TYPE_CHECKING:
 
     def inputs() -> tuple[int, ...]: ...
     def read() -> int: ...
+    def push(*values: int) -> None: ...
+    def letter() -> None: ...
+    def advance() -> None: ...
     def chords() -> None: ...
     def half(value: int) -> int: ...
     def emit(*values: int) -> None: ...
@@ -29,12 +32,33 @@ def scope():
     if below:
         if available >= below:
             show = 0
-    if wide == 0:
+    # Demand travels down independently of the responsive width. A
+    # row needs the natural widths of its fixed children. A group whose
+    # own intrinsic width is required also needs its flexible children.
+    demand, grow = inputs()
+    intrinsic = 0
+    if demand > 0:
+        intrinsic = 1
+        if demand == 1:
+            if grow:
+                intrinsic = 0
+    next = 0
+    if row == 1:
+        next = 1
+    if wide:
+        intrinsic = 0
+    else:
         wide = available
+    if intrinsic:
+        next = 2
+    if grow:
+        if demand >= 0:
+            if intrinsic == 0:
+                next = -1
     inner = wide
     if row != 1:
         inner = wide - pad - pad
-    emit(show, wide, inner)
+    emit(show, wide, inner, next)
 
 
 def intrinsic():
@@ -68,23 +92,10 @@ def allocate():
     left = pad
     free = width
     flex = 0
+    # Lua computes the column count. Allocate the requested tracks
+    # without rounding the same fraction down at every cell.
     if grid:
-        # Count slots that fit, then balance their occupancy.
-        size = grid + gap
-        remain = width - grid
-        capacity = 1
-        if remain >= size:
-            slots, rest = divmod(remain, size)
-            capacity = slots + 1
-        n = count
-        rows = 0
-        while n > 0:
-            rows = rows + 1
-            n = n - capacity
-        n = count
-        while n > 0:
-            cols = cols + 1
-            n = n - rows
+        cols = grid
         row = 0
     n = count
     while n:
@@ -100,8 +111,9 @@ def allocate():
     emit(cols, width)
     n = 0
     used = 0
+    i = 0
     while count:
-        natural, flexible, text, fixed = inputs()
+        natural, flexible, text, fixed, grow, basis = inputs()
         w = width
         if fixed:
             w = fixed
@@ -137,7 +149,15 @@ def allocate():
                             if w < 16:
                                 w = 16
                             free = free + natural - w
-        emit(left, w)
+        # A negative reference requests a fresh measurement at the
+        # granted width, before descending. Zero is a valid width.
+        if grow:
+            if basis != w:
+                i = -i - 1
+        emit(i, left, w)
+        if i < 0:
+            i = -i - 1
+        i = i + 1
         if row == 1:
             left = left + w + gap
         if cols:
@@ -146,7 +166,15 @@ def allocate():
 
 
 def vertical():
-    row, cols, pad, gap, high, minimum, content, icon, n = inputs()
+    row, cols, pad, gap, high, content, icon, n = inputs()
+    screen, visible, viewport = inputs()
+    minimum = 0
+    sticky = 0
+    if viewport:
+        minimum = screen
+        if viewport == 115:  # "sticky"
+            minimum = visible
+            sticky = 1
     if content < 0:
         content = 0
     if icon:
@@ -183,14 +211,15 @@ def vertical():
         h = high
     if h < minimum:
         h = minimum
-    emit(content, h)
+    emit(content, h, sticky)
 
 
 def align():
     row, pad, height, content, count = inputs()
     shift = 0
+    i = 0
     while count:
-        y, h, stretch, flexible = inputs()
+        y, h, stretch, flexible, sticky = inputs()
         if row == 1:
             if stretch:
                 h = height - pad - pad
@@ -203,65 +232,98 @@ def align():
                 shift = shift + extra
             else:
                 y = y + shift
-        emit(y, h, height - pad - y - h)
+        limit = -1
+        if sticky:
+            limit = height - pad - y - h
+            if limit < 0:
+                limit = 0
+        emit(i, y, h, limit)
+        i = i + 1
         count = count - 1
 
 
 def wrap():
     width, length, measured, leading, baseline = inputs()
     height = 0
-    if length:
-        if measured <= width:
-            emit(0, length, baseline)
-            height = leading
-        else:
-            # Accumulate sixteenths separately to preserve fractional
-            # advances even for lines longer than 512 CSS pixels.
-            start = 0
-            space = 0
-            span = 0
-            frac = 0
-            tail = 0
-            rem = 0
-            i = 0
-            while i < length:
-                c, pixels, units = inputs()
-                if c == 32:
-                    space = i
-                    tail = 0
-                    rem = 0
-                else:
-                    tail = tail + pixels
-                    rem = rem + units
-                    if rem >= 16:
-                        rem = rem - 16
-                        tail = tail + 1
-                span = span + pixels
-                frac = frac + units
-                if frac >= 16:
-                    frac = frac - 16
-                    span = span + 1
-                limit = span
-                if frac:
-                    limit = limit + 1
-                if limit > width:
-                    if i > start:
-                        if space > start:
-                            emit(start, space, baseline + height)
-                            start = space + 1
-                            span = tail
-                            frac = rem
-                        else:
-                            emit(start, i, baseline + height)
-                            start = i
-                            span = pixels
-                            frac = units
-                        height = height + leading
-                i = i + 1
-            if start < length:
-                emit(start, length, baseline + height)
-                height = height + leading
-    emit(height)
+    if measured < 0:
+        # A caller choosing its own line breaks needs only two metrics:
+        # the longest fitting prefix and the last space before overflow.
+        fit = 0
+        space = 0
+        span = 0
+        frac = 0
+        while fit < length:
+            letter()
+            c, pixels, units = inputs()
+            if c == 32:
+                space = fit
+            span = span + pixels
+            frac = frac + units
+            if frac >= 16:
+                frac = frac - 16
+                span = span + 1
+            limit = span
+            if frac:
+                limit = limit + 1
+            if limit > width:
+                length = fit
+            else:
+                fit = fit + 1
+        emit(fit, space)
+    else:
+        if length:
+            if measured <= width:
+                emit(0, length, baseline)
+                height = leading
+            else:
+                # Accumulate sixteenths separately to preserve fractional
+                # advances even for lines longer than 512 CSS pixels.
+                start = 0
+                space = 0
+                span = 0
+                frac = 0
+                tail = 0
+                rem = 0
+                i = 0
+                while i < length:
+                    letter()
+                    c, pixels, units = inputs()
+                    if c == 32:
+                        space = i
+                        tail = 0
+                        rem = 0
+                    else:
+                        tail = tail + pixels
+                        rem = rem + units
+                        if rem >= 16:
+                            rem = rem - 16
+                            tail = tail + 1
+                    span = span + pixels
+                    frac = frac + units
+                    if frac >= 16:
+                        frac = frac - 16
+                        span = span + 1
+                    limit = span
+                    if frac:
+                        limit = limit + 1
+                    if limit > width:
+                        if i > start:
+                            if space > start:
+                                emit(start, space, baseline + height)
+                                start = space + 1
+                                span = tail
+                                frac = rem
+                            else:
+                                emit(start, i, baseline + height)
+                                start = i
+                                span = pixels
+                                frac = units
+                            height = height + leading
+                    i = i + 1
+                if start < length:
+                    emit(start, length, baseline + height)
+                    height = height + leading
+        emit(height)
 
 
 def signals():
@@ -272,12 +334,17 @@ def signals():
         if count > 1:
             length = 1
             back = 1
-    state = 2
-    if count == total:
-        state = 1
+    # Send channel suffixes in the same character alphabet as bindings.
+    emit(length)
+    if back:
+        emit(66, 97, 99, 107, 0)  # Back
     if count == 0:
-        state = 0
-    emit(length, back, state)
+        emit(69, 109, 112, 116, 121)  # Empty
+    else:
+        if count == total:
+            emit(70, 117, 108, 108)  # Full
+        else:
+            emit(77, 105, 120, 101, 100)  # Mixed
 
 
 PORTS = {
@@ -293,6 +360,13 @@ PORTS = {
 
 def layers():
     w, h, r, shadow, focus, outline, ink, paper, icon, pad = inputs()
+    # Negative focus requests only a transient activity mark. Use the
+    # supplied swatch inside the hit box without covering its caption.
+    if focus < 0:
+        if h >= 8:
+            if w >= 8:
+                emit(half(half(w)), h - 4, half(w), 3, 1, -focus)
+        focus = 0
     if shadow:
         emit(0, 2, w, h, r, shadow)
     if focus:
@@ -346,17 +420,28 @@ def tiles():
     limit = 64
     if density > 3072:
         limit = 16
+    origin = 0
     if axis == 2:
         far = 0
-    at = 0
+        origin = -span
+    at = read()
     size = limit
     index = 6
     if limit == 16:
         index = 4
-    if span > limit:
-        count, tail = divmod(span - 2, limit - 1)
-        at = span - 2 - tail
-        emit(0, index, count, limit - 1)
+    next = 0
+    if span - at > limit:
+        count, tail = divmod(span - at - 2, limit - 1)
+        if count > 48:
+            count = 48
+            next = 1
+        while count:
+            emit(origin + at, index)
+            at = at + limit - 1
+            count = count - 1
+        if next:
+            next = at
+            at = span
     while at < span:
         room = span - at
         if far:
@@ -373,10 +458,11 @@ def tiles():
                 if at + size == span:
                     pos = span
                     key = key + 7
-        emit(pos, key, 1, 0)
+        emit(origin + pos, key)
         at = at + size
         if at < span:
             at = at - 1
+    emit(next)
 
 
 def wash():
@@ -407,23 +493,26 @@ def wash():
 
 def bands():
     width, limit, best = inputs()
-    x = 0
-    while width > 0:
-        size = width
-        count = 1
+    # As in tiles, the last word is an opaque cursor. Bound both
+    # instruction count and the output prefix even at the densest scale.
+    x = read()
+    next = 0
+    room = 48
+    while x < width:
+        size = width - x
         if size > limit:
             size = best
-            count, tail = divmod(width - limit - 1, best)
-            count = count + 1
+        bank = 4064
         if size == 64:
-            emit(x, 233, size, count, size)
-        else:
-            emit(x, 4064, size, count, size)
-        if width > limit:
-            x = width - limit - 1 - tail + size
-            width = width - x
-        else:
-            width = 0
+            bank = 233
+        emit(x, size, bank)
+        x = x + size
+        room = room - 1
+        if room == 0:
+            if x < width:
+                next = x
+                width = x
+    emit(next)
 
 
 def axis():
@@ -523,75 +612,110 @@ def scale():
     size = height - 6
     size = size + size
     size = size + size
-    total = 0
-    while count:
-        total = total + read()
-        if total > extent:
-            total = extent
-        result = 0
-        rem = 0
-        mask = 1024
-        value = size
-        while mask:
-            rem = rem + rem
-            result = result + result
-            if value >= mask:
-                rem = rem + total
-                value = value - mask
-            while rem >= extent:
-                rem = rem - extent
+    # A negative arity carries a batch length. Reset accumulation for
+    # every row. The original single-row port remains a valid request.
+    rows = 1
+    if count < 0:
+        count = -count
+        rows = read()
+    while rows:
+        layers = count
+        total = 0
+        while layers:
+            total = total + read()
+            if total > extent:
+                total = extent
+            result = 0
+            rem = 0
+            mask = 1024
+            value = size
+            while mask:
+                rem = rem + rem
+                result = result + result
+                if value >= mask:
+                    rem = rem + total
+                    value = value - mask
+                while rem >= extent:
+                    rem = rem - extent
+                    result = result + 1
+                mask = half(mask)
+            if rem + rem >= extent:
                 result = result + 1
-            mask = half(mask)
-        if rem + rem >= extent:
-            result = result + 1
-        emit(result)
-        count = count - 1
+            emit(result)
+            layers = layers - 1
+        rows = rows - 1
 
 
 def trace():
     # x in pitches, y in quarter pixels. Monotone cubic Hermite
     # interpolation with minmod tangents. Bisect at t=1/2, reducing each
-    # tangent to the new parameter domain. Long intervals return two
-    # smaller packets, never an interpolation formula for the client.
-    left, right, a, b, prev, after, mode = inputs()
+    # tangent to the new parameter domain. On a new interval u and v
+    # are the adjacent heights. On a continuation they are tangents.
+    left, right, a, b, u, v, mode = inputs()
     delta = b - a
     if mode:
-        u = delta
-        v = delta
         if mode == 1:
+            u = a - u
+            v = v - b
             if delta > 0:
-                if a - prev < u:
-                    u = a - prev
-                if after - b < v:
-                    v = after - b
+                if u > delta:
+                    u = delta
+                if v > delta:
+                    v = delta
                 if u < 0:
                     u = 0
                 if v < 0:
                     v = 0
             else:
-                if a - prev > u:
-                    u = a - prev
-                if after - b > v:
-                    v = after - b
+                if u < delta:
+                    u = delta
+                if v < delta:
+                    v = delta
                 if u > 0:
                     u = 0
                 if v > 0:
                     v = 0
-    else:
-        u = prev
-        v = after
-    span = right - left
-    if span > 8:
-        x = half(left + right)
-        mid = half(a + b + half(half(u - v)) + 1)
-        slope = half(half(delta + delta + delta - half(u + v)))
-        emit(1, left, x, a, mid, half(u), slope, 0)
-        emit(x, right, mid, b, slope, half(v), 0)
-    else:
-        emit(0)
-        last = a
-        x = left
-        chords()
+        else:
+            u = delta
+            v = delta
+    # Run a depth-first traversal inside GSUB. A terminal request
+    # computes up to 32 pitches. Longer intervals return an ordered
+    # batch of requests, with a bound on the number of splits per run.
+    mode = 0
+    limit = 8
+    if right - left > 32:
+        mode = 1
+        limit = 32
+        if right - left > 256:
+            limit = half(right - left + 1)
+    emit(mode)
+    if mode == 0:
+        emit(left + left)
+    pending = 1
+    while pending:
+        pending = pending - 1
+        span = right - left
+        while span > limit:
+            x = half(left + right)
+            mid = half(a + b + half(half(u - v)) + 1)
+            delta = b - a
+            slope = half(half(delta + delta + delta - half(u + v)))
+            push(x, right, mid, b, slope, half(v))
+            pending = pending + 1
+            right = x
+            b = mid
+            v = slope
+            u = half(u)
+            span = right - left
+        if mode:
+            emit(left, right, a, b, u, v, 0)
+        else:
+            last = a
+            chords()
+        if pending:
+            left, right, a, b, u, v = inputs()
+    if mode == 0:
+        emit(2)  # regular horizontal stride of the entire packet
 
 
 def chord():
@@ -610,9 +734,8 @@ def chord():
     depth = last
     if rise < 0:
         depth = last + rise
-    emit(x + x, -last, half(half(depth)), index)
+    emit(-last, half(half(depth)), index)
     last = last + rise
-    x = x + 1
 
 
 def chord_schedule():
@@ -651,37 +774,11 @@ def chord_schedule():
         yield indent("\n".join(code), "    ")
 
 
-def chart():
-    width, height, guides, ink, count = inputs()
-    width = half(width) + half(width)
-    emit(width)
-    d = guides - 1
-    if d < 1:
-        d = 1
-    step, rem = divmod(height, d)
-    y = 0
-    phase = 0
-    while guides:
-        emit(1, ink, y)
-        y = y + step
-        phase = phase + rem
-        if phase >= d:
-            y = y + 1
-            phase = phase - d
-        guides = guides - 1
-    # Ordered tape of (operation, reference, operand). The curve
-    # packets are shared by the underlay and the overprint.
-    i = count
-    while i:
-        i = i - 1
-        # For each contour point, expand a vertical vector first,
-        # then place the silhouette at the quarter-pixel origin.
-        emit(2, i, 2, 4, 2, 0, 5, 0, 0)
-    emit(3, 0, 0)
-    i = count
-    while i:
-        i = i - 1
-        emit(2, i, 1, 5, 1, 0)
+def brushes():
+    # Resolve palette references to matching contour and solid banks.
+    # The caller supplies its own layer records in paint order.
+    width, count = inputs()
+    emit(half(width) + half(width))
     while count:
         fill, stroke = inputs()
         f = fill + fill
@@ -711,7 +808,7 @@ def gradient():
         y = y + 4
 
 
-PORTS.update({14: abscissae, 15: scale, 16: trace, 17: chart, 18: gradient})
+PORTS.update({14: abscissae, 15: scale, 16: trace, 17: brushes, 18: gradient})
 
 
 def hit():
@@ -757,26 +854,37 @@ def mount():
             if show:
                 # The destination is a port, a cell, or a box with a
                 # child projection. Projected cells keep their own ink.
-                kind = 0
-                field = 0
+                # Input table, output collection, template field.
+                data = 0
+                dest = 0
+                field = -1
                 if source:
-                    kind = 1
+                    data = 1
                 if summary:
-                    kind = 2
+                    field = -2
                 if ticks:
-                    kind = 3
+                    dest = 1
                     field = column - 1
                 if series:
-                    kind = 4
+                    field = -3
+                    dest = 2
                 if label:
-                    kind = 5
+                    data = 2
                     field = label - 1
-                emit(3, kind, field, ink)
+                emit(3, ink, data, dest, field)
 
 
 def join_rows():
-    # Outer order, template multiplicity and row identity.
-    children, count = inputs()
+    # Emit one reference per binding. Both axes and labels use a
+    # single template. Unbound joins replicate the whole child list.
+    children, count, field = inputs()
+    if field >= 0:
+        children = 1
+    if field == -2:
+        children = 1
+        count = 1
+    if field == -3:
+        count = 1
     i = 0
     while i < count:
         j = 0
@@ -794,8 +902,8 @@ def columns():
 
 
 def visit():
-    # Local drawing and child traversal share one ordered list. Negative
-    # values are sinks; nonnegative values are references into the frame.
+    # The last sink requests an ordered batch of child placements
+    # from align. Leaf nodes need no separate placement request.
     ink, shadow, outline, ring, icon, key, chart, line, count = inputs()
     if ink + shadow + outline + ring + icon:
         emit(-1)
@@ -805,43 +913,42 @@ def visit():
         emit(-3)
     if line:
         emit(-4)
-    i = 0
-    while i < count:
-        emit(i)
-        i = i + 1
+    if count:
+        emit(-5)
 
 
 def pen():
-    # Measured 1/16-pixel advances. Carry between fractional and whole
-    # parts to support lines wider than 512 pixels.
+    # Absolute origins within 512px pages. Streaming a continuation
+    # preserves long lines and fractional advances in one word per glyph.
     style, count = inputs()
     emit(32 + style)
     x = 0
-    frac = 0
+    base = 0
     while count:
-        emit(x, frac)
+        emit(x)
+        advance()
         x = x + read()
-        frac = frac + read()
-        if frac >= 16:
-            frac = frac - 16
-            x = x + 1
         count = count - 1
+        if x < 0:
+            x = x + 8192
+            base = base + 512
+            if count:
+                emit(-1)
+    emit(base - half(half(half(half(-x)))))
 
 
 def windows():
-    # Each descriptor is a repetition count, mode and six pairs of
-    # (vector, index) selecting all fields of a subdivision packet.
+    # Signed base references into two vectors. A negative reference
+    # selects the second vector, starting at -1 for its first sample.
     count, mode = inputs()
     last = count - 1
-    if last:
-        if last == 1:
-            emit(1, mode, 0, 0, 0, 1, 1, 0, 1, 1, 1, 0, 1, 1)
-        else:
-            if last > 1:
-                emit(1, mode, 0, 0, 0, 1, 1, 0, 1, 1, 1, 0, 1, 2)
-                if last > 2:
-                    emit(last - 2, mode, 0, 1, 0, 2, 1, 1, 1, 2, 1, 0, 1, 3)
-                emit(1, mode, 0, last - 1, 0, last, 1, last - 1, 1, last, 1, last - 2, 1, last)
+    if last == 1:
+        emit(1, mode, 0, 1, -1, -2, -1, -2)
+    if last > 1:
+        emit(1, mode, 0, 1, -1, -2, -1, -3)
+        if last > 2:
+            emit(last - 2, mode, 1, 2, -2, -3, -1, -4)
+        emit(1, mode, last - 1, last, -last, -count, 1 - last, -count)
 
 
 def channel():

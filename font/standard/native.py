@@ -11,7 +11,7 @@ def native(a, out, add):
     # Advertise the input budget in Ki characters via hmtx. The long
     # execution batches need a larger buffer for the shaper's work limit.
     # This aliases an existing metric and costs no additional glyph.
-    a.cmap[0xE815] = "magnitude16" if a.execution else "magnitude2"
+    a.cmap[0xE815] = "magnitude16" if a.execution else "magnitude1"
     a.change({"pairCell": ["weight", "cell"]}, repeat=1)
     symbols = [*out, "complete", "halt"]
     retire = a.change(dict.fromkeys(symbols, "retired"))

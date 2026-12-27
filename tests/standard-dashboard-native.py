@@ -24,37 +24,54 @@ def run(text, face=font):
 summary = {"harfbuzz": hb.version_string(), "sha256": sha(FONT)}
 seen = set()
 evidence = []
+prefixes = []
 latin = 0
-for r in actual["probes"] + actual["queries"]:
+runs = actual["probes"] + actual["queries"]
+for index, r in enumerate(runs):
     cell, fuel = ("\u01b2", "\u01b0") if "source" in r else ("\ue811", "\ue813")
     text = r["prefix"] + r["input"] + fuel * r["fuel"]
+    # A full read buffer has no space for an end marker. It is valid
+    # only as a prefix of the very next read of the same input.
+    partial = "end" not in r and r.get("start") == 129
+    if partial:
+        following = runs[index + 1]
+        assert len(r["marks"]) + 1 == r["cells"] == len(r["prefix"])
+        assert following["input"] == r["input"] and following["fuel"] == r["fuel"]
+        assert following["cells"] == min(4096, 2 * r["cells"]) > r["cells"]
+        assert following["start"] == 129 and following["marks"][:len(r["marks"])] == r["marks"]
     if text in seen:
         continue
     seen.add(text)
     shaped = run(text)
     result = [(g.cluster, p.x_advance / 16) for g, p in shaped if p.x_advance]
-    if "end" not in r:
+    if not partial and "end" not in r:
         # The deliberately malformed paste must not produce a valid frame.
         assert r["input"].startswith("return function() return Row {")
         assert not result or result[0][1] != 129
         continue
-    assert r["start"] == 129 and r["end"] == 130
-    widths = [129, *(1 + v for v in r["marks"]), 130]
+    widths = [129, *(1 + v for v in r["marks"])]
+    if not partial:
+        assert r["start"] == 129 and r["end"] == 130
+        widths.append(130)
     packed = [(i, w if r["prefix"][i] == cell else 128 * w + 2) for i, w in enumerate(widths)]
     assert result == packed, r["input"]
     # Also verify the legacy single-byte readout with identical payload.
     plain = cell * r["cells"] + r["input"] + fuel * r["fuel"]
     result = [(g.cluster, p.x_advance / 16) for g, p in run(plain) if p.x_advance]
     assert result == list(enumerate(widths)), r["input"]
+    if partial:
+        prefixes.append({"input": sha(text.encode()), "clusters": result, "nextCells": following["cells"]})
+        continue
     evidence.append({"input": sha(text.encode()), "clusters": result})
     if "source" in r:
         # A word-segmenting engine needs the alternate cmap and a shorter
         # run. Verify each partial read, including the growth boundaries.
-        source, events = r["input"].split("\u0100")
+        sep = "\u01b4" if "args" in r else "\u0100"
+        source, events = r["input"].split(sep)
         encoded = "".join(chr(ord(c) + 512) if " " <= c <= "~" else c for c in source)
         size = 64
         while True:
-            partial = cell * size + encoded + "\u0100" + events + fuel * 256
+            partial = cell * size + encoded + sep + events + fuel * (r["fuel"] if "args" in r else 256)
             actual_cells = [
                 (g.cluster, p.x_advance / 16) for g, p in run(partial) if p.x_advance
             ]
@@ -65,8 +82,10 @@ for r in actual["probes"] + actual["queries"]:
         latin += 1
 summary["latinRuns"] = latin
 summary["completeRuns"] = len(evidence)
-summary["rejectedRuns"] = len(seen) - len(evidence)
+summary["prefixRuns"] = len(prefixes)
+summary["rejectedRuns"] = len(seen) - len(evidence) - len(prefixes)
 assert summary["rejectedRuns"] == 1
+(dest / "prefixes.json").write_text(json.dumps(prefixes))
 (dest / "clusters.json").write_text(json.dumps(evidence))
 for text, width in actual["advances"].items():
     assert sum(p.x_advance for g, p in run(text)) / 16 == width, (text, width)

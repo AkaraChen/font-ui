@@ -4,6 +4,7 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { writeFileSync } from 'node:fs'
 import { chromium } from 'playwright'
+import { PNG } from 'pngjs'
 
 export async function recovery(browser, url, dir) {
   const cases = []
@@ -87,7 +88,8 @@ export async function recovery(browser, url, dir) {
     await page.keyboard.press('Enter')
     assert.equal((await tap('r')).route, '0')
     assert.equal((await shot('busy-back')).sha256, first.sha256)
-    await tap('2')
+    const repeated = await tap('2')
+    assert.deepEqual(repeated.runs, busy.runs, 'reused quotient digits must remain in wire order')
     assert.equal((await shot('busy-control')).sha256, shown.sha256)
     await tap('r')
     const focus = await act(() => page.keyboard.press('Tab'))
@@ -152,9 +154,35 @@ export async function recovery(browser, url, dir) {
       [305, 305, 0]
     )
     await page.screenshot({ path: dir + 'scrollbar-header.png' })
-    await page.evaluate((y) => scrollTo(0, y), run('Total Visitors').y - 32)
-    await page.screenshot({ path: dir + 'scrollbar-legend.png' })
-    await page.evaluate(() => scrollTo(0, 0))
+    // A native scrollbar jump can exceed one viewport. Audit the
+    // intervening compositor frames as well as the settled legend.
+    const frames = []
+    const session = await page.context().newCDPSession(page)
+    session.on('Page.screencastFrame', ({sessionId, data, metadata}) => {
+      session.send('Page.screencastFrameAck', {sessionId}).catch(() => {})
+      const {width, data:pixels} = PNG.sync.read(Buffer.from(data, 'base64'))
+      let ink = 0
+      for (let i=0; i<pixels.length; i+=4)
+        if ((i/4) % width < 305 && pixels[i] < 156) ink++
+      frames.push({ y:metadata.scrollOffsetY, ink })
+    })
+    await session.send('Page.startScreencast', {format:'png', everyNthFrame:1})
+    const jump = y => page.evaluate(top => {
+      scrollTo(0, top)
+      return new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+    }, y)
+    const top = run('Total Visitors').y - 32
+    assert.ok(top > 844)
+    for (let i=0; i<6; i++) {
+      await jump(top)
+      if (!i) await page.screenshot({path:dir+'scrollbar-legend.png'})
+      await jump(0)
+    }
+    await session.send('Page.stopScreencast')
+    await session.detach()
+    writeFileSync(dir+'scrollbar-jumps.json', JSON.stringify(frames))
+    assert.ok(frames.some(f => f.y === top) && frames.some(f => f.y === 0))
+    assert.ok(frames.every(f => f.ink > 1000), JSON.stringify(frames))
     await shot('scrollbar-305')
     assert.equal((await tap('r')).route, '20')
     assert.equal((await tap('r')).route, '0')
