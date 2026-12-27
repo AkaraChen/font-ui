@@ -281,8 +281,14 @@ def compare(name, mode, rows, tag, expected):
 
 compare("selectedDone", "equal", chosen, "Done", [1, 2])
 compare("hideDone", "except", docs, "Done", [0, 3, 4, 6, 7, 9])
-condition = changed("docs/filter", b'tag="Done"', b'tag="In progress"')
+# Keep the original attribute-based selector as a separate compatibility
+# control. The application now tests the status in the Lua callback.
+legacy = b'return function() return Column { port="projects", source="entries", visible="filterx", selectBy="except", tag="In progress" } end'
+verify("legacy-filter", legacy, sample=True)
+condition = streams["legacy-filter:"]
 assert b"except\x0c" in bytes(condition) and b"In progress\x0c" in bytes(condition)
+condition = changed("docs/filter", b'Keep(status ~= "Done")', b'Keep(status ~= "In progress")')
+assert b"each\x0c" in bytes(condition) and b"except\x0c" in bytes(condition)
 compare("hideProgress", "except", docs, "In progress", [1, 2, 4, 5, 6, 8, 9])
 
 curve = project("curve", "\uf301", pad=4096, browser=False)

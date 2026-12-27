@@ -455,7 +455,7 @@ async function exercise(width, dpr) {
       .replace('$1,250.00', '$8,004.15')
       .replace('Text("355")', 'Text("755")')
       .replace('span = "w"', 'span = "t"')
-      .replace('selectBy="except", tag="Done"', 'selectBy="except", tag="In progress"')
+      .replace('Keep(status ~= "Done")', 'Keep(status ~= "In progress")')
       .replace('Hide completed', 'Hide active')
       .replaceAll('curve=1, guides=5', 'curve=2, guides=3')
     await paste(altered, 'data and callback')
@@ -484,7 +484,18 @@ async function exercise(width, dpr) {
     // These operations are now emitted as row references by Lua.
     // Keep the original browser-vs-ot assertions on their retired ports
     // and prove that the real application didn't invoke them.
-    const retired = ['tail90','tail30','tail7','selection'].map(name => expected[name].input)
+    const retired = ['tail90','tail30','tail7','selection','first7','last7',
+      'selectedDone','hideDone','hideProgress'].map(name => expected[name].input)
+    const predicates = await page.evaluate(() => probes.filter(r => r.args && r.end===130))
+    for (const args of ['start,7','end,7','start,30','end,30','start,90','end,90'])
+      assert.ok(predicates.some(r => r.args.join()===args && r.source.includes('Range(index, index)')), args)
+    for (const status of ['Done','In progress']) {
+      const source = predicates.filter(r=>r.source.includes('Keep(status ~= "' + status + '")'))
+      assert.ok(source.some(r=>r.args.join()===status+',except' &&
+        !String.fromCharCode(...r.marks).includes('self')))
+      assert.ok(source.some(r=>r.args[0]!==status && r.args[1]==='except' &&
+        String.fromCharCode(...r.marks).includes('self')))
+    }
     const ports = await page.evaluate(async retired => {
       const keys = [...queries.keys()]
       if (keys.some(key => key.startsWith('\ue800\uf302'))) throw Error('Legacy profile requested')

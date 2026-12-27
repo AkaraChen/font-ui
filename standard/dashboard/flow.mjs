@@ -22,14 +22,20 @@ export async function flow(model, view, focus, pause = () => {}) {
       const count = +group.grid
       if (!Number.isInteger(count) || count < 1 || count > 128) throw Error('Invalid track count')
       const [, basis] = scope(group, width, demand)
-      const ruler = layout(3, [basis, group.px ?? group.pad, 0, group.gap, count, count, ...Array(8*count).fill(0)],
-        2 + 3*count, 2048)
+      // Lua supplies the normalized left and right edge of each lane.
+      // Keep fractional-pixel rounding on the same native ruler as grids.
+      const units = +(group.cap ?? count)
+      if (!Number.isInteger(units) || units < 1 || units > 128) throw Error('Invalid track resolution')
+      const ruler = layout(3, [basis, group.px ?? group.pad, 0, group.gap, units, units, ...Array(8*units).fill(0)],
+        2 + 3*units, 2048)
       const edges = tuples(ruler.slice(2), 3)
       const lanes = group.children.map(ref => {
-        const index = +ref.column - 1
-        const edge = edges[+ref.inset - 1]
-        if (!items[index] || !edge || edge[2] < 0) throw Error('Invalid track')
-        return edge
+        const index = +ref.column - 1, lane = +ref.inset
+        const first = edges[+(ref.shift ?? lane)-1], last = edges[+(ref.high ?? lane)-1]
+        if (!items[index] || !Number.isInteger(lane) || lane < 1 || lane > count ||
+            !first || !last || first[0] > last[0] || first[2] < 0 || last[2] < 0)
+          throw Error('Invalid track')
+        return [lane, first[1], last[1]+last[2]-first[1]]
       })
       const hidden = new Set(), children = [], tracks = []
       for (const ref of group.children) {

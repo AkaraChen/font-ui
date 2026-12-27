@@ -147,6 +147,20 @@ try {
   await click(active,'s')
   await check('expand',1425,'ABD','s')
 
+  // The relation may shrink without a viewport change. The old coordinates
+  // of A now belong to B. Clicking there must restore A without toggling it.
+  await paste('dynamic',change('a','hidden="monthB"'))
+  const dynamic = await check('dynamic',1425,'ABCD')
+  await click(dynamic,'B')
+  const shifted = await check('shifted',1425,'BCD','B')
+  assert.equal(target(shifted,'B').x,target(dynamic,'A').x)
+  assert.equal(target(shifted,'B').generation,target(dynamic,'B').generation)
+  assert.ok(has(shifted,'1,543') && !has(shifted,'$1,250.00'))
+  await click(dynamic,'A')
+  const returned = await check('restored',1425,'ABCD','B')
+  assert.notEqual(target(returned,'A').generation,target(dynamic,'A').generation)
+  assert.ok(has(returned,'1,234') && has(returned,'$1,250.00'))
+
   const fifth = extra.replace(root,'port="cards", above="720", bind=')
   await paste('fifth',[program,fifth,handler].join('\x1e'))
   const five = await check('fifth',1425,'ABCD')

@@ -29,7 +29,7 @@ nav/company
 nav/account
 events/range
 graph/window: framework/view framework/ranges graph/window
-graph/reductions
+graph/reductions: framework/view framework/ranges graph/reductions
 graph/chart
 graph/heading
 graph/n graph/choice
@@ -60,7 +60,7 @@ graph/samples16
 events/rows: framework/selection events/rows
 events/select: framework/selection events/select
 docs/sources: framework/ranges docs/sources
-docs/filter
+docs/filter: framework/records docs/filter
 docs/body
 docs/all
 docs/columns

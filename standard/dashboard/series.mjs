@@ -145,15 +145,13 @@ export function prepare(model, view, pause) {
     const templates = n.children, records = data === 2 ? [record] : await rows(n.source)
     const refs = layout(22, [templates.length, records.length, field], 32, 2048)
     const samples = field === -3 && await rows(n.series)
+    if (samples) n.extent = span(records, n.column)
     n.children = []
     n[['children', 'ticks', 'layers'][dest]] = tuples(refs, 2).map(([j,i]) => {
       const c = templates[j]
       if (field === -1) return { ...c, template:c, record:records[i] }
       if (field === -2) return extend(c, label(n, records))
-      if (field === -3) {
-        n.extent = span(records, n.column)
-        return { ...c, spans:samples.map(r => span([r], c.column)) }
-      }
+      if (field === -3) return { ...c, spans:samples.map(r => span([r], c.column)) }
       return extend(c, records[i].children[field].letters)
     })
     return n
@@ -188,12 +186,15 @@ export async function plot(output, n, x, y, pause) {
   const count = values[0].length
   const xs = layout(14, [width, count], count, 2048)
   const levels = []
+  // Independent measures are single-value rows on the scale port.
+  // Earlier programs send increments, accumulated within a k-tuple.
+  const stride = n.active === 'levels' ? 1 : k
   const batch = +n.cap
   if (!Number.isSafeInteger(batch) || batch < 1 || batch*k > 12) throw Error('Invalid batch')
   for (let i=0; i<count; i+=batch) {
     const rows = xs.slice(i, i+batch)
     const input = rows.flatMap((_,j) => values.map(v => v[i+j]))
-    levels.push(...tuples(layout(15, [h, extent, -k, rows.length, ...input], input.length, 2048), k))
+    levels.push(...tuples(layout(15, [h, extent, -stride, input.length/stride, ...input], input.length, 2048), k))
     await pause()
   }
   const paths = new Map()
