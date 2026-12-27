@@ -44,17 +44,25 @@ def search(m, register, text, read_text):
         ["saveByte", [BYTES[ord(c)] for c in "^$*+?-%[]()"], "pattern"],
         [pattern["close"], "drainPattern", "drainHaystack", "rxStart", "string.find"],
     )
-    r(["saveByte", BYTES], [(2, pattern), "savePattern"])
+    # The next source byte can be read in the same step that stores
+    # the current pattern byte. The two projections are disjoint.
+    r(["saveByte", BYTES], [(2, pattern), "saveByte", "?"], after=read_text)
     r(
         ["saveByte", "close", modes, INTEGERS, S, S],
         [pattern["close"], "print", "?", text["close"], "skipTo", 3, 4, 4, 5, 6, (6, hold)],
         after=fetch,
     )
-    r(["skipTo", modes, one, INTEGERS[1:]], ["scanPattern", 2, (4, dec), 4])
+    r(["skipTo", modes, one, INTEGERS[1:]], ["firstPattern", 2, (4, dec), 4])
     r(["skipTo", modes, INTEGERS[2:]], ["skipFind", "?", 2, (3, dec)], after=read_text)
     r(["skipFind", BYTES], ["skipTo"])
     r(["skipFind", "close", modes, INTEGERS, INTEGERS, S, S], ["drainPattern", "got", "nil"])
-    r(["scanPattern"], ["patternByte", "?"], after=read_pattern)
+    # On a mismatch at offset zero both streams are already positioned
+    # for the next trial. Reuse the leading pattern byte and advance the
+    # two bounds together. A partial match still uses the full retry.
+    r(["firstPattern"], ["firstNeedle", "?"], after=read_pattern)
+    r(["firstNeedle", "close"], ["patternByte", "close"])
+    r(["firstNeedle", BYTES, modes], ["candidate", "?", 2, 3, "atStart"], after=read_text)
+    r(["candidate", "close", BYTES, modes, "atStart"], ["candidate", "close", 3, 4])
     r(
         ["patternByte", "close", modes, INTEGERS, INTEGERS, S, S],
         ["drainHaystack", "received", COUNT[2], 4, 5],
@@ -67,7 +75,17 @@ def search(m, register, text, read_text):
     r(["candidate", BYTES, BYTES[ord(".")], "pattern"], ["matchedByte", "pattern"])
     for byte in BYTES:
         r(["candidate", byte, byte], ["matchedByte"])
-    r(["matchedByte", modes, INTEGERS[:-1]], ["scanPattern", 2, (3, inc)])
+    r(
+        ["matchedByte", modes, "atStart", INTEGERS[:-1]],
+        ["patternByte", "?", 2, (4, inc)],
+        after=read_pattern,
+    )
+    r(
+        ["candidate", BYTES, BYTES, modes, "atStart", INTEGERS[:-1], INTEGERS[:-1]],
+        ["candidate", "?", 3, 4, "atStart", (6, inc), (7, inc)],
+        after=read_text,
+    )
+    r(["matchedByte", modes, INTEGERS[:-1]], ["patternByte", "?", 2, (3, inc)], after=read_pattern)
     r(
         ["candidate", BYTES, BYTES, modes, INTEGERS, INTEGERS[:-1]],
         ["drainPattern", "drainHaystack", "startFind", 4, (6, inc)],

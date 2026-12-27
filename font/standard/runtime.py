@@ -869,7 +869,10 @@ def runtime(m):
         "badClosing",
         "closeFailure",
         "constMessage",
-        "constError",
+        "errorLocation",
+        "lineLeader",
+        "linePrefix",
+        "lineMessage",
         "globalError",
         "moduleList",
         "packageHead",
@@ -1671,5 +1674,5 @@ def runtime(m):
     from syntax import syntax
 
     decimal64(m, register, promote, take)
-    syntax(m, look, take, remove, OP)
+    syntax(m, look, take, remove, OP, copy, drop)
     return output(m, proj, copy, drop, register, promote) | rename(tagged, SOURCE)

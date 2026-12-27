@@ -3053,6 +3053,324 @@ def matrix(workers=1):
     )
     check("hex-scientific-41", 'assert(tonumber("0x1.2b308d7e6a05p-287")==47e-88)', 1, fuel=8192)
     check("hex-scientific-42", 'assert(47e-88==tonumber("0x1.2b308d7e6a05p-287"))', 1, fuel=8192)
+    check(
+        "load-location-1",
+        'local f,e=load("local a <const> = 1; a=2") assert(not f and string.find(e,":1: attempt to assign to const variable \'a\'"))',
+        1,
+        fuel=8192,
+    )
+    check(
+        "load-location-2",
+        'local f,e=load("local item <close> = nil\\n item=5") assert(not f and string.find(e,":2: attempt to assign to const variable \'item\'"))',
+        1,
+        fuel=8192,
+    )
+    check(
+        "load-location-3",
+        'local f,e=load("-- a comment\\n\\nlocal x <const> = false\\n x=2") assert(not f and string.find(e,":4: attempt to assign to const variable \'x\'"))',
+        1,
+        fuel=8192,
+    )
+    check(
+        "load-location-4",
+        'local f,e=load("local x<const> = 1\\r\\n\\r\\nx=2") assert(not f and string.find(e,":3:"))',
+        1,
+        fuel=8192,
+    )
+    check(
+        "load-location-5",
+        'local f,e=load("local x<const> = 1\\n\\r\\n\\rx=2") assert(not f and string.find(e,":3:"))',
+        1,
+        fuel=8192,
+    )
+    check(
+        "load-location-6",
+        'local f,e=load("--[[\\nline1\\nline2\\n]]\\nlocal x <bad> = 1") assert(not f and string.find(e,":5: unknown attribute \'bad\'"))',
+        1,
+        fuel=8192,
+    )
+    check(
+        "load-location-7",
+        'local f,e=load("local a=[[\\nfirst\\nsecond\\n]]\\nlocal x<const> = 1\\nx=2") assert(not f and string.find(e,":6:"))',
+        1,
+        fuel=8192,
+    )
+    check(
+        "load-location-8",
+        'local f,e=load("local x <const> = 1;\\n if false then\\nx=2 end") assert(not f and string.find(e,":3:"))',
+        1,
+        fuel=8192,
+    )
+    check(
+        "load-location-9",
+        'local f,e=load("local foo<flag> = 0") assert(not f and string.find(e,"unknown attribute \'flag\'"))',
+        1,
+        fuel=8192,
+    )
+    check(
+        "load-location-10",
+        'local f,e=load("local x <const> = 1\\n x=2") assert(not f and string.find(e,":1:"))',
+        0,
+        status=FAILED,
+        fuel=8192,
+    )
+    check(
+        "load-location-11",
+        'local f,e=load("local x <flag> = 1") assert(not f and string.find(e,"unknown attribute \'x\'"))',
+        0,
+        status=FAILED,
+        fuel=8192,
+    )
+    check(
+        "load-location-12",
+        'local a=assert(load("return 3")) local f,e=load("local x <const> = 1\\nx=2") local g,w=load("local z<close> = nil\\n\\nz=5") assert(not f and not g and a()==3 and string.find(e,":2:") and string.find(w,":3:"))',
+        2,
+        fuel=8192,
+    )
+    check(
+        "load-location-13",
+        'local c=0 local function read() c=c+1 if c==1 then return "local t<const> = false\\n" elseif c==2 then return "t=3" end end local f,e=load(read) assert(not f and string.find(e,":2:"))',
+        1,
+        fuel=8192,
+    )
+    check(
+        "load-location-14",
+        'local f,e=load("global none\\n local y=x") assert(not f and string.find(e,":2:") and string.find(e,"not declared"))',
+        1,
+        fuel=8192,
+    )
+    check(
+        "load-location-15",
+        'local f,e=load("local x<close>, y<close> = nil,nil") assert(not f and string.find(e,":1:") and string.find(e,"multiple"))',
+        1,
+        fuel=8192,
+    )
+    check(
+        "load-location-16",
+        'local f,e=load("local x<const> = 1\\n local function get() return x end\\n return get()") assert(f and f()==1 and not e)',
+        1,
+        fuel=8192,
+    )
+    check(
+        "literal-find-1",
+        'local i,j=string.find("xyz-kit-kit","kit") assert(i==5 and j==7)',
+        1,
+        fuel=8192,
+    )
+    check(
+        "literal-find-2", 'local i,j=string.find("aaab","aab") assert(i==2 and j==4)', 1, fuel=8192
+    )
+    check(
+        "literal-find-3",
+        'local i,j=string.find("abababc","ababc") assert(i==3 and j==7)',
+        1,
+        fuel=8192,
+    )
+    check(
+        "literal-find-4",
+        'local i,j=string.find("xxxxxx","xx",3) assert(i==3 and j==4)',
+        1,
+        fuel=8192,
+    )
+    check(
+        "literal-find-5",
+        'local i,j=string.find("x.y.zz",".",1,true) assert(i==2 and j==2)',
+        1,
+        fuel=8192,
+    )
+    check(
+        "literal-find-6", 'local i,j=string.find("x.y.zz",".") assert(i==1 and j==1)', 1, fuel=8192
+    )
+    check(
+        "literal-find-7",
+        'local i,j=string.find("ab\\0cd","\\0c") assert(i==3 and j==4)',
+        1,
+        fuel=8192,
+    )
+    check(
+        "literal-find-8",
+        'local i,j=string.find("你好Lua世界","Lua") assert(i==7 and j==9)',
+        1,
+        fuel=8192,
+    )
+    check(
+        "literal-find-9",
+        'local i,j=string.find("xxxyabc","yab",-5) assert(i==4 and j==6)',
+        1,
+        fuel=8192,
+    )
+    check(
+        "literal-find-10",
+        'local i,j=string.find("abcdefgh","defghi") assert(not i and not j)',
+        1,
+        fuel=8192,
+    )
+    check(
+        "literal-find-11",
+        'local i,j=string.find("xxabc","abc",4) assert(not i and not j)',
+        1,
+        fuel=8192,
+    )
+    check(
+        "literal-find-12", 'local i,j=string.find("xxabc","",6) assert(i==6 and j==5)', 1, fuel=8192
+    )
+    check(
+        "literal-find-13",
+        'local i,j=string.find("xxabc","",7) assert(i==nil and j==nil)',
+        1,
+        fuel=8192,
+    )
+    check("literal-find-14", 'local i,j=string.find("","") assert(i==1 and j==0)', 1, fuel=8192)
+    check("literal-find-15", 'assert(not string.find("","a"))', 1, fuel=8192)
+    check(
+        "literal-find-16",
+        'local i,j=string.find("abcdbcde","b.d") assert(i==2 and j==4)',
+        1,
+        fuel=8192,
+    )
+    check(
+        "literal-find-17",
+        'local i,j=string.find("foobar","a.",1,true) assert(not i and not j)',
+        1,
+        fuel=8192,
+    )
+    check(
+        "literal-find-18",
+        'local t=string.rep("k",28).."abz" local i,j=string.find(t,"ab") assert(i==29 and j==30)',
+        1,
+        fuel=8192,
+    )
+    check(
+        "literal-find-19",
+        'local i,j=string.find("no match","nz") assert(not i and not j)',
+        1,
+        fuel=8192,
+    )
+    check(
+        "literal-find-20",
+        'local i,j=string.find("zxxxy","xy") assert(i==3 and j==4)',
+        0,
+        status=FAILED,
+        fuel=8192,
+    )
+    check("literal-find-21", 'assert(not string.find("aaaab","aab"))', 0, status=FAILED, fuel=8192)
+    check(
+        "literal-find-22",
+        'local i,j=string.find("q199zzy","[a-z]%d+") assert(i==1 and j==4)',
+        1,
+        fuel=8192,
+    )
+    check(
+        "literal-find-23",
+        'local i,j=string.find("abc", "ab",0) assert(i==1 and j==2)',
+        1,
+        fuel=8192,
+    )
+    check(
+        "literal-find-24",
+        'assert(not string.find("aaaa","aaax") and string.find("hello","e")==2)',
+        1,
+        fuel=8192,
+    )
+    check(
+        "literal-find-25",
+        'local i,j=string.find(("ab"):rep(10).."xx", "bxx") assert(i==20 and j==22)',
+        1,
+        fuel=8192,
+    )
+    check("load-label-1", 'local f=assert(load("::a:: return 5")) assert(f()==5)', 2, fuel=8192)
+    check(
+        "load-label-2",
+        'local f,e=load("::a::\\n::a::") assert(not f and string.find(e,":2:") and string.find(e,"already defined"))',
+        1,
+        fuel=8192,
+    )
+    check(
+        "load-label-3",
+        'local f,e=load("::a:: local x=1;::b::\\n::a::") assert(not f and string.find(e,":2:"))',
+        1,
+        fuel=8192,
+    )
+    check(
+        "load-label-4",
+        'local f,e=load("::a:: do ::a:: end") assert(not f and string.find(e,"already defined"))',
+        1,
+        fuel=8192,
+    )
+    check(
+        "load-label-5",
+        'local f,e=load("::a:: do ::b:: end ::b:: return 8") assert(f and f()==8)',
+        1,
+        fuel=8192,
+    )
+    check(
+        "load-label-6",
+        'local f=assert(load("do ::a:: end ::a:: return 4")) assert(f()==4)',
+        2,
+        fuel=8192,
+    )
+    check(
+        "load-label-7",
+        'local f=assert(load("::a:: local function g() ::a:: return 7 end return g()")) assert(f()==7)',
+        2,
+        fuel=8192,
+    )
+    check(
+        "load-label-8",
+        'local f=assert(load("::a:: ::b:: ::c:: return 2")) assert(f()==2)',
+        2,
+        fuel=8192,
+    )
+    check(
+        "load-label-9",
+        'local f,e=load("if false then ::a:: ::a:: end") assert(not f and string.find(e,"already defined"))',
+        1,
+        fuel=8192,
+    )
+    check(
+        "load-label-10",
+        'local f,e=load("::a:: ::a::") local g=assert(load("::a:: return 1")) assert(not f and g()==1)',
+        2,
+        fuel=8192,
+    )
+    check(
+        "load-label-11",
+        'local f,e=load("::a: return 5") assert(not f and type(e)=="string")',
+        1,
+        fuel=8192,
+    )
+    check(
+        "load-label-12",
+        'local f,e=load("::if:: return 5") assert(not f and type(e)=="string")',
+        1,
+        fuel=8192,
+    )
+    check(
+        "load-label-13",
+        'local f,e=load("::a::\\n::a::") assert(not f and string.find(e,":1:"))',
+        0,
+        status=FAILED,
+        fuel=8192,
+    )
+    check(
+        "load-label-14",
+        'local f=assert(load("::a:: return 7")) assert(f()==5)',
+        1,
+        status=FAILED,
+        fuel=8192,
+    )
+    check(
+        "load-label-15",
+        'local f,e=load("::print::\\n::print::") assert(not f and string.find(e,":2:"))',
+        1,
+        fuel=8192,
+    )
+    check(
+        "load-label-16",
+        'local f,e=load("::a:: ::b:: ::c:: ::b::") assert(not f and string.find(e,"already defined"))',
+        1,
+        fuel=8192,
+    )
     # The identifier const is contextual. Both malformed and successfully
     # loaded declarations must preserve earlier closures and their labels.
     check(

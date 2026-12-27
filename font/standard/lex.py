@@ -319,6 +319,7 @@ SYMS = dict(
 )
 TOKENS = [
     "inspectionBoundary",
+    "labelFence",
     *SPELL.values(),
     *LABELS,
     *JUMPS,

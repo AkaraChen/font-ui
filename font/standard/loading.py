@@ -218,7 +218,7 @@ def loader(
     # body can refer to its own lexical cell. Plain "local f = function"
     # retains the usual initializer scope. A colon declaration gains
     # a self parameter, including the empty parameter-list case.
-    # Normalize only declarations beginning in this chunk.
+    # Normalize only a simple declaration beginning in this chunk.
     # A previous load (or an outer closure) may use the same spelling.
     normalize = []
     for f in functions:
@@ -292,8 +292,18 @@ def loader(
         [take],
         [proj([(["H", PC], [(1, loadValue)])]), copy, drop],
     )
-    r(["chunkIn", [B[i] for i in [9, 10, 11, 12, 13, 32]]], ["chunkNext"])
+    newline = "chunkLine"
+    m.hide(newline)
+    for first, second, tag in [(10, 13, "sourceLF"), (13, 10, "sourceCR")]:
+        r(["chunkIn", B[first]], [newline, tag, "?"], after=get)
+        r([tag, B[second]], ["chunkNext"])
+        r([tag, stream], ["chunkIn", 2])
+        r(["chunkSpace", B[first]], [newline, tag + "Space", "?"], after=get)
+        r([tag + "Space", B[second]], ["chunkSpace", "?"], after=get)
+        r([tag + "Space", stream], ["chunkSpace", 2])
+    r(["chunkIn", [B[i] for i in [9, 11, 12, 32]]], ["chunkNext"])
     pairs = {
+        "::": "labelFence",
         "==": "equal",
         "~=": "unequal",
         "<=": "le",
@@ -321,7 +331,7 @@ def loader(
     r(["chunkDash", B[45]], ["chunkComment", "?"], after=get)
     r(["chunkDash", stream], ["src.sub", "chunkIn", 2])
     r(["chunkComment", "close"], ["chunkIn", "close"])
-    r(["chunkComment", [B[10], B[13]]], ["chunkNext"])
+    r(["chunkComment", [B[10], B[13]]], ["chunkIn", 2])
     r(["chunkComment", B[91]], ["chunkBracket", "?", U[0], "ignoreBlock"], after=get)
     r(["chunkComment", B], ["chunkComment", "?"], after=get)
     sym.pop("-")
@@ -344,10 +354,19 @@ def loader(
         ["received", COUNT[2], "badString", "nil"],
     )
     for first, second, tag in [(10, 13, "longLF"), (13, 10, "longCR")]:
-        r(["longStart", B[first]], [tag, "?"], after=get)
+        r(["longStart", B[first]], [newline, tag, "?"], after=get)
         r([tag, B[second]], ["longBody", "?"], after=get)
         r([tag, stream], ["longBody", 2])
-        r(["longBody", B[first], levels, "textBlock", S], [tag + "Next", "?", 3, 4, 5], after=get)
+        r(
+            ["longBody", B[first], levels, "ignoreBlock"],
+            [newline, tag, "?", 3, "ignoreBlock"],
+            after=get,
+        )
+        r(
+            ["longBody", B[first], levels, "textBlock", S],
+            [newline, tag + "Next", "?", 3, 4, 5],
+            after=get,
+        )
         r([tag + "Next", B[second], levels, "textBlock", S], ["longAdd", SINGLE[10], 3, 5])
         move(
             [tag + "Next", stream, levels, "textBlock", S],
@@ -618,7 +637,7 @@ def loader(
     r(["chunkSpace", spaces], ["chunkSpace", "?"], after=get)
     r(["chunkSpace", stream], ["chunkStr", 2])
     for first, second, tag in [(10, 13, "escapedLF"), (13, 10, "escapedCR")]:
-        r(["chunkEscape", B[first]], [tag, "?"], after=get)
+        r(["chunkEscape", B[first]], [newline, tag, "?"], after=get)
         r([tag, B[second]], ["chunkAppend", SINGLE[10]])
         move([tag, stream, q, S], ["new", "pair", SINGLE[10], 4, "chunkPair", "resumeStr", 2, 3])
     escaped = chars("abfnrtv") + [B[i] for i in [92, 39, 34]]
@@ -737,14 +756,47 @@ def loader(
     r(["dropSourceByte", B, PTR], ["lexFail", 3])
     r(["dropSourceByte", "close", PTR, "compileFrame", ENV], ["received", COUNT[2], 3, "nil"])
     r(["syntax.error.const", ["eq", "comma"]], ["syntax.error.const", "?"], after=[copy, drop])
+    # Newline marks travel with the source and stay invisible to
+    # grammar lookahead. On rejection consume only those between the
+    # provisional chunk label and its live cursor, before popping it.
+    count = a.context(
+        [
+            ([pending, newline], [(1, a.change({newline: "bus.true"}))]),
+            ([pending, PC], [(1, a.change({PC: [PC, "bus.false"]}))]),
+        ],
+        visible=[pending, newline, PC],
+    )
+    advance = proj([(["H", pending], [(1, count)])])
+    for err, prefix in [
+        ("syntax.error.const", "constPrefix"),
+        ("syntax.error.attribute", "attrPrefix"),
+    ]:
+        r(
+            [err, list(KEY_STRINGS.values()), "checkLoaded", "compileFrame", ENV],
+            ["new", "pair", 2, prefix, "constMessage"],
+        )
+    r(["constMessage", PTR], ["new", "pair", SINGLE[39], 2, "errorLocation"])
+    from lex import TOKENS
+
+    r(["syntax.error.global", TOKENS], ["syntax.error.global"])
+    for err, msg in [
+        ("syntax.error.global", "badGlobal"),
+        ("syntax.error.duplicate", "duplicateLabel"),
+        ("syntax.error.multipleClose", "manyClose"),
+    ]:
+        r([err, "checkLoaded", "compileFrame", ENV], ["errorLocation", msg])
+    r(["errorLocation"], ["countLines", U[1]])
+    r(["countLines", U], ["lineCounter", "?", 2], after=[advance, copy, drop])
+    r(["lineCounter", "true", U[:-1]], ["countLines", (3, rename(U[:-1], U[1:]))])
     r(
-        ["syntax.error.const", list(KEY_STRINGS.values()), "checkLoaded", "compileFrame", ENV],
-        ["new", "pair", 2, "constPrefix", "constMessage"],
+        ["lineCounter", "false", U],
+        ["call", COUNT[1], 3, "tostring", "lineNumber"],
         after=[remove, pop],
     )
-    r(["constMessage", PTR], ["new", "pair", SINGLE[39], 2, "constError"])
-    r(["constError", PTR], ["received", COUNT[2], 2, "nil"])
-    r(["syntax.error.global", ["eq", "comma"]], ["syntax.error.global"])
+    r(["got", S, "lineNumber"], ["new", "pair", 2, SINGLE[58], "lineLeader"])
+    r(["lineLeader", PTR], ["new", "pair", "lineGap", 2, "linePrefix"])
+    move(["linePrefix", PTR, VAL], ["new", "pair", 3, 2, "lineMessage"])
+    r(["lineMessage", PTR], ["received", COUNT[2], 2, "nil"])
     for err, msg in [
         ("syntax.error.statement", "badOperand"),
         ("syntax.error.return", "badOperand"),
@@ -754,7 +806,6 @@ def loader(
         ("syntax.error.vararg", "badOperand"),
         ("syntax.error.returnLimit", "returnLimit"),
         ("syntax.error.local", "badIdentifier"),
-        ("syntax.error.multipleClose", "manyClose"),
         ("syntax.error.globalClose", "globalCloseError"),
         ("syntax.error.attribute", "badAttribute"),
         ("syntax.error.break", "badBreak"),
@@ -764,7 +815,6 @@ def loader(
         ("syntax.error.arguments", "badArguments"),
         ("syntax.error.then", "badThen"),
         ("syntax.error.block", "badBlock"),
-        ("syntax.error.global", "badGlobal"),
     ]:
         r(
             [err, "checkLoaded", "compileFrame", ENV],

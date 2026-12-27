@@ -21,42 +21,6 @@ from standard import FONT, ROOT, dump, sha, shape, wire
 # as regressions. They never receive credit for an expected interruption.
 # Remove an item from this set as soon as the real assertions succeed.
 OPEN_RANGES = [
-    (
-        "library",
-        "constructs",
-        240,
-        261,
-        4,
-        "attribute names and assignment locations in loaded errors",
-        [(9, 11), (240, 261)],
-    ),
-    (
-        "library",
-        "errors",
-        526,
-        529,
-        1,
-        "line of duplicate label in a loaded chunk",
-        [(520, 524), (526, 529)],
-    ),
-    (
-        "library",
-        "errors",
-        531,
-        534,
-        1,
-        "line of undeclared read in a loaded chunk",
-        [(520, 524), (531, 534)],
-    ),
-    (
-        "library",
-        "errors",
-        536,
-        538,
-        1,
-        "line of duplicate closing attribute in a loaded chunk",
-        [(520, 524), (536, 538)],
-    ),
     ("library", "db", 705, 711, 7, "traceback messages, stack levels and non-string values"),
     ("library", "db", 713, 716, 1, "native protected caller name in a traceback"),
     (
@@ -185,6 +149,42 @@ SYNTAX_RANGES = [
 ]
 
 RANGES = [
+    (
+        "library",
+        "errors",
+        526,
+        529,
+        1,
+        "line of duplicate label in a loaded chunk",
+        [(520, 524), (526, 529)],
+    ),
+    (
+        "library",
+        "constructs",
+        240,
+        261,
+        4,
+        "attribute names and assignment locations in loaded errors",
+        [(9, 11), (240, 261)],
+    ),
+    (
+        "library",
+        "errors",
+        531,
+        534,
+        1,
+        "line of undeclared read in a loaded chunk",
+        [(520, 524), (531, 534)],
+    ),
+    (
+        "library",
+        "errors",
+        536,
+        538,
+        1,
+        "line of duplicate closing attribute in a loaded chunk",
+        [(520, 524), (536, 538)],
+    ),
     ("library", "strings", 317, 329, 52, "exact hexadecimal floating conversions and round trips"),
     (
         "library",

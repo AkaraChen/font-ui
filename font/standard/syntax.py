@@ -36,7 +36,7 @@ from lex import (
 )
 
 
-def syntax(m, look, take, remove, ops):
+def syntax(m, look, take, remove, ops, copy, drop):
     r = m.rule
     names = [
         *NAMES,
@@ -119,12 +119,41 @@ def syntax(m, look, take, remove, ops):
     fixed = {n: "fixed." + n for n in names}
     policies = ["noGlobals", "readOnlyGlobals", "anyGlobals"]
     bindings = [*mutable.values(), *fixed.values(), *policies]
+    # A loaded chunk uses a fresh lexical stack. A label remains
+    # visible in nested blocks but never crosses a function boundary.
+    from lex import DYNAMIC
+
+    label_names = list(
+        dict.fromkeys(
+            [
+                *DYNAMIC,
+                *SPELL.values(),
+                "_VERSION",
+                "_G",
+                "_ENV",
+                "__metatable",
+                "__tostring",
+                "__index",
+                "__newindex",
+                "self",
+                "n",
+            ]
+        )
+    )
+    markers = {name: "scopeLabel." + name for name in label_names}
+    seen = {name: "outerLabel." + name for name in label_names}
+    bindings.extend(markers.values())
     pending.extend(bindings)
     # A rejected subchunk must remove all of its open productions and
     # lexical markers before returning to the caller. Never cross the
     # main/checkLoaded delimiter. Keep the error class as the result.
+    from runtime import KEY_STRINGS
+
+    attrs = {name: KEY_STRINGS[name] for name in names if name in KEY_STRINGS}
+    r(["syntax.error.attribute", list(attrs.values()), pending], ["syntax.error.attribute", 2])
     pending.extend(INTEGERS[1:255])
     for reason in (
+        "duplicate",
         "returnLimit",
         "multipleClose",
         "globalClose",
@@ -161,6 +190,46 @@ def syntax(m, look, take, remove, ops):
     from labels import JUMPS, LABELS
 
     look(["checkStmt", [*LABELS, *JUMPS, "jumpOut", "jumpLocal"]], ["checkStmt"], [take])
+    # Probe the visible labels one at a time. Temporarily moving
+    # each marker out of this projection keeps lexical ordering intact.
+    a = m.a
+    expose_label = a.change({markers[n]: [seen[n], "bus." + n] for n in markers})
+    next_label = m.projection(
+        [
+            (
+                ["H", "testLabel", list(markers.values())],
+                [(2, expose_label), (1, a.change({"testLabel": ["existingLabel", "?"]}))],
+            )
+        ],
+        visible=["inFunc", "restFunc", "checkLoaded"],
+    )
+    restore = m.projection(
+        [
+            (
+                ["H", "restoreMarkers", list(seen.values())],
+                [
+                    (2, a.change({seen[n]: markers[n] for n in markers})),
+                    (1, a.change({"restoreMarkers": "moreMarkers"})),
+                ],
+            )
+        ]
+    )
+    look(["checkStmt", "labelFence"], ["declareName"], [take])
+    look(["declareName", label_names], ["declarationEnd", 2], [take])
+    r(["declareName", TOKENS], ["syntax.error.local"])
+    r(["declarationEnd", "labelFence", label_names], ["seekLabel", 3], [take])
+    r(["declarationEnd", TOKENS, label_names], ["syntax.error.delimiter"])
+    r(["seekLabel", label_names], ["testLabel", 2], after=[next_label, copy, drop])
+    for name in markers:
+        r(["existingLabel", name, name], ["moreMarkers", "syntax.error.duplicate"])
+    r(["existingLabel", label_names, label_names], ["seekLabel", 3])
+    r(["testLabel", label_names], ["moreMarkers", "checkStmt", (2, markers)])
+    r(["moreMarkers"], ["restoreMarkers"], after=[restore])
+    look(["restoreMarkers", "checkStmt"], ["checkStmt"])
+    r(["restoreMarkers", "syntax.error.duplicate"], ["syntax.error.duplicate"])
+    look(["statement", "labelFence"], ["skipLabelName"], [take])
+    look(["skipLabelName", label_names], ["skipFence"], [take])
+    r(["skipFence", "labelFence"], ["stmt"], [take])
     look(["checkStmt", "semi"], ["checkStmt"], [take])
     look(["checkStmt", ["if", *IF]], ["operand", "condition"], [take])
     look(["checkStmt", alt, "inThen"], ["checkStmt", "inElse"], [take])
@@ -245,6 +314,7 @@ def syntax(m, look, take, remove, ops):
     look(["afterClosing", SPELL["const"]], ["closingGT"], [take])
     r(["afterClosing", TOKENS], ["syntax.error.attribute"])
     look(["localAttr", SPELL["const"]], ["constClose"], [take])
+    r(["localAttr", list(attrs)], ["syntax.error.attribute", (2, attrs)])
     r(["localAttr", TOKENS], ["syntax.error.attribute"])
     look(["constClose", "gt"], ["optionalInit"], [take])
     r(["constClose", TOKENS], ["syntax.error.attribute"])
@@ -265,7 +335,6 @@ def syntax(m, look, take, remove, ops):
     look(["tailLiteral", "rp", "stmtParen"], ["checkName"], [take])
     r(["tailLiteral", "eof", "stmtParen"], ["syntax.error.paren"])
     look(["checkStmt", names], ["checkTarget", 2], [take])
-    from runtime import KEY_STRINGS
 
     capture_name = m.a.change(
         {
