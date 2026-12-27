@@ -172,10 +172,10 @@ class Assembler:
             ids[self.gid(g)] = classes.setdefault(sig, len(classes) + 1)
         options = {bit: [i for sig, i in classes.items() if sig & bit] for bit in sets.values()}
         groups = {}
-        # Permit more equivalent class combinations to share one
-        # extension wrapper. The encoded-size bound below independently
-        # guards the 16-bit offsets inside each chain subtable.
-        budget = 32 * len(rules)
+        # Amortize the extension wrappers without exhausting the shaper's
+        # operation budget on expanded class combinations. The separate
+        # encoded-size check guards offsets within the subtable itself.
+        budget = 24 * len(rules)
         # Include every rule and its offset before encoding any 16-bit
         # offsets. A small number of long, overlapping rows can exhaust
         # the subtable even when their expansion stays below the row cap.
