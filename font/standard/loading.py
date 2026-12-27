@@ -1,6 +1,6 @@
 """Feed an in-memory text chunk to the regular source cursor."""
 
-from lex import BUILTINS, ENTRIES, PC, SINGLE, SYMS
+from lex import BUILTINS, ENTRIES, LIT, PC, SINGLE, SYMS
 from lex import BYTES as B
 from lex import INTEGERS as U
 from machine import bank, rename, reorder
@@ -60,12 +60,6 @@ def loader(
     r(["received", COUNT[2], U, U, "textMode", ENV, VAL], ["loadInput", 6, 7])
     r(["got", U, "textMode", ENV, VAL], ["loadInput", 4, 5])
     r(["got", "nil", "textMode", ENV, VAL], ["received", COUNT[2], "textDenied", "nil"])
-    # A main chunk owns a single _ENV upvalue, even if the body
-    # never refers to it. Create a fresh cell per load, shared by
-    # nested closures but independent of other main chunks.
-    r(["loadInput", "nil", VAL], ["find", "nil", "readBinding", "_ENV", "chunkOuterEnv", 3])
-    r(["got", PTR, "chunkOuterEnv", VAL], ["new", "nil", 2, "_ENV", "withEnv", "boundRoot", 4])
-    r(["withEnv", PTR, "boundRoot", VAL], ["loadInput", 2, 4])
     move(["loadInput", ENV, VAL], ["loadType", 3, 2])
     r(["loadType", VAL], ["call", COUNT[1], 2, "type", "readerType", 2])
     r(["got", "kind.function", "readerType", VAL], ["readerBody", 4, "emptyString"])
@@ -83,6 +77,45 @@ def loader(
     )
     move(["readerConcat", PTR, VAL], ["readerBody", 3, 2])
     r(["got", VAL, "pieceType", VAL, VAL, S, ENV], ["received", COUNT[2], "readerError", "nil"])
+    # For a source literal the bytes already live in the token stream.
+    # Clone them into the private input register alongside the original
+    # bytes. The literal may be used again by a different invocation.
+    r(
+        ["compileString", LIT],
+        ["print", 2, "prepareLiteral"],
+        before=[clear, invalidate_outer],
+    )
+    r(["letters", "prepareLiteral"], ["cloneLiteral"])
+    duplicate = a.change({v: [v, unlexed[v]] for v in B})
+    advance = a.change({v: [v, unlexed[v], "letter"] for v in B})
+    # Follow the same letter cursor as print(), without touching its
+    # output buffer. Match the longest available prefix and substitute
+    # from right to left so later positions remain valid.
+    clone = a.context(
+        [
+            (
+                ["letter", *[B] * n],
+                [
+                    (n, advance),
+                    *[(i, duplicate) for i in range(n - 1, 0, -1)],
+                    (0, a.change({"letter": []})),
+                ],
+            )
+            for n in (16, 8, 4, 2, 1)
+        ]
+        + [(["letter", "close"], [(0, a.change({"letter": unlexed["close"]}))])],
+        visible=["letter", *B, "close"],
+    )
+    scan_literal = proj([(["H", "letter"], [(1, clone)])])
+    end_literal = proj(
+        [
+            (
+                ["H", "cloneLiteral", unlexed["close"]],
+                [(1, a.change({"cloneLiteral": [pending, "chunkNext", "compileFrame"]}))],
+            )
+        ]
+    )
+    r(["cloneLiteral"], ["cloneLiteral"], after=[scan_literal, end_literal])
     r(
         ["compileString", VAL],
         ["print", 2, text["close"], "collectSource"],
@@ -123,6 +156,12 @@ def loader(
         ["assignEntry", 5],
         after=[remove, pop, select],
     )
+    # Only a successfully validated chunk owns an environment cell.
+    # An omitted environment gets a fresh binding to the live global
+    # table. An explicit one (including nil) already has its own cell.
+    r(["createLoaded", ENTRIES, "nil"], ["find", "nil", "readBinding", "_ENV", "chunkOuterEnv", 2])
+    r(["got", PTR, "chunkOuterEnv", ENTRIES], ["new", "nil", 2, "_ENV", "withEnv", "boundRoot", 4])
+    r(["withEnv", PTR, "boundRoot", ENTRIES], ["new", "closure", 2, 4, "got"])
     move(["createLoaded", ENTRIES, ENV], ["new", "closure", 3, 2, "got"])
     # Literals stay with their tokens, using the existing collector root
     # representation. The cursor identifies this particular occurrence.
