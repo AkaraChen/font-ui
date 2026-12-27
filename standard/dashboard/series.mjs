@@ -38,11 +38,11 @@ function indices(n, records, read, span) {
 }
 
 export function prepare(model, view) {
-  function resolve(node, width, record) {
+  function resolve(node, width, record, depth = 0) {
     if (!node.invoke) return node
     return node.invoke(node.children.map(arg => {
       if (arg.channel) return model.read('\0'+arg.channel) ?? ''
-      if (arg.source) return String(span(rows(arg.source), arg.column))
+      if (arg.source) return String(span(rows(arg.source, depth+1), arg.column))
       if (arg.viewport === 'available') return String(width)
       if (arg.viewport) return String(view[arg.viewport])
       if (arg.column) return record.children[columns([arg.column])[0]].letters
@@ -61,7 +61,13 @@ export function prepare(model, view) {
     }
     const start = model.reads.length
     const records = model.get(port).flatMap(node => {
-      const n = resolve(node)
+      if (node.active === 'each') {
+        return rows(node.source, depth+1).flatMap(row => {
+          const mapped = resolve(node, undefined, row, depth)
+          return mapped.children.map(c => c.inset === 'self' ? row : c)
+        })
+      }
+      const n = resolve(node, undefined, undefined, depth)
       if (!n.source) return [n]
       const data = rows(n.source, depth + 1)
       if (!n.selectBy) return data
@@ -103,6 +109,7 @@ export function prepare(model, view) {
     const template = !data && (node.template || (node.port && node))
     const n = { ...node, record, ink, template }
     if (!data) return n
+    if (n.inset) n.commands = model.get(n.inset).map(c => ({first:resolve(c), invoke:c.invoke}))
     const templates = n.children, records = data === 2 ? [record] : rows(n.source)
     const refs = layout(22, [templates.length, records.length, field], 32, 2048)
     n.children = []
@@ -120,16 +127,31 @@ export function prepare(model, view) {
   }
 }
 
+// Each continuation belongs to its source. Its payload is opaque and
+// may depend on the result of the preceding Lua call.
+function* records(chunks) {
+  for (const {first,invoke} of chunks) {
+    const seen = new Set()
+    let page = first
+    for (;;) {
+      yield* page.children
+      if (page.initial === undefined) break
+      if (seen.has(page.initial) || seen.size >= 128) throw Error('Unfinished sequence')
+      seen.add(page.initial)
+      page = invoke([page.initial])
+    }
+  }
+}
+
 // Port 26 supplies sliding references, including the end conditions.
 // Negative references index the second vector, starting at -1.
 export async function plot(output, n, x, y, pause) {
-  const { w, h, guides, swatch, extent, curve, layers } = n
-  if (!Number.isInteger(+guides) || +guides < 0 || +guides > 127) throw Error('Guide capacity')
+  const { w, h, swatch, extent, curve, layers } = n
   const k = layers.length
   const style = layers.flatMap(c => [c.swatch, c.stroke])
   const values = layers.map(c => c.spans)
-  const [width, ...plan] = layout(17, [w, h, guides, swatch, k, ...style], 5+4*guides+11*k, 1024)
-  const banks = tuples(plan.splice(0, 3*k), 3)
+  const [width, ...palette] = layout(17, [w, k, ...style], 1+3*k, 1024)
+  const banks = tuples(palette, 3)
   const count = values[0].length
   const xs = layout(14, [width, count], count, 2048)
   const spans = tuples(layout(26, [count, curve], 24), 8)
@@ -142,8 +164,12 @@ export async function plot(output, n, x, y, pause) {
     await pause()
   }
   const paths = []
-  for (const [j,dy,ink,size] of tuples(plan, 4)) {
-    if (j < 0) output.plane(j, x, y+dy, width, size, ink)
+  for (const command of records(n.commands)) {
+    await pause()
+    const {column, py, px, high} = command
+    const j = +column, dy = +py, ink = +px, size = +high
+    if (![j,dy,ink,size].every(Number.isSafeInteger) || j >= k) throw Error('Invalid layer record')
+    if (j < 0) output.plane(j, x, y+dy, width, size, swatch)
     else {
       if (!paths[j]) {
         const points = paths[j] = []

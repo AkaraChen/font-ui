@@ -20,7 +20,9 @@ export function wire(source, events = '') {
     if (c < ' ' || c > '~') throw Error('Unsupported source character')
     return latin ? cp(c.charCodeAt(0) + 512) : c
   })
-  const fuel = latin ? pad.slice(0, 256) : pad
+  // Direct calls include arithmetic on runtime data. Even a very short
+  // argument can need the entire shaping budget on the Latin cmap.
+  const fuel = latin && !Array.isArray(events) ? pad.slice(0, 256) : pad
   if (!Array.isArray(events)) return body.join('') + '\u0100' + events + fuel
   if (events.length > 8) throw Error('Too many arguments')
   let args = '\u01b4'

@@ -55,7 +55,7 @@ for r in actual["probes"] + actual["queries"]:
         encoded = "".join(chr(ord(c) + 512) if " " <= c <= "~" else c for c in source)
         size = 64
         while True:
-            partial = cell * size + encoded + sep + events + fuel * 256
+            partial = cell * size + encoded + sep + events + fuel * (r["fuel"] if "args" in r else 256)
             actual_cells = [
                 (g.cluster, p.x_advance / 16) for g, p in run(partial) if p.x_advance
             ]

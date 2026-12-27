@@ -1,1 +1,1 @@
-return function() return Plot("areaSmall","144") end
+return Plot("areaSmall", "144")

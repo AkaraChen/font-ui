@@ -1,5 +1,5 @@
 import { layout, tuples } from './port.mjs'
-import { compose, measureText } from './text.mjs'
+import { compose, measureText, typeset } from './text.mjs'
 import { prepare, plot } from './series.mjs'
 
 const text = n => n.letters ?? n.children.map(c => c.label || text(c)).filter(Boolean).join(', ')
@@ -36,7 +36,7 @@ export async function flow(model, view, focus, pause = () => {}) {
     const entries = []
     async function expand(c, parent, level) {
       if (level > 48) throw Error('Circular slot')
-      const ref = mount(c, parent, scope(c, basis)[0], basis)
+      const ref = mount(c, parent, scope(c, basis)[0], inner)
       if (Array.isArray(ref)) {
         for (const child of ref) await expand(child, c.record || parent, level + 1)
       } else if (ref) entries.push(await open(ref, inner, request, depth + 1))
@@ -66,13 +66,24 @@ export async function flow(model, view, focus, pause = () => {}) {
     const start = reads.length
     Object.assign(n, { x, w, y:0 })
     if (n.letters !== undefined) {
-      const lines = layout(6, [w, n.letters.length, n.measured, n.leading, n.baseline,
-        ...n.codes], 4, 1024 + 24*n.codes.length)
-      n.h = lines.at(-1)
-      n.lines = tuples(lines.slice(0, -1), 3)
+      typeset(n, model.line)
       return n
     }
     const { children, horizontal, gap } = n
+    // A placed group already carries every child rectangle in local
+    // coordinates. Its hit box still follows the same font path.
+    if (n.active === 'place') {
+      n.content = n.h = +n.high
+      n.sizes = []
+      for (const c of children) {
+        const rect = [+c.inset, +c.shift, +c.wide, +c.high]
+        if (!rect.every(Number.isSafeInteger) || rect[2] < 0 || rect[3] < 0)
+          throw Error('Invalid placement')
+        await place(c, rect[0], rect[2])
+        n.sizes.push(rect[1], rect[3])
+      }
+      return n
+    }
     const [columns, width, ...jobs] = layout(3, [w, n.px, horizontal, gap, n.grid, children.length,
       ...children.flatMap(c => [c.natural, c.flex]),
       ...children.flatMap(c => [c.natural, c.flex, c.letters !== undefined, c.wide, c.grow, c.grow && c.basis])],

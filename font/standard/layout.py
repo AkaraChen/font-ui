@@ -92,23 +92,10 @@ def allocate():
     left = pad
     free = width
     flex = 0
+    # Lua computes the column count. Allocate the requested tracks
+    # without rounding the same fraction down at every cell.
     if grid:
-        # Count slots that fit, then balance their occupancy.
-        size = grid + gap
-        remain = width - grid
-        capacity = 1
-        if remain >= size:
-            capacity, remain = divmod(remain, size)
-            capacity = capacity + 1
-        n = count
-        rows = 0
-        while n > 0:
-            rows = rows + 1
-            n = n - capacity
-        n = count
-        while n > 0:
-            cols = cols + 1
-            n = n - rows
+        cols = grid
         row = 0
     n = count
     while n:
@@ -258,59 +245,85 @@ def align():
 def wrap():
     width, length, measured, leading, baseline = inputs()
     height = 0
-    if length:
-        if measured <= width:
-            emit(0, length, baseline)
-            height = leading
-        else:
-            # Accumulate sixteenths separately to preserve fractional
-            # advances even for lines longer than 512 CSS pixels.
-            start = 0
-            space = 0
-            span = 0
-            frac = 0
-            tail = 0
-            rem = 0
-            i = 0
-            while i < length:
-                letter()
-                c, pixels, units = inputs()
-                if c == 32:
-                    space = i
-                    tail = 0
-                    rem = 0
-                else:
-                    tail = tail + pixels
-                    rem = rem + units
-                    if rem >= 16:
-                        rem = rem - 16
-                        tail = tail + 1
-                span = span + pixels
-                frac = frac + units
-                if frac >= 16:
-                    frac = frac - 16
-                    span = span + 1
-                limit = span
-                if frac:
-                    limit = limit + 1
-                if limit > width:
-                    if i > start:
-                        if space > start:
-                            emit(start, space, baseline + height)
-                            start = space + 1
-                            span = tail
-                            frac = rem
-                        else:
-                            emit(start, i, baseline + height)
-                            start = i
-                            span = pixels
-                            frac = units
-                        height = height + leading
-                i = i + 1
-            if start < length:
-                emit(start, length, baseline + height)
-                height = height + leading
-    emit(height)
+    if measured < 0:
+        # A caller choosing its own line breaks needs only two metrics:
+        # the longest fitting prefix and the last space before overflow.
+        fit = 0
+        space = 0
+        span = 0
+        frac = 0
+        while fit < length:
+            letter()
+            c, pixels, units = inputs()
+            if c == 32:
+                space = fit
+            span = span + pixels
+            frac = frac + units
+            if frac >= 16:
+                frac = frac - 16
+                span = span + 1
+            limit = span
+            if frac:
+                limit = limit + 1
+            if limit > width:
+                length = fit
+            else:
+                fit = fit + 1
+        emit(fit, space)
+    else:
+        if length:
+            if measured <= width:
+                emit(0, length, baseline)
+                height = leading
+            else:
+                # Accumulate sixteenths separately to preserve fractional
+                # advances even for lines longer than 512 CSS pixels.
+                start = 0
+                space = 0
+                span = 0
+                frac = 0
+                tail = 0
+                rem = 0
+                i = 0
+                while i < length:
+                    letter()
+                    c, pixels, units = inputs()
+                    if c == 32:
+                        space = i
+                        tail = 0
+                        rem = 0
+                    else:
+                        tail = tail + pixels
+                        rem = rem + units
+                        if rem >= 16:
+                            rem = rem - 16
+                            tail = tail + 1
+                    span = span + pixels
+                    frac = frac + units
+                    if frac >= 16:
+                        frac = frac - 16
+                        span = span + 1
+                    limit = span
+                    if frac:
+                        limit = limit + 1
+                    if limit > width:
+                        if i > start:
+                            if space > start:
+                                emit(start, space, baseline + height)
+                                start = space + 1
+                                span = tail
+                                frac = rem
+                            else:
+                                emit(start, i, baseline + height)
+                                start = i
+                                span = pixels
+                                frac = units
+                            height = height + leading
+                    i = i + 1
+                if start < length:
+                    emit(start, length, baseline + height)
+                    height = height + leading
+        emit(height)
 
 
 def signals():
@@ -761,41 +774,17 @@ def chord_schedule():
         yield indent("\n".join(code), "    ")
 
 
-def chart():
-    width, height, guides, ink, count = inputs()
-    width = half(width) + half(width)
-    emit(width)
-    # A bank table followed by uniform layer records. Negative sources
-    # are planes. Positive or zero sources refer to reusable point sets.
-    i = count
-    while i:
+def brushes():
+    # Resolve palette references to matching contour and solid banks.
+    # The caller supplies its own layer records in paint order.
+    width, count = inputs()
+    emit(half(width) + half(width))
+    while count:
         fill, stroke = inputs()
         f = fill + fill
         s = stroke + stroke
         emit(3840 + f + f, 3842 + s + s, 3936 + fill)
-        i = i - 1
-    d = guides - 1
-    if d < 1:
-        d = 1
-    step, rem = divmod(height, d)
-    y = 0
-    phase = 0
-    while guides:
-        emit(-1, y, ink, 1)
-        y = y + step
-        phase = phase + rem
-        if phase >= d:
-            y = y + 1
-            phase = phase - d
-        guides = guides - 1
-    i = count
-    while i:
-        i = i - 1
-        emit(i, height, 0, 2)
-    emit(-2, 0, 0, height)
-    while count:
         count = count - 1
-        emit(count, height, 1, -1)
 
 
 def gradient():
@@ -819,7 +808,7 @@ def gradient():
         y = y + 4
 
 
-PORTS.update({14: abscissae, 15: scale, 16: trace, 17: chart, 18: gradient})
+PORTS.update({14: abscissae, 15: scale, 16: trace, 17: brushes, 18: gradient})
 
 
 def hit():

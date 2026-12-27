@@ -65,8 +65,7 @@ export async function load(bundle, pause) {
         if (!node.port) throw Error('Missing port in ' + id)
         if (!slots.has(node.port)) slots.set(node.port, [])
         const resolve = key => n.port ? shape(key) : shape(key).children[i]
-        if (node.active === 'call') node.invoke = shape
-        slots.get(node.port).push({node, resolve, bind:n.bind})
+        slots.get(node.port).push({node, resolve, bind:n.bind, shape})
       }
     }
     await pause?.(done + 1, records.length)
@@ -102,13 +101,17 @@ export async function load(bundle, pause) {
       layout(20, [!!n.visible, read(n.visible), read(n.hidden), read(bind)], 2)
     function get(port) {
       if (!slots.has(port)) throw Error('Unknown port ' + port)
-      return slots.get(port).flatMap(({node, resolve, bind}) => {
+      return slots.get(port).flatMap(({node, resolve, bind, shape}) => {
         const [show, event] = binding(node, bind)
         if (!show) return []
-        return event ? resolve(String.fromCharCode(event)) : node
+        const item = event ? resolve(String.fromCharCode(event)) : node
+        if (item.active === 'call' || item.active === 'each') item.invoke = shape
+        return item
       })
     }
-    return { root:root(state.get('')), get, enabled:n => binding(n)[0], values, read, reads, fragments,
+    const tree = root(state.get(''))
+    return { root:tree, line:tree.active === 'wrap' && root,
+      get, enabled:n => binding(n)[0], values, read, reads, fragments,
       route:route.join('|') }
   }
   return { initial, step, project }

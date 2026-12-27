@@ -1,7 +1,7 @@
-root
+root: framework/lines root
 header
 period
-dashboard
+dashboard: framework/view framework/grid dashboard
 events/period: framework/selection events/period
 events/all: framework/selection events/all
 cards/a cards/period cards/metric cards/a_data cards/view
@@ -28,7 +28,7 @@ nav/more nav/link
 nav/company
 nav/account
 events/range
-graph/window
+graph/window: framework/view graph/window
 graph/reductions
 graph/chart
 graph/heading
@@ -37,8 +37,8 @@ graph/t graph/choice
 graph/w graph/choice
 graph/legend graph/desktop
 graph/legend graph/mobile
-graph/area graph/small
-graph/area graph/large
+graph/area+graph/small: framework/layers graph/area graph/small
+graph/area+graph/large: framework/layers graph/area graph/large
 graph/analytics: framework/view graph/analytics
 graph/share: framework/view graph/share
 graph/samples01
@@ -67,22 +67,22 @@ docs/columns
 docs/wide
 docs/narrow
 docs/status: framework/view docs/status
-docs/c docs/row
-docs/i docs/row
-docs/e docs/row
-docs/a docs/row
-docs/d docs/row
-docs/b docs/row
-docs/g docs/row
-docs/h docs/row
-docs/j docs/row
-docs/k docs/row
+docs/c+docs/row: framework/frame docs/c docs/row
+docs/i+docs/row: framework/frame docs/i docs/row
+docs/e+docs/row: framework/frame docs/e docs/row
+docs/a+docs/row: framework/frame docs/a docs/row
+docs/d+docs/row: framework/frame docs/d docs/row
+docs/b+docs/row: framework/frame docs/b docs/row
+docs/g+docs/row: framework/frame docs/g docs/row
+docs/h+docs/row: framework/frame docs/h docs/row
+docs/j+docs/row: framework/frame docs/j docs/row
+docs/k+docs/row: framework/frame docs/k docs/row
 events/group: framework/selection events/group
 events/filter: framework/selection events/filter
 pages/digest
 pages/groups
 pages/projects
-pages/reports
+pages/reports: framework/view framework/grid pages/reports
 pages/totals
 pages/workspace
 pages/more
@@ -90,9 +90,9 @@ pages/shortcut pages/pair
 pages/shortcut pages/people
 pages/shortcut pages/links
 pages/shortcut pages/report
-pages/E pages/group
-pages/F pages/group
-pages/G pages/group
-pages/H pages/group
-pages/I pages/group
-pages/J pages/group
+pages/E+pages/group: framework/records pages/E pages/group
+pages/F+pages/group: framework/records pages/F pages/group
+pages/G+pages/group: framework/records pages/G pages/group
+pages/H+pages/group: framework/records pages/H pages/group
+pages/I+pages/group: framework/records pages/I pages/group
+pages/J+pages/group: framework/records pages/J pages/group

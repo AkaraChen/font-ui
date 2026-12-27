@@ -18,6 +18,33 @@ export function measureText(n) {
   return n.measured
 }
 
+export function typeset(n, line) {
+  const { w, measured, leading, baseline, codes } = n
+  const measure = (from, width) => layout(6, [w, codes.length - from, width, leading, baseline,
+    ...codes.slice(from)], 4, 1024 + 24*codes.length)
+  if (!line || measured <= w) {
+    const lines = measure(0, measured)
+    n.h = lines.at(-1)
+    n.lines = tuples(lines.slice(0, -1), 3)
+    return
+  }
+  n.lines = []
+  n.h = 0
+  let start = 0
+  while (start < codes.length) {
+    const [fit, space] = measure(start, -1)
+    const r = line([start, fit, space, codes.length, n.h, leading, baseline].map(String))
+    const box = [+r.column, +r.inset, +r.shift]
+    const next = +r.initial
+    if (![...box, next, +r.high].every(Number.isSafeInteger) || next <= start ||
+        box[0] < start || box[0] >= box[1] || box[1] > next || next > codes.length)
+      throw Error('Invalid line record')
+    n.lines.push(box)
+    n.h = +r.high
+    start = next
+  }
+}
+
 export function compose(density = 1) {
   const scale = Math.round(density * 1024)
   let text = '', recording

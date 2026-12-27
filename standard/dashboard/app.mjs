@@ -92,6 +92,7 @@ function onScroll() {
 
 async function commit(next, proposed, viewport, { key, show, reset, resized, progress } = {}) {
   const pause = scheduler(progress, resized ? undefined : key)
+  if (typeof proposed === 'function') proposed = proposed()
   const model = next.project(proposed)
   const changed = reset || model.route !== frame?.route
   const { content:text, regions:groups, ...result } = await flow(model, viewport, !changed && show ? key : undefined, pause)
@@ -143,7 +144,7 @@ async function process({type, key:k, hit, shift, revision, program, size}) {
     if (click || k === 'Enter' || k === ' ') {
       const key = click ? hit?.key : focus
       if (targets.some(t => t.key === key && (!click || t.generation === hit.generation)))
-        return await commit(app, app.step(state, key), view, { key, show:!click })
+        return await commit(app, () => app.step(state, key), view, { key, show:!click })
       if (!keyboard) focus = undefined
     } else if (type !== 'blur' && k !== 'Escape') return
     if (focus) await commit(app, state, view)
@@ -233,7 +234,17 @@ function listen() {
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) send('blur')
   })
-  const resize = () => send('resize')
+  // A capture or rotation can expose a transient backing viewport.
+  // Read once across two animation frames. Real input samples size itself.
+  let measuring = false
+  function resize() {
+    if (measuring) return
+    measuring = true
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      measuring = false
+      send('resize')
+    }))
+  }
   addEventListener('resize', resize)
   // The font chooses the tile limit. Sample pinch and device scale
   // together, including changes with no window resize event.

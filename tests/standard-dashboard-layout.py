@@ -189,7 +189,7 @@ for r in trace["probes"] + trace["queries"]:
     if port == 23:
         measures[tuple(args[1:])] = output
 assert set(selectors) == set(range(1, 28)), selectors
-assert {90, 17, 30} <= series
+assert {90, 17, 13, 30} <= series
 assert references[10] == [2, 9] and references[11] == [2, 10]
 assert measures[(10,)] == [9]
 assert measures[2, 3] == [1, 2] and measures[2, 3, 2, 3, 2] == [1, 2, 1, 2, 1]
