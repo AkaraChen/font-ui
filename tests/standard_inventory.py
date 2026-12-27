@@ -265,26 +265,99 @@ def coverage_index(cases, files):
     }
 
 
+def source_lines(data):
+    # Use LF offsets even for non-UTF-8 payloads and keep a final partial line.
+    *complete, tail = data.split(b"\n")
+    return [s + b"\n" for s in complete] + ([tail] if tail else [])
+
+
+def overlaps(name, cases, lines):
+    ranges = {}
+    for key, origin in cases:
+        if origin["file"] != name:
+            continue
+        for start, end in origin.get("ranges") or [origin["lines"]]:
+            assert 1 <= start <= end <= len(lines), (name, key, start, end)
+            for line in range(start, end + 1):
+                ranges.setdefault(line, []).append(key)
+    return ranges
+
+
+def anchored(raw):
+    return any(anchor in raw for anchor in ANCHORS)
+
+
+def source_scope(plan):
+    """Keep the gaps visible even if a later shaping job stops before inventory."""
+    assert plan["font_sha256"] == sha(FONT)
+    records = []
+    seen = set()
+    for file in sorted(originals()):
+        data = file.read_bytes()
+        lines = source_lines(data)
+        digest = sha(data)
+        cases = {k: v for k, v in plan["awaiting"].items() if v["origin"]["file"] == file.name}
+        assert all(v["origin"]["sha256"] == digest for v in cases.values())
+        ranges = overlaps(file.name, ((k, v["origin"]) for k, v in cases.items()), lines)
+        assert set(cases) == {k for names in ranges.values() for k in names}
+        seen.update(cases)
+        missing = {"needs-context": [], "not-classified": []}
+        for i, raw in enumerate(lines, 1):
+            if i not in ranges:
+                missing["needs-context" if anchored(raw) else "not-classified"].append(i)
+        assert len(ranges) + sum(map(len, missing.values())) == len(lines)
+        axes = Counter(axis for case in cases.values() for axis in case["axes"])
+        records.append(
+            {
+                "file": file.name,
+                "sha256": digest,
+                "lines": len(lines),
+                "listed": list(cases),
+                "axes": {axis: axes[axis] for axis in plan["totals"]},
+                "external_sections": DEPENDENCIES.get(file.stem),
+                "dependency_ranges": dependency_ranges(file.stem, lines),
+                "outside_listed_ranges": {key: intervals(value) for key, value in missing.items()},
+            }
+        )
+    assert len(seen) == plan["planned"]
+    for axis, counts in plan["totals"].items():
+        assert counts["total"] == sum(row["axes"][axis] for row in records)
+    return {
+        "archive_sha256": HASH,
+        "font_sha256": plan["font_sha256"],
+        "planned": len(seen),
+        "total_official_cases": None,
+        "records": records,
+    }
+
+
+def check_scope(scope, index, cases):
+    """Match the pre-run ledger to both the shaped cases and the line audit."""
+    for key in ("archive_sha256", "font_sha256"):
+        assert scope[key] == index[key]
+    assert scope["planned"] == index["reviewed"]
+    for row, actual in zip(scope["records"], index["records"], strict=True):
+        name = row["file"]
+        for key in ("file", "sha256", "lines", "dependency_ranges"):
+            assert row[key] == actual[key], (name, key)
+        assert len(row["listed"]) == actual["reviewed"]
+        assert set(row["listed"]) == {
+            r["name"] for r in cases["records"] if r["origin"]["file"] == name
+        }, name
+        assert row["axes"] == {k: v["total"] for k, v in actual["axes"].items()}, name
+        assert row["outside_listed_ranges"] == actual["outside_reviewed_ranges"], name
+
+
 def audit(file):
     cases = json.loads((ROOT / "coverage.json").read_text())
     assert cases["font_sha256"] == sha(FONT)
-    ranges = {}
-    for case in cases["records"]:
-        origin = case["origin"]
-        if origin["file"] != file.name:
-            continue
-        for start, end in origin.get("ranges") or [origin["lines"]]:
-            for line in range(start, end + 1):
-                ranges.setdefault(line, []).append(case["name"])
     data = file.read_bytes()
-    # Use Lua source line numbers (LF), including non-UTF-8 payloads.
-    lines = [s + b"\n" for s in data.split(b"\n")[:-1]] + (
-        [data.split(b"\n")[-1]] if not data.endswith(b"\n") else []
-    )
+    lines = source_lines(data)
+    ranges = overlaps(file.name, ((r["name"], r["origin"]) for r in cases["records"]), lines)
     observations = []
     for line, raw in enumerate(lines, 1):
         row = {"line": line, "sha256": sha(raw)}
-        if any(anchor in raw for anchor in ANCHORS):
+        if anchored(raw):
             # A physical line may be a fragment, a comment, generated
             # code or a negative control. Never infer its expected value.
             row["isolated_probe"] = probe(None, raw)
@@ -328,7 +401,7 @@ def audit(file):
     return result
 
 
-def inventory(workers):
+def originals():
     import tarfile
 
     assert sha(ARCHIVE.read_bytes()) == HASH
@@ -341,6 +414,11 @@ def inventory(workers):
             if m.isfile() and m.name.endswith(".lua")
         }
     assert originals == {f.name: f.read_bytes() for f in files}
+    return files
+
+
+def inventory(workers):
+    files = originals()
     (ROOT / "inventory").mkdir(parents=True, exist_ok=True)
     verify_trace()
     with ProcessPoolExecutor(workers) as pool:
@@ -365,7 +443,11 @@ def inventory(workers):
     entries = (
         json.loads((ROOT / "inventory" / (f["file"] + ".json")).read_text()) for f in results
     )
-    dump("coverage-index.json", coverage_index(cases, entries))
+    index = coverage_index(cases, entries)
+    scope_file = ROOT / "coverage-scope.json"
+    if scope_file.exists():
+        check_scope(json.loads(scope_file.read_text()), index, cases)
+    dump("coverage-index.json", index)
     # Before the streaming format reader, this whole file exhausted the
     # shaper at byte 2105, even though smaller isolated cases passed.
     # Dynamic load now executes the generated operator tests. If the

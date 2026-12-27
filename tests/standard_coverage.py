@@ -2939,9 +2939,12 @@ if __name__ == "__main__":
     )
     args = parser.parse_args()
     if args.plan:
+        from standard_inventory import source_scope
+
         ROOT.mkdir(parents=True, exist_ok=True)
         index = plan()
         dump("coverage-plan.json", index)
+        dump("coverage-scope.json", source_scope(index))
         print(index["planned"], "official ranges or payloads", index["totals"])
     else:
         observe(args.workers)
