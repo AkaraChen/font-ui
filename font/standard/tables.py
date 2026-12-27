@@ -288,16 +288,11 @@ def tables(m, look, take, register, get_target, target, promote, argc):
         r(["grow", n, n], ["extend", 2])
     r(["extend", INT, INT], ["addEntry", 2])
     r(["grow", INT, keys, INT], ["addEntry", 4])
-    r(
-        ["addEntry", INT, VAL, keys, PTR],
-        [(2, position), "new", 3, 4, "?", "record", 5],
-        after=get_previous,
-    )
-    r(
-        ["record", PTR, PTR],
-        ["replace", "?", "table", 2, "?2", (3, target)],
-        after=[*get_target, promote("?2"), *get_position],
-    )
+    # Keep the new length in the continuation across allocation. This
+    # also leaves the shared position register free for the collector.
+    r(["addEntry", INT, VAL, keys, PTR], ["entryFields", "?", 2, 3, 4, 5], after=get_previous)
+    move(["entryFields", ENV, INT, VAL, keys, PTR], ["new", 4, 5, 2, "record", 6, 3])
+    r(["record", PTR, PTR, INT], ["replace", "?", "table", 2, (3, target), 4], after=get_target)
 
 
 def concatenate(m, register, promote):

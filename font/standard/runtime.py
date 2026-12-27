@@ -367,6 +367,7 @@ def runtime(m):
             "subject",
             "otherPtr",
             "lookupKey",
+            "position",
             "orderLimb",
         }:
             return {v: "bus." + v for v in items}, [copy, drop]

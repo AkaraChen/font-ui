@@ -30,7 +30,7 @@ def runs(m, register, promote):
 
     previous, get_previous = register("previous", ENV)
     r(["extend", one, U[0], STRING, one, PTR], ["startRun", "?", 4, 6], after=get_previous)
-    r(["startRun", "nil", STRING, PTR], ["new", 3, one, "uniform", "record", 4, pos[one]])
+    r(["startRun", "nil", STRING, PTR], ["new", 3, one, "uniform", "record", 4, one])
     r(["startRun", PTR, STRING, PTR], [(2, previous), "addEntry", one, 3, one, 4])
     r(
         ["extend", U[2:], U[1:], STRING, U[2:], PTR],
@@ -43,8 +43,21 @@ def runs(m, register, promote):
     for s in STRING:
         r(
             ["tryRun", s, U, "uniform", PTR, U, s, U, PTR],
-            ["replace", "?", 2, (5, ptr), (5, ptr), 6, (6, pos), "uniform", "record", "?2", 9],
-            after=[*get, promote("?2"), *get],
+            [
+                "replace",
+                "?",
+                2,
+                (5, ptr),
+                (5, ptr),
+                6,
+                (6, pos),
+                "uniform",
+                "record",
+                "?2",
+                9,
+                "?3",
+            ],
+            after=[*get, promote("?2"), *get, promote("?3"), *read_pos],
         )
     r(["tryRun", DATA, DATA, DATA, PTR, U, STRING, U, PTR], [(5, previous), "addEntry", 6, 7, 8, 9])
     # Full dense joins can keep a single unit. A slice or nonuniform
