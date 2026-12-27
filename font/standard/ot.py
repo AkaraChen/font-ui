@@ -25,6 +25,14 @@ def seq(x):
     return [x] if isinstance(x, str) else x
 
 
+def anchor_context(inputs, actions, ahead):
+    # When all edits run at H, the rest of the input is read-only. Keep
+    # it in lookahead so a nested lookup returns just past the anchor.
+    if inputs[0] == "H" and len(inputs) > 1 and actions and all(i == 0 for i, _ in actions):
+        return inputs[:1], [*inputs[1:], *ahead]
+    return inputs, ahead
+
+
 class Assembler:
     def __init__(self):
         self.ids = {}
@@ -156,6 +164,7 @@ class Assembler:
         coverage = set()
         for inputs, actions, *context in rules:
             back, ahead = context or ([], [])
+            inputs, ahead = anchor_context(inputs, actions, ahead)
             row = []
             for item in [*inputs, *back, *ahead]:
                 key = tuple(seq(item))
@@ -274,12 +283,7 @@ class Assembler:
                 continue
             inputs, actions, *context = rule
             back, ahead = context or ([], [])
-            # A nested dispatch only reads the suffix. Matching it as
-            # lookahead avoids moving the shaper across hidden records
-            # and rewinding to H again for every parent invocation.
-            if inputs[0] == "H" and len(inputs) > 1 and actions and all(i == 0 for i, _ in actions):
-                ahead = [*inputs[1:], *ahead]
-                inputs = inputs[:1]
+            inputs, ahead = anchor_context(inputs, actions, ahead)
             if all(isinstance(t, str) for t in [*inputs, *back, *ahead]):
                 exact.append(rule)
                 if len(exact) >= 512:

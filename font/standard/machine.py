@@ -187,7 +187,11 @@ class Machine:
             ]
             route = a.context(routes, visible=visible)
             finish = a.context([(["H", list(markers.values())], [(0, route)])], visible=visible)
-            dispatch.insert(0, (["H", finishing], [match, (0, finish)]))
+            # Match the state in a child lookup. Keeping the parent at H
+            # lets it return there directly after the continuation, without
+            # a second round trip across every live record on each tick.
+            perform = a.context([(["H", finishing], [match])], visible=visible)
+            dispatch.insert(0, (["H"], [(0, perform), (0, finish)], [], [finishing]))
             deferred = set(finishing)
             pure = [g for g in pure if g not in deferred]
         dispatch.insert(0, (["H", pure], [match]))
