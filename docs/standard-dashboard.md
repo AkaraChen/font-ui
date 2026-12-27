@@ -206,6 +206,7 @@ node tests/standard-dashboard-profile.mjs
 - `standard-dashboard-cost.mjs` 可传多个独立服务 URL，对每版开三个新上下文。按实际响应统计全部脚本，内联从首个代码行算到末行换行。active 排除空行和整行 // 注释。首帧取导航起点到首次有效 presentation，后六列取 A、B、A、30、90、7 点击前到有效提交的毫秒数。可将 eae75b0 和侧栏提交分别用 git archive 导出到独立目录，各运行构建与独立端口服务。
 
 - [滚动测试](../tests/standard-dashboard-scroll.mjs)使用 1450×838、DPR 2，断网后以滚轮和触摸连续往返。对 Chrome 实际合成的 PNG 逐帧比较左栏像素，检查正文确实在移动。另测菜单与复选框拖出取消、控件内轻微移动、按住时滚动、触摸命中、Tab 焦点、切页返回、矮窗口、窄屏和缩放。`scroll/scroll.json` 记录每帧时间、滚动量、侧栏哈希及操作结果。设置 `SAVE_FILM=1` 可保存全部合成帧。
+- 改变视口会触发整页重新排版。`scroll/scroll.json` 的 `resizes` 记录每次变更后的累计读数和提交时间。累计值包括实际读到的 Lua 记录次数、不同排版请求数和不同测宽串数。连续 10 秒没有新增读数或提交即失败，单次等待上限 60 秒。提交后核对实际布局宽度和前两行的选择状态。点击、按键和缩放仍须在 10 秒内提交。
 - `browser.json` 记录 Chromium 版本、响应哈希、CDP 实际字体、输入点、状态、截图文件名和两次动画帧后的延迟。`recovery.json` 包含重排、滚动、切页时的错误粘贴和有效宽 305 px 的实测。
 - `initial.json` 和 `native.json` 保存原文、控制码、探测格数、预算字符数、回读结果与中间记录。`display.txt` 是初次呈交的完整文字。`operations.json`、`glyphs.json` 和 `advances.json` 是独立排版与删除 GSUB 对照。`replay.json`、`clusters.json`、`placements.json` 保存复算结果。
 - `boundaries.json` 复现混用脚本、长表和分页的差别。`controls.json` 记录关字体、去 GSUB、去 GPOS、去 COLR 时的首格宽度与实际字体。去 GSUB 后最终三字符记录不能合字，也不能执行新输入。去 GPOS 后首格仍可读，加权和二维定位失效。
