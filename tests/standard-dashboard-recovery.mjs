@@ -50,13 +50,14 @@ export async function recovery(browser, url, dir) {
         () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
       )
       const file = name + '.png'
-      const png = await page.screenshot({ fullPage: true, path: dir + file })
+      // Chromium can temporarily hide the scrollbar during full-page capture.
       const sample = await page.evaluate(() => ({
         scroll: scrollY,
         width: document.querySelector('main').offsetWidth,
         doc: document.documentElement.scrollWidth,
         route: seen.findLast((f) => !f.error).route
       }))
+      const png = await page.screenshot({ fullPage: true, path: dir + file })
       sample.file = file
       sample.sha256 = createHash('sha256').update(png).digest('hex')
       record.samples.push(sample)
@@ -120,7 +121,7 @@ export async function recovery(browser, url, dir) {
     args: ['--js-flags=--jitless']
   })
   try {
-    const { page, target, tap, shot, close } = await open(visible, 320, 844)
+    const { page, target, act, tap, shot, close } = await open(visible, 320, 844)
     await tap('m')
     await tap('2')
     const f = await tap('0')
@@ -156,12 +157,15 @@ export async function recovery(browser, url, dir) {
     await page.evaluate(() => scrollTo(0, 0))
     await shot('scrollbar-305')
     assert.equal((await tap('r')).route, '20')
-    await act(() => page.setViewportSize({width:390,height:844}))
+    assert.equal((await tap('r')).route, '0')
+    await act(() => page.setViewportSize({ width: 390, height: 844 }))
     await page.waitForFunction(() => displayed?.width === document.documentElement.clientWidth)
+    const wideFrame = await tap('B')
+    assert.ok(wideFrame.runs.some(run => run.text === '1,543'))
     const wide = await shot('scrollbar-375')
-    assert.equal(wide.width,375)
-    assert.equal(wide.doc,375)
-    assert.equal(wide.route,'20')
+    assert.equal(wide.width, 375)
+    assert.equal(wide.doc, 375)
+    assert.equal(wide.route, '0')
     await close()
   } finally {
     await visible.close()
