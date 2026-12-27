@@ -50,7 +50,9 @@ function* read(input, count, incremental, packed = false) {
   const control = input.startsWith('\ue800') || input.codePointAt(0) >= 0xf9100
   const cell = control ? '\ue811' : '\u01b2'
   const pair = cell + (control ? '\ue814' : '\u01b3')
-  count ??= control ? 130 : latin ? 64 : 320
+  // A growing prefix has to be shaped and verified from cell zero.
+  // Reserve a full record on both source transports, including Latin.
+  count ??= control ? 130 : 320
   let start = incremental && performance.now()
   function sample(i, length) {
     const raw = width(i, i + length)

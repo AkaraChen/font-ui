@@ -1,6 +1,6 @@
 import { load } from './modules.mjs'
 import { flow, position } from './flow.mjs'
-import { compose } from './text.mjs'
+import { compose, useLines, printLines, gutter } from './text.mjs'
 import { mount, node, readBudget, useLatinTransport } from './port.mjs'
 
 let example, app, state, view, frame, focus, keyboard, regions, mark
@@ -18,16 +18,24 @@ function paintTurn() {
 }
 const pixelRatio = () => devicePixelRatio * (window.visualViewport?.scale || 1)
 const pageTop = () => window.visualViewport?.pageTop ?? scrollY
+let printed, buffer
 function restore() {
-  if (node.data !== content) node.data = content
+  if (Array.isArray(content)) {
+    if (printed !== content) {
+      buffer = printLines(content, frame.height)
+      printed = content
+    }
+    mount.style.textIndent = -buffer.indent + 'px each-line'
+    if (node.data !== buffer.text) node.data = buffer.text
+  } else if (node.data !== content) node.data = content
 }
 
 // Range temporarily borrows the only text node. Restore the last commit
 // before yielding, including during source changes and failed attempts.
 function scheduler(progress, key) {
   let deadline = performance.now() + (progress ? 100 : 125)
-  return async () => {
-    if (performance.now() < deadline) return
+  return async (immediate = false) => {
+    if (immediate !== true && performance.now() < deadline) return
     if (progress) await progress()
     else {
       if (!mount.hasAttribute('aria-busy')) {
@@ -39,7 +47,7 @@ function scheduler(progress, key) {
           const output = compose(view.density)
           const range = await output.record(() => output.paint(t, t.x, t.y, 0, -frame.swatch))
           mark = { range, t, y:t.y }
-          content += range.at(0)
+          content = content.concat(range.at(0))
           restore()
           report({ repositioned:true, feedback:key })
         }
@@ -54,7 +62,7 @@ function scheduler(progress, key) {
 // range and the body can move together. Native scroll owns the extent.
 let sampledY = 0
 function syncScroll() {
-  document.body.style.height = regions.length ? mount.style.height : ''
+  document.body.style.height = regions.length || Array.isArray(content) ? frame.height + 'px' : ''
   mount.style.position = regions.length ? 'fixed' : ''
   mount.style.translate = ''
   mount.style.clipPath = ''
@@ -65,25 +73,31 @@ function reposition() {
   sampledY = scrollY
   mount.style.translate = '0 ' + -sampledY + 'px'
   const below = frame.height - innerHeight - sampledY
-  mount.style.clipPath = 'inset(' + sampledY + 'px 0 ' + Math.max(0, below) + 'px 0)'
+  const pad = Array.isArray(content) ? gutter : 0
+  mount.style.clipPath = 'inset(' + (sampledY + pad) + 'px 0 ' + (Math.max(0, below) + pad) + 'px 0)'
+  function replace(start, length, text) {
+    if (Array.isArray(content)) {
+      content = content.slice(0,start).concat(text, content.slice(start+length))
+    } else node.replaceData(start, length, text)
+  }
   const top = Math.round(pageTop() * 4) / 4
-  const moved = position(regions, top, view.visibleHeight, (start, length, text) => {
-    node.replaceData(start, length, text)
-  })
+  const moved = position(regions, top, view.visibleHeight, replace)
   if (moved) {
     if (mark) {
       const {range,t,y} = mark
       const part = range.at(t.y-y)
-      node.replaceData(node.length-range.length, range.length, part)
+      const end = Array.isArray(content) ? content.length : node.length
+      replace(end-range.length, range.length, part)
       range.length = part.length
     }
-    content = node.data
+    if (Array.isArray(content)) restore()
+    else content = node.data
   }
   return moved
 }
 
 function report(info) {
-  emit({ ...frame, focus, revision: current, length: content.length, ...info })
+  emit({ ...frame, focus, revision: current, length: node.length, ...info })
 }
 
 function onScroll() {
@@ -92,8 +106,13 @@ function onScroll() {
 
 async function commit(next, proposed, viewport, { key, show, reset, resized, progress } = {}) {
   const pause = scheduler(progress, resized ? undefined : key)
-  if (typeof proposed === 'function') proposed = proposed()
-  const model = next.project(proposed)
+  if (typeof proposed === 'function') {
+    // A cold handler can occupy a whole shaping run. Give the pressed
+    // target one native paint opportunity before entering that run.
+    if (frame.swatch) await pause(true)
+    proposed = proposed()
+  }
+  const model = next.project(proposed, pause)
   const changed = reset || model.route !== frame?.route
   const { content:text, regions:groups, ...result } = await flow(model, viewport, !changed && show ? key : undefined, pause)
   // Revoke queued clicks when a key disappears, even on a round trip.
@@ -102,6 +121,12 @@ async function commit(next, proposed, viewport, { key, show, reset, resized, pro
     t.generation = old ? old.generation : ++generation
   }
   const target = result.targets.find((t) => t.key === key)
+  // Validate the alternate position stream before publishing any state.
+  const lined = Array.isArray(text)
+  if (lined) {
+    buffer = printLines(text, result.height)
+    printed = text
+  }
   app = next
   view = viewport
   state = proposed
@@ -112,7 +137,8 @@ async function commit(next, proposed, viewport, { key, show, reset, resized, pro
   mark = undefined
   content = text
   mount.style.width = frame.width + 'px'
-  mount.style.height = frame.height + 'px'
+  mount.classList.toggle('lines', lined)
+  mount.style.height = (frame.height + (lined ? 2*gutter : 0)) + 'px'
   restore()
   syncScroll()
   if (changed) scrollTo(0, 0)
@@ -129,7 +155,7 @@ async function process({type, key:k, hit, shift, revision, program, size}) {
   current = revision
   try {
     if (type === 'apply' || k === 'e' || k === 'r') {
-      const next = k === 'r' ? app : await load(program || example, scheduler())
+      const next = k === 'r' ? app : await load(program || example, scheduler(), app)
       return await commit(next, next.initial, view, { reset:true })
     }
     if (size) return await commit(app, state, size, { key:focus, show:keyboard, resized:true })
@@ -278,7 +304,7 @@ function listen() {
 
 // The very same node displays ordinary status text between layout batches.
 // Never yield to the renderer with a raw wire input in the node.
-export async function start(program, probe, status) {
+export async function start(program, probe, status, face) {
   example = program
   const show = async message => {
     status(message)
@@ -299,6 +325,7 @@ export async function start(program, probe, status) {
     } catch (e) {
       if (!e.cause?.emptyPrefix) throw e
       useLatinTransport()
+      useLines(face)
       test = await load(probe, async (_, __, bytes) => {
         if (bytes) await show('Checking font layout…' + note(bytes))
       })

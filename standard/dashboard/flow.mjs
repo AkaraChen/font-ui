@@ -7,11 +7,50 @@ const text = n => n.letters ?? n.children.map(c => c.label || text(c)).filter(Bo
 // A slot and its mounted children can have different responsive scopes.
 // Feed the resolved width back when the parent grants a flexible slot.
 export async function flow(model, view, focus, pause = () => {}) {
-  const mount = prepare(model, view)
+  const mount = prepare(model, view, pause)
   const { fragments, reads, values } = model
   function scope(n, width, demand) {
     return layout(1, [view.width, width, n.minWidth, n.maxWidth, n.above, n.below,
       n.wide, n.px ?? n.pad, n.horizontal, demand, n.grow], 4)
+  }
+  // A candidate can be hidden at the exact width of its assigned track.
+  // Probe the whole plan before opening subtrees. Each repeat removes at
+  // least one source, then asks the same Lua view to plan the survivors.
+  async function fitTracks(group, width, demand) {
+    let items = await model.get(group.item)
+    for (;;) {
+      const count = +group.grid
+      if (!Number.isInteger(count) || count < 1 || count > 128) throw Error('Invalid track count')
+      const [, basis] = scope(group, width, demand)
+      const ruler = layout(3, [basis, group.px ?? group.pad, 0, group.gap, count, count, ...Array(8*count).fill(0)],
+        2 + 3*count, 2048)
+      const edges = tuples(ruler.slice(2), 3)
+      const lanes = group.children.map(ref => {
+        const index = +ref.column - 1
+        const edge = edges[+ref.inset - 1]
+        if (!items[index] || !edge || edge[2] < 0) throw Error('Invalid track')
+        return edge
+      })
+      const hidden = new Set(), children = [], tracks = []
+      for (const ref of group.children) {
+        const index = +ref.column - 1, slot = items[index]
+        // A hidden item consumes no lane. Fixed plans use the declared
+        // lane sequence too, even when they have no measurement binding.
+        const [,x,w] = lanes[children.length]
+        const child = await mount(slot, group.record, scope(slot, w)[0], w)
+        if (child === undefined || Array.isArray(child)) throw Error('Expected one track child')
+        if (child === null) hidden.add(index)
+        else {
+          tracks.push([children.length, x, w])
+          children.push(child)
+        }
+      }
+      if (!hidden.size || !group.binding) return { ...group, children, tracks }
+      items = items.filter((_, i) => !hidden.has(i))
+      const port = group.item
+      group = await mount(group.binding, group.record, true, width, { port, items })
+      if (group?.active !== 'tracks' || group.item !== port) throw Error('Invalid track binding')
+    }
   }
   // An offered width and a demand for an intrinsic measurement are
   // separate. The font may defer a subtree until its final allocation.
@@ -27,7 +66,9 @@ export async function flow(model, view, focus, pause = () => {}) {
       return { ...saved.box, saved }
     }
     const start = reads.length
-    const n = { ...source, sourceNode:source, basis:width }
+    const fitted = source.active === 'tracks' && scope(source, width, demand)[3] >= 0
+      ? await fitTracks(source, width, demand) : source
+    const n = { ...fitted, sourceNode:source, basis:width }
     const [, basis, inner, request] = scope(n, width, demand)
     n.px ??= n.pad
     n.py ??= n.pad
@@ -36,12 +77,15 @@ export async function flow(model, view, focus, pause = () => {}) {
     const entries = []
     async function expand(c, parent, level) {
       if (level > 48) throw Error('Circular slot')
-      const ref = mount(c, parent, scope(c, basis)[0], inner)
+      const ref = await mount(c, parent, scope(c, basis)[0], inner)
       if (Array.isArray(ref)) {
         for (const child of ref) await expand(child, c.record || parent, level + 1)
       } else if (ref) entries.push(await open(ref, inner, request, depth + 1))
     }
-    for (const c of n.children) await expand(c, n.record, 0)
+    if (n.tracks) {
+      for (const [i,,w] of n.tracks)
+        entries.push(await open(n.children[i], w, request, depth + 1))
+    } else for (const c of n.children) await expand(c, n.record, 0)
     n.children = entries
     if (n.letters !== undefined) measureText(n)
     n.natural = n.wide
@@ -66,7 +110,7 @@ export async function flow(model, view, focus, pause = () => {}) {
     const start = reads.length
     Object.assign(n, { x, w, y:0 })
     if (n.letters !== undefined) {
-      typeset(n, model.line)
+      await typeset(n, model.line, pause)
       return n
     }
     const { children, horizontal, gap } = n
@@ -84,11 +128,11 @@ export async function flow(model, view, focus, pause = () => {}) {
       }
       return n
     }
-    const [columns, width, ...jobs] = layout(3, [w, n.px, horizontal, gap, n.grid, children.length,
+    const [columns, width, ...jobs] = n.tracks ? [+n.grid, w] : layout(3, [w, n.px, horizontal, gap, n.grid, children.length,
       ...children.flatMap(c => [c.natural, c.flex]),
       ...children.flatMap(c => [c.natural, c.flex, c.letters !== undefined, c.wide, c.grow, c.grow && c.basis])],
       2 + 3 * children.length, 2048)
-    for (const [ref,left,size] of tuples(jobs, 3)) {
+    for (const [ref,left,size] of n.tracks ?? tuples(jobs, 3)) {
       const i = ref < 0 ? ~ref : ref
       if (ref < 0) children[i] = await open(children[i].sourceNode, size)
       children[i] = await place(children[i], left, size)
@@ -116,7 +160,7 @@ export async function flow(model, view, focus, pause = () => {}) {
     return n
   }
 
-  const source = mount(model.root, null, scope(model.root, view.width)[0])
+  const source = await mount(model.root, null, scope(model.root, view.width)[0])
   if (!source || Array.isArray(source)) throw Error('Expected one visible root')
   const root = await open(source, view.width)
   await place(root, 0, view.width)

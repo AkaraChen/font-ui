@@ -1,7 +1,7 @@
 root: framework/lines root
 header
 period
-dashboard: framework/view framework/grid dashboard
+dashboard: framework/view framework/grid framework/tracks dashboard
 events/period: framework/selection events/period
 events/all: framework/selection events/all
 cards/a cards/period cards/metric cards/a_data cards/view
@@ -28,7 +28,7 @@ nav/more nav/link
 nav/company
 nav/account
 events/range
-graph/window: framework/view graph/window
+graph/window: framework/view framework/ranges graph/window
 graph/reductions
 graph/chart
 graph/heading
@@ -59,7 +59,7 @@ graph/samples15
 graph/samples16
 events/rows: framework/selection events/rows
 events/select: framework/selection events/select
-docs/sources
+docs/sources: framework/ranges docs/sources
 docs/filter
 docs/body
 docs/all
