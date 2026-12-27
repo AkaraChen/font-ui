@@ -102,5 +102,6 @@ export function compose(density = 1) {
     glyph(right, bottom, 3986, 0)
     return { key:cp(code), x, y, w:right-x, h:bottom-y }
   }
-  return { line, hit, path, plane, paint, record, finish: () => text }
+  return { line, hit, path, plane, paint, record, finish: () => text,
+    append: part => { text += part }, get recording() { return !!recording } }
 }

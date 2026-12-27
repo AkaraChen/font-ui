@@ -10,7 +10,7 @@ function extend(n, suffix) {
   return { ...n, letters: n.letters + suffix }
 }
 
-function indices(n, records, state, span) {
+function indices(n, records, read, span) {
   if (records.length > 128) throw Error('Relation capacity')
   if (n.cap && (!Number.isInteger(+n.cap) || +n.cap < 0 || +n.cap > 127)) throw Error('Window capacity')
   const op = verb(n.selectBy)
@@ -27,7 +27,7 @@ function indices(n, records, state, span) {
         line += cp(0xf100 + (width >> 6), 0xf100 + (width & 63))
       }
       if (n.channel) {
-        for (const c of state.get(n.channel))
+        for (const c of read('\0'+n.channel))
           line += cp(0xf180 + r.dataKey.charCodeAt(0), 0xef80 + c.charCodeAt(0))
       }
       if (n.cap) line += cp(0xf000 + records.length - 1 - i, 0xf080 + Number(n.cap))
@@ -41,16 +41,20 @@ export function prepare(model) {
   const sources = new Map()
   function rows(port, depth = 0) {
     if (depth > 20) throw Error('Circular data port')
-    if (!sources.has(port)) {
-      const records = model.get(port).flatMap((n) => {
-        if (!n.source) return [n]
-        const data = rows(n.source, depth + 1)
-        if (!n.selectBy) return data
-        return indices(n, data, model.values, span).map((i) => data[i])
-      })
-      sources.set(port, records)
+    const cached = sources.get(port)
+    if (cached) {
+      model.reads.push(...cached.reads)
+      return cached.records
     }
-    return sources.get(port)
+    const start = model.reads.length
+    const records = model.get(port).flatMap((n) => {
+      if (!n.source) return [n]
+      const data = rows(n.source, depth + 1)
+      if (!n.selectBy) return data
+      return indices(n, data, model.read, span).map((i) => data[i])
+    })
+    sources.set(port, {records, reads:model.reads.slice(start)})
+    return records
   }
   function span(records, spec) {
     const fields = columns(spec)
@@ -73,7 +77,7 @@ export function prepare(model) {
   return function mount(node, parent, visible) {
     const record = node.record || parent
     const show = visible && model.enabled(node) &&
-      (!node.selectBy || indices(node, [record], model.values, span).length)
+      (!node.selectBy || indices(node, [record], model.read, span).length)
     const column = node.source && !node.axis ? 0 : node.column
     const [target, ink, data, dest, field] = layout(21, [show, !!node.slot, !!record, column,
       node.rowFill, node.ink, record?.ink, node.labelFrom, !!node.series, !!node.axis,
@@ -81,14 +85,15 @@ export function prepare(model) {
     if (!target) return
     if (target === 1) return model.get(node.slot)
     if (target === 2) return record.children[ink]
-    const n = { ...node, record, ink }
+    const template = !data && (node.template || (node.port && node))
+    const n = { ...node, record, ink, template }
     if (!data) return n
     const templates = n.children, records = data === 2 ? [record] : rows(n.source)
     const refs = layout(22, [templates.length, records.length, field], 32, 2048)
     n.children = []
     n[['children', 'ticks', 'layers'][dest]] = tuples(refs, 2).map(([j,i]) => {
       const c = templates[j]
-      if (field === -1) return { ...c, record:records[i] }
+      if (field === -1) return { ...c, template:c, record:records[i] }
       if (field === -2) return extend(c, label(n))
       if (field === -3) {
         n.extent = span(records, n.column)

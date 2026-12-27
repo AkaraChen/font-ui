@@ -102,6 +102,8 @@ assert query(16, [86, 93, 536, 358, 672, 232, 1])[:5] == [0, 172, -536, 128, 186
 assert query(18, [145])[-2:] == [144, 47]
 assert query(19, [65, 20, 3, 7, 5, 45, 21]) == [65, 27, 8, 72, 29]
 assert query(19, [65, 20, 3, 7, 5, 0, 21]) == []
+assert query(8, [114, 32, 0, 0, -6, 0, 0, 0, -1, 0]) == [28, 28, 57, 3, 1, 6]
+assert query(8, [114, 7, 0, 0, -6, 0, 0, 0, -1, 0]) == []
 
 # Typed continuation packets, including an interval that formerly
 # exhausted the Chromium work budget with 1024 padding characters.

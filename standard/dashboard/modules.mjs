@@ -19,6 +19,7 @@ const channel = n => layout(27, operations.map(k => n[k] !== undefined), 4)
 
 export async function load(bundle, pause) {
   const handlers = new Map(), initial = new Map(), slots = new Map()
+  const fragments = new WeakMap()
   const records = bundle.split('\x1e'), ids = new Set()
   let root
   for (const [done, record] of records.entries()) {
@@ -69,19 +70,25 @@ export async function load(bundle, pause) {
   }
 
   function project(state) {
-    const signals = new Set(), values = new Map(), route = new Map()
+    const values = new Map(), route = new Map(), reads = []
     for (const shape of new Set(handlers.values())) {
       const n = shape(), name = n.channel, prior = state.get(name)
       const [, stack, save] = channel(n)
       const [length, ...suffix] = layout(7, [stack, prior.length, n.item?.length], 11)
       const current = prior.slice(0, length)
       if (save) route.set(name, prior)
-      for (const k of current) signals.add(name + k)
-      for (const k of String.fromCharCode(...suffix).split('\0')) signals.add(name + k)
-      values.set(name, current)
+      for (const k of current) values.set(name + k, true)
+      for (const k of String.fromCharCode(...suffix).split('\0')) values.set(name + k, true)
+      values.set('\0'+name, current)
+    }
+    // Track the actual inputs to binding and selection, including absent
+    // signals. A cached child contributes its reads to its parent too.
+    function read(k) {
+      if (k !== undefined) reads.push(k)
+      return values.get(k)
     }
     const binding = (n, bind) =>
-      layout(20, [!!n.visible, signals.has(n.visible), signals.has(n.hidden), signals.has(bind)], 2)
+      layout(20, [!!n.visible, read(n.visible), read(n.hidden), read(bind)], 2)
     function get(port) {
       if (!slots.has(port)) throw Error('Unknown port ' + port)
       return slots.get(port).flatMap(({node, resolve, bind}) => {
@@ -90,7 +97,8 @@ export async function load(bundle, pause) {
         return event ? resolve(String.fromCharCode(event)) : node
       })
     }
-    return { root:root(state.get('')), get, enabled:n => binding(n)[0], values, route:[...route.values()].join('|') }
+    return { root:root(state.get('')), get, enabled:n => binding(n)[0], values, read, reads, fragments,
+      route:[...route.values()].join('|') }
   }
   return { initial, step, project }
 }

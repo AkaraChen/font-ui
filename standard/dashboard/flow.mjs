@@ -8,15 +8,25 @@ const text = n => n.letters ?? n.children.map(c => c.label || text(c)).filter(Bo
 // Feed the resolved width back when the parent grants a flexible slot.
 export async function flow(model, view, focus, pause = () => {}) {
   const mount = prepare(model)
+  const { fragments, reads, values } = model
   function scope(n, width, demand) {
     return layout(1, [view.width, width, n.minWidth, n.maxWidth, n.above, n.below,
       n.wide, n.px ?? n.pad, n.horizontal, demand, n.grow], 4)
   }
   // An offered width and a demand for an intrinsic measurement are
   // separate. The font may defer a subtree until its final allocation.
-  async function open(source, width, demand = -1, depth = 0) {
+  async function open(source, width, demand = -1, depth = 0, fresh = false) {
     await pause()
     if (depth > 48) throw Error('Circular flow')
+    const { template, record } = source
+    const saved = template && fragments.get(record || template)
+    if (!fresh && saved && saved.template === template && saved.record === record &&
+        saved.view === view && saved.width === width && saved.demand === demand && saved.depth === depth &&
+        saved.deps.every(([k,v]) => values.get(k) === v)) {
+      for (const [k] of saved.deps) reads.push(k)
+      return { ...saved.box, saved }
+    }
+    const start = reads.length
     const n = { ...source, sourceNode:source, basis:width }
     const [, basis, inner, request] = scope(n, width, demand)
     n.px ??= n.pad
@@ -40,18 +50,27 @@ export async function flow(model, view, focus, pause = () => {}) {
       ;[n.natural] = layout(2, [n.wide, n.px, n.horizontal, n.gap, n.span, n.icon !== undefined,
         n.measured, widths.length, ...widths], 1)
     }
+    if (template) n.entry = { template, record, view, width, demand, depth, keys:reads.slice(start) }
     return n
   }
 
   async function place(n, x, w) {
     await pause()
+    // The parent can grant a different width even at a fixed viewport.
+    // Re-open the immutable source rather than mutating placed children.
+    if (n.saved) {
+      if (w === n.w) return Object.assign(n, {x})
+      const {width, demand, depth} = n.saved
+      n = await open(n.sourceNode, width, demand, depth, true)
+    }
+    const start = reads.length
     Object.assign(n, { x, w, y:0 })
     if (n.letters !== undefined) {
       const lines = layout(6, [w, n.letters.length, n.measured, n.leading, n.baseline,
         ...n.codes], 4, 1024 + 24*n.codes.length)
       n.h = lines.at(-1)
       n.lines = tuples(lines.slice(0, -1), 3)
-      return
+      return n
     }
     const { children, horizontal, gap } = n
     const [columns, width, ...jobs] = layout(3, [w, n.px, horizontal, gap, n.grid, children.length,
@@ -61,7 +80,7 @@ export async function flow(model, view, focus, pause = () => {}) {
     for (const [ref,left,size] of tuples(jobs, 3)) {
       const i = ref < 0 ? ~ref : ref
       if (ref < 0) children[i] = await open(children[i].sourceNode, size)
-      await place(children[i], left, size)
+      children[i] = await place(children[i], left, size)
     }
     if (n.ticks) {
       const sizes = n.ticks.map(measureText)
@@ -77,6 +96,13 @@ export async function flow(model, view, focus, pause = () => {}) {
       ...children.map(c => c.h)], 3 + 2 * children.length)
     ;[n.content, n.h, n.sticky] = sizes.slice(-3)
     n.sizes = sizes
+    if (n.entry) {
+      const entry = n.entry
+      entry.deps = Array.from(new Set(entry.keys.concat(reads.slice(start))), k => [k,values.get(k)])
+      entry.box = { ...n }
+      fragments.set(n.record || n.template, entry)
+    }
+    return n
   }
 
   const source = mount(model.root, null, scope(model.root, view.width)[0])
@@ -90,6 +116,16 @@ export async function flow(model, view, focus, pause = () => {}) {
   async function visit(n, left, top) {
     await pause()
     const x = n.x + left, y = n.y + top
+    const entry = !output.recording && n.entry
+    const part = entry && entry.part
+    if (part && part.x === x && part.y === y && part.h === n.h &&
+        part.focus === focus && part.ink === root.ink && part.swatch === root.swatch) {
+      output.append(part.text)
+      for (const t of part.targets) targets.push({...t})
+      runs.push(...part.runs)
+      return
+    }
+    const first = targets.length, line = runs.length, groups = regions.length, start = output.finish().length
     const { w, h, key, children } = n
     const ring = key && key === focus ? root.swatch : 0
     const order = layout(24, [n.ink, n.shadow, n.outline, ring, n.icon !== undefined,
@@ -108,9 +144,7 @@ export async function flow(model, view, focus, pause = () => {}) {
           ...children.flatMap((c,j) => [n.sizes[2*j], n.sizes[2*j+1], c.stretch, c.flex, c.sticky])],
           4*children.length, 2048)
         for (const [j,dy,size,limit] of tuples(jobs, 4)) {
-          const c = children[j]
-          c.y = dy
-          c.h = size
+          const c = { ...children[j], y:dy, h:size }
           if (limit < 0) await visit(c, x, y)
           else {
             const first = targets.length, line = runs.length
@@ -121,9 +155,15 @@ export async function flow(model, view, focus, pause = () => {}) {
         }
       }
     }
+    // Only reuse absolute font records. Sticky ranges own mutable offsets
+    // and hit generations belong to a commit, never to the saved output.
+    if (entry && groups === regions.length) entry.part = {
+      x, y, h:n.h, focus, ink:root.ink, swatch:root.swatch, text:output.finish().slice(start),
+      targets:targets.slice(first).map(t => ({...t})), runs:runs.slice(line)
+    }
   }
   await visit(root, 0, 0)
-  return { width, height, targets, runs, regions, content:output.finish() }
+  return { width, height, targets, runs, regions, content:output.finish(), swatch:root.swatch }
 }
 
 // An oversized group scrolls normally until its trailing edge is visible.

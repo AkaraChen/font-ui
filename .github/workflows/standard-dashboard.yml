@@ -38,7 +38,10 @@ jobs:
           node tests/standard-dashboard-feedback.mjs
           node tests/standard-dashboard-columns.mjs
       - name: Check compositor frames, scrolling hit targets and keyboard focus
-        run: node tests/standard-dashboard-scroll.mjs
+        run: |
+          node tests/standard-dashboard-scroll.mjs
+          node tests/standard-dashboard-film.mjs
+          node tests/standard-dashboard-reuse.mjs
       - name: Check boot, failure recovery, slow delivery and reloads
         run: |
           python standard/dashboard/serve.py &

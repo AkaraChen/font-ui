@@ -28,7 +28,8 @@ try {
         if (!pointer || feedback || !main?.hasAttribute('aria-busy')) return
         const sample = feedback = { busy:performance.now() }
         visible(t => {
-          if (main.hasAttribute('aria-busy') && sample === feedback) sample.visible = t
+          if (main.hasAttribute('aria-busy') && sample === feedback &&
+              (sample.mark || +getComputedStyle(main).opacity < 1)) sample.visible = t
         })
       }).observe(document, { subtree:true, attributes:true, attributeFilter:['aria-busy'] })
       window.commits = []
@@ -52,6 +53,7 @@ try {
         return rect
       }
       addEventListener('presentation', ({detail:d}) => {
+        if (feedback && d.feedback) feedback.mark = d.feedback
         if (d.pending || d.repositioned) return
         window.frame = d
         const data = { commit:performance.now(), groups, error:d.error, route:d.route, length:d.length,

@@ -1,11 +1,21 @@
 import { load } from './modules.mjs'
 import { flow, position } from './flow.mjs'
+import { compose } from './text.mjs'
 import { mount, node, readBudget, useLatinTransport } from './port.mjs'
 
-let example, app, state, view, frame, focus, keyboard, regions
+let example, app, state, view, frame, focus, keyboard, regions, mark
 let generation = 0, revision = 0, current = 0, content = ''
 const emit = detail => dispatchEvent(new CustomEvent('presentation', { detail }))
-const delay = (ms = 0) => new Promise(resolve => setTimeout(resolve, ms))
+const delay = () => new Promise(resolve => setTimeout(resolve))
+function paintTurn() {
+  return new Promise(resolve => {
+    const timer = setTimeout(resolve, document.hidden ? 0 : 100)
+    requestAnimationFrame(() => {
+      clearTimeout(timer)
+      setTimeout(resolve)
+    })
+  })
+}
 const pixelRatio = () => devicePixelRatio * (window.visualViewport?.scale || 1)
 const pageTop = () => window.visualViewport?.pageTop ?? scrollY
 function restore() {
@@ -14,18 +24,29 @@ function restore() {
 
 // Range temporarily borrows the only text node. Restore the last commit
 // before yielding, including during source changes and failed attempts.
-function scheduler(progress) {
-  let deadline = performance.now() + (progress ? 100 : 65)
+function scheduler(progress, key) {
+  let deadline = performance.now() + (progress ? 100 : 125)
   return async () => {
     if (performance.now() < deadline) return
     if (progress) await progress()
     else {
-      restore()
-      const busy = mount.hasAttribute('aria-busy')
-      if (!busy) mount.setAttribute('aria-busy', 'true')
-      await delay(busy ? 0 : 34) // let the first feedback frame paint
+      if (!mount.hasAttribute('aria-busy')) {
+        restore()
+        mount.setAttribute('aria-busy', 'true')
+        await Promise.resolve()
+        const t = frame.targets.find(t => t.key === key)
+        if (t && frame.swatch) {
+          const output = compose(view.density)
+          const range = await output.record(() => output.paint(t, t.x, t.y, 0, -frame.swatch))
+          mark = { range, t, y:t.y }
+          content += range.at(0)
+          restore()
+          report({ repositioned:true, feedback:key })
+        }
+      } else restore()
+      await paintTurn()
     }
-    deadline = performance.now() + 190
+    deadline = performance.now() + (progress ? 190 : 140)
   }
 }
 
@@ -49,7 +70,15 @@ function reposition() {
   const moved = position(regions, top, view.visibleHeight, (start, length, text) => {
     node.replaceData(start, length, text)
   })
-  if (moved) content = node.data
+  if (moved) {
+    if (mark) {
+      const {range,t,y} = mark
+      const part = range.at(t.y-y)
+      node.replaceData(node.length-range.length, range.length, part)
+      range.length = part.length
+    }
+    content = node.data
+  }
   return moved
 }
 
@@ -62,10 +91,10 @@ function onScroll() {
 }
 
 async function commit(next, proposed, viewport, { key, show, reset, resized, progress } = {}) {
-  const pause = scheduler(progress)
+  const pause = scheduler(progress, resized ? undefined : key)
   const model = next.project(proposed)
   const changed = reset || model.route !== frame?.route
-  const { content:text, regions:groups, ...result } = await flow(model, viewport, !changed && show && key, pause)
+  const { content:text, regions:groups, ...result } = await flow(model, viewport, !changed && show ? key : undefined, pause)
   // Revoke queued clicks when a key disappears, even on a round trip.
   for (const t of result.targets) {
     const old = !reset && frame?.targets.find(prev => prev.key === t.key)
@@ -79,6 +108,7 @@ async function commit(next, proposed, viewport, { key, show, reset, resized, pro
   regions = groups
   focus = changed ? undefined : target?.key
   keyboard = !!(focus && show)
+  mark = undefined
   content = text
   mount.style.width = frame.width + 'px'
   mount.style.height = frame.height + 'px'
@@ -118,6 +148,12 @@ async function process({type, key:k, hit, shift, revision, program, size}) {
     } else if (type !== 'blur' && k !== 'Escape') return
     if (focus) await commit(app, state, view)
   } catch (e) {
+    if (mark) {
+      content = content.slice(0, content.length-mark.range.length)
+      mark = undefined
+      restore()
+      report({ repositioned:true })
+    }
     restore()
     emit({ error:e.message, revision })
   } finally {
@@ -146,9 +182,10 @@ function enqueue(event) {
   // Coalesce only adjacent, unstarted resizes. Input freezes its viewport.
   if (event.size && tail?.size) return Object.assign(tail, event)
   tail = event
-  pending = pending.then(delay).then(() => {
+  pending = pending.then(delay).then(async () => {
     if (tail === event) tail = undefined
-    return process(event)
+    await process(event)
+    if (tail) await paintTurn()
   })
 }
 function send(type, fields) {

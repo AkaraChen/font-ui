@@ -347,6 +347,13 @@ PORTS = {
 
 def layers():
     w, h, r, shadow, focus, outline, ink, paper, icon, pad = inputs()
+    # Negative focus requests only a transient activity mark. Use the
+    # supplied swatch inside the hit box without covering its caption.
+    if focus < 0:
+        if h >= 8:
+            if w >= 8:
+                emit(half(half(w)), h - 4, half(w), 3, 1, -focus)
+        focus = 0
     if shadow:
         emit(0, 2, w, h, r, shadow)
     if focus:
