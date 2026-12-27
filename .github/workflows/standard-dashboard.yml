@@ -33,6 +33,8 @@ jobs:
         run: |
           node tests/standard-dashboard-layout.mjs
           python tests/standard-dashboard-layout.py
+          python tests/standard-dashboard-disable.py
+          node tests/standard-dashboard-composition.mjs
       - name: Check compositor frames, scrolling hit targets and keyboard focus
         run: node tests/standard-dashboard-scroll.mjs
       - name: Check boot, failure recovery, slow delivery and reloads

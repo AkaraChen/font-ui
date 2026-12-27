@@ -468,7 +468,7 @@ async function exercise(width, dpr) {
       }
       return [...new Set(keys.map(k => k.codePointAt(0) - 0xf9100).filter(i => i > 0))]
     })
-    for (let i = 1; i <= 20; i++) assert.ok(ports.includes(i), 'missing layout port ' + i)
+    for (let i = 1; i <= 27; i++) assert.ok(ports.includes(i), 'missing layout port ' + i)
     const data = await page.evaluate(() => ({
       queries: Object.fromEntries(queries),
       widths: Object.fromEntries(widths)

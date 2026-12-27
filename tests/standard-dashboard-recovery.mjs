@@ -156,6 +156,12 @@ export async function recovery(browser, url, dir) {
     await page.evaluate(() => scrollTo(0, 0))
     await shot('scrollbar-305')
     assert.equal((await tap('r')).route, '20')
+    await act(() => page.setViewportSize({width:390,height:844}))
+    await page.waitForFunction(() => displayed?.width === document.documentElement.clientWidth)
+    const wide = await shot('scrollbar-375')
+    assert.equal(wide.width,375)
+    assert.equal(wide.doc,375)
+    assert.equal(wide.route,'20')
     await close()
   } finally {
     await visible.close()

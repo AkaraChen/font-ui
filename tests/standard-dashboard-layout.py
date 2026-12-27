@@ -111,8 +111,9 @@ hits = set()
 series = set()
 for r in trace["probes"] + trace["queries"]:
     char, fuel = ("\u01b2", "\u01b0") if "source" in r else ("\ue811", "\ue813")
-    text = char * r["cells"] + r["input"] + fuel * r["fuel"]
+    text = r["prefix"] + r["input"] + fuel * r["fuel"]
     expected = list(enumerate([129, *(1 + x for x in r["marks"]), 130]))
+    expected = [(i, w if r["prefix"][i] == char else 128 * w + 2) for i, w in expected]
     assert read(text) == expected, r["input"][:55]
     port = ord(r["input"][0]) - 0xF9100
     if port < 1:
@@ -131,7 +132,7 @@ for r in trace["probes"] + trace["queries"]:
         hits.add(tuple(output))
     if port == 14:
         series.add(args[1])
-assert set(selectors) == set(range(1, 21)), selectors
+assert set(selectors) == set(range(1, 28)), selectors
 assert {90, 17, 30} <= series
 summary = dict(
     sha256=sha(FONT),

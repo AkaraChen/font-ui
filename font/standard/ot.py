@@ -4,7 +4,7 @@ ordered actions of each contextual rule (including repeated calls).
 """
 
 from collections import Counter
-from itertools import accumulate
+from itertools import accumulate, product
 from struct import pack
 
 from fontTools.otlLib.builder import buildMarkGlyphSetsDef
@@ -33,6 +33,7 @@ class Assembler:
         self.entries = []
         self.filters = {}
         self.passes = []
+        self.execution = range(0)
         self.cmap = {}
         self.metrics = {}
 
@@ -73,12 +74,32 @@ class Assembler:
         if all(len(row) == 1 for row in rows):
             part = words(2, 6 + 2 * len(rows), len(rows), *(r[0] for r in rows))
             return self.lookup(1, [part + self.cover(keys)], **opts)
-        part = offsets(6 + 2 * len(keys), [words(len(r), *r) for r in rows])
-        return self.lookup(
-            2, [words(1, 6 + len(part), len(rows)) + part + self.cover(keys)], **opts
-        )
+        # Offset16 addresses sequences relative to their own subtable.
+        # Split disjoint input ranges, sharing identical output sequences.
+        parts = []
+        start = 0
+        while start < len(keys):
+            body = bytearray()
+            positions = []
+            at = {}
+            for row in rows[start:]:
+                glyphs = tuple(row)
+                extra = 0 if glyphs in at else 2 + 2 * len(row)
+                if 6 + 2 * (1 + len(positions)) + len(body) + extra > 65535:
+                    break
+                if glyphs not in at:
+                    at[glyphs] = len(body)
+                    body.extend(words(len(row), *row))
+                positions.append(at[glyphs])
+            count = len(positions)
+            assert count, "sequence exceeds Offset16"
+            base = 6 + 2 * count
+            head = words(1, base + len(body), count, *(base + v for v in positions))
+            parts.append(head + body + self.cover(keys[start : start + count]))
+            start += count
+        return self.lookup(2, parts, **opts)
 
-    def join(self, mapping):
+    def join(self, mapping, *, visible=None):
         groups = {}
         for (first, *rest), out in sorted(mapping.items(), key=lambda p: -len(p[0])):
             groups.setdefault(first, []).append(
@@ -87,13 +108,159 @@ class Assembler:
         keys = sorted(groups, key=self.gid)
         tables = [words(len(groups[k])) + offsets(2 + 2 * len(groups[k]), groups[k]) for k in keys]
         part = offsets(6 + 2 * len(keys), tables)
-        self.lookup(4, [words(1, 6 + len(part), len(keys)) + part + self.cover(keys)], repeat=1)
+        self.lookup(
+            4,
+            [words(1, 6 + len(part), len(keys)) + part + self.cover(keys)],
+            visible=visible,
+            repeat=1,
+        )
+
+    def exact(self, rules):
+        # ChainContext format 1 groups exact tests by first glyph. Keep
+        # priority within each group and the original action order.
+        groups = {}
+        for inputs, actions, *context in rules:
+            back, ahead = context or ([], [])
+            first, *rest = inputs
+            groups.setdefault(first, []).append(
+                words(
+                    len(back),
+                    *map(self.gid, back),
+                    len(inputs),
+                    *map(self.gid, rest),
+                    len(ahead),
+                    *map(self.gid, ahead),
+                    len(actions),
+                    *(n for pair in actions for n in pair),
+                )
+            )
+        keys = sorted(groups, key=self.gid)
+        rows = [words(len(groups[k])) + offsets(2 + 2 * len(groups[k]), groups[k]) for k in keys]
+        body = offsets(6 + 2 * len(rows), rows)
+        return words(1, 6 + len(body), len(keys)) + body + self.cover(keys)
+
+    def classified(self, rules):
+        """Pack compatible consecutive chain tests into format 2.
+
+        All slots share a single class partition. Refine overlapping classes
+        into disjoint sets when the resulting rules still fit in a subtable.
+        Keep input order for each leading class, including singleton matches.
+        """
+        if len(rules) > 256:
+            return
+        # A bit in a glyph's signature denotes membership in one of the
+        # original input sets. Only identical signatures share a class.
+        signatures = {}
+        sets = {}
+        rows = []
+        coverage = set()
+        for inputs, actions, *context in rules:
+            back, ahead = context or ([], [])
+            row = []
+            for item in [*inputs, *back, *ahead]:
+                key = tuple(seq(item))
+                if key not in sets:
+                    bit = sets[key] = 1 << len(sets)
+                    for g in key:
+                        signatures[g] = signatures.get(g, 0) | bit
+                row.append(sets[key])
+            coverage.update(seq(inputs[0]))
+            rows.append((row, actions, len(inputs), len(back)))
+        classes = {}
+        ids = {}
+        for g, sig in signatures.items():
+            ids[self.gid(g)] = classes.setdefault(sig, len(classes) + 1)
+        options = {bit: [i for sig, i in classes.items() if sig & bit] for bit in sets.values()}
+        groups = {}
+        budget = 14 * len(rules)
+        # Include every rule and its offset before encoding any 16-bit
+        # offsets. A small number of long, overlapping rows can exhaust
+        # the subtable even when their expansion stays below the row cap.
+        space = 65535
+        for slots, actions, count, previous in rows:
+            choices = [options[bit] for bit in slots]
+            size = 1
+            for values in choices:
+                size *= len(values)
+            budget -= size
+            space -= size * (8 + 2 * len(slots) + 4 * len(actions))
+            if budget < 0 or space < 0:
+                return
+            tail = words(len(actions), *(n for pair in actions for n in pair))
+            end = count + previous
+            for row in product(*choices):
+                record = words(
+                    previous,
+                    *row[count:end],
+                    count,
+                    *row[1:count],
+                    len(row) - end,
+                    *row[end:],
+                )
+                groups.setdefault(row[0], []).append(record + tail)
+        runs = []
+        for gid, idx in sorted(ids.items()):
+            if runs and runs[-1][1] + 1 == gid and runs[-1][2] == idx:
+                runs[-1][1] = gid
+            else:
+                runs.append([gid, gid, idx])
+        definition = words(2, len(runs), *(n for run in runs for n in run))
+        cov = self.cover(coverage)
+        offsets_list = [0] * (max(groups) + 1)
+        here = 12 + 2 * len(offsets_list)
+        def_at = here + len(cov)
+        body = bytearray(cov + definition)
+        for i, parts in groups.items():
+            offsets_list[i] = here + len(body)
+            body += words(len(parts)) + offsets(2 + 2 * len(parts), parts)
+        if here + len(body) < 65536:
+            return words(2, here, def_at, def_at, def_at, len(offsets_list), *offsets_list) + body
 
     def context(self, rules, **opts):
         # Format 3. Sequence indices refer to the current (edited) sequence.
         tables = []
-        for inputs, actions, *context in rules:
+        exact = []
+
+        # Groups of similar rewrites (e.g. digits, calls and bindings)
+        # cost one 16-bit offset and one extension wrapper per group.
+        def batches(begin, end):
+            if end - begin >= 2:
+                rows = rules[begin:end]
+                if any(isinstance(v, list) for r in rows for v in r[0]):
+                    packed = self.classified(rows)
+                    if packed:
+                        yield packed
+                        return
+                    mid = (begin + end) // 2
+                    yield from batches(begin, mid)
+                    yield from batches(mid, end)
+                    return
+            yield from rules[begin:end]
+
+        for rule in batches(0, len(rules)):
+            if isinstance(rule, bytes):
+                if exact:
+                    tables.append(self.exact(exact))
+                    exact = []
+                tables.append(rule)
+                continue
+            inputs, actions, *context = rule
             back, ahead = context or ([], [])
+            # A nested dispatch only reads the suffix. Matching it as
+            # lookahead avoids moving the shaper across hidden records
+            # and rewinding to H again for every parent invocation.
+            if inputs[0] == "H" and len(inputs) > 1 and actions and all(i == 0 for i, _ in actions):
+                ahead = [*inputs[1:], *ahead]
+                inputs = inputs[:1]
+            if all(isinstance(t, str) for t in [*inputs, *back, *ahead]):
+                exact.append(rule)
+                if len(exact) >= 512:
+                    tables.append(self.exact(exact))
+                    exact = []
+                continue
+            if exact:
+                tables.append(self.exact(exact))
+                exact = []
             sets = list(map(self.cover, [*back, *inputs, *ahead]))
             pos = iter(accumulate(map(len, sets), initial=10 + 2 * len(sets) + 4 * len(actions)))
             head = []
@@ -102,6 +269,8 @@ class Assembler:
             tables.append(
                 words(3, *head, len(actions), *(v for a in actions for v in a)) + b"".join(sets)
             )
+        if exact:
+            tables.append(self.exact(exact))
         return self.lookup(6, tables, **opts)
 
     def install(self, font):
@@ -115,6 +284,10 @@ class Assembler:
         gdef.MarkGlyphSetsDef = buildMarkGlyphSetsDef(self.filters, self.ids)
         # Each top-level pass has a distinct lookup index, even if it shares
         # storage. HarfBuzz deduplicates feature lookups by index.
+        # HarfBuzz counts repeated references when sanitizing the
+        # LookupList. Exceeding the limit silently disables the GSUB.
+        logical = sum(len(parts) for _, parts in self.entries)
+        assert logical < 0x4000, f"{logical} GSUB subtable visits"
         headers = sorted(self.headers, key=lambda h: len(h[1]))
         start = 2 + 2 * len(self.entries)
         # LookupList -> lookup and lookup -> ExtensionSubst both use
@@ -157,8 +330,31 @@ class Assembler:
             kind, data = parts[i]
             blocks[ext[i]] = pack(">HHI", 1, kind, start - ext[i])
             start += len(data)
-        script = words(1) + b"DFLT" + words(8, 4, 0, 0, 0xFFFF, 1, 0)
-        features = words(1) + b"calt" + words(8, 0, len(self.passes), *self.passes)
+        # Private diagnostic features share the actual lookup indices.
+        # With calt disabled TRCE runs the same front and back ends.
+        # RUN0..RUN7 select 1, 2, ... 128 repetitions of the same VM
+        # lookup. No new rules, inputs or state are added for tracing.
+        tags = {b"calt": self.passes}
+        if self.execution:
+            begin, end = self.execution.start, self.execution.stop
+            tags[b"TRCE"] = self.passes[:begin] + self.passes[end:]
+            bit = 0
+            while begin + (1 << bit) <= end:
+                stop = begin + (1 << bit)
+                tags[f"RUN{bit}".encode()] = self.passes[begin:stop]
+                begin = stop
+                bit += 1
+        count = len(tags)
+        script = words(1) + b"DFLT" + words(8, 4, 0, 0, 0xFFFF, count, *range(count))
+        records = []
+        bodies = []
+        offset = 2 + count * 6
+        for tag, indices in sorted(tags.items()):
+            records.append(tag + words(offset))
+            body = words(0, len(indices), *indices)
+            bodies.append(body)
+            offset += len(body)
+        features = words(count) + b"".join(records + bodies)
         font["GSUB"] = DefaultTable("GSUB")
         font["GSUB"].data = (
             words(1, 0, 10, 10 + len(script), 10 + len(script) + len(features))

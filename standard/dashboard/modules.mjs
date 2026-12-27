@@ -21,7 +21,7 @@ export async function load(bundle, pause) {
     if (!cache.has(k)) {
       try {
         const stream = initialStream ?? measure(wire(sources.get(id), events))
-        const node = decode(stream, property)
+        const node = decode(stream, property, true)
         if (!node) throw Error('Truncated display list')
         cache.set(k, node)
       } catch (e) {
@@ -67,6 +67,8 @@ export async function load(bundle, pause) {
   }
   await prepare(ids[0], ids.length - 1)
 
+  const operations = ['push', 'pop', 'choose', 'toggle', 'all']
+  const channel = n => layout(27, operations.map(k => n[k] !== undefined), 4)
   function step(state, key) {
     const next = new Map(state)
     if (ids.length === 1) {
@@ -77,10 +79,9 @@ export async function load(bundle, pause) {
     if (!id) throw Error('Unbound input ' + key)
     const n = shape(id, key)
     const prior = state.get(n.channel)
-    const op = ['push', 'pop', 'choose', 'toggle', 'all'].find(k => n[k] !== undefined)
-    if (!op) throw Error('Missing transition')
-    const value = op === 'pop' ? '' : n[op]
-    next.set(n.channel, transition(prior, op, value))
+    const [op,,, operand] = channel(n)
+    if (op === undefined) throw Error('Missing transition')
+    next.set(n.channel, transition(prior, op, operand ? n[operations[op]] : ''))
     return next
   }
 
@@ -88,10 +89,10 @@ export async function load(bundle, pause) {
     const signals = new Set(), values = new Map(), route = new Map()
     for (const id of new Set(handlers.values())) {
       const n = shape(id), name = n.channel, prior = state.get(name)
-      const stack = n.push !== undefined || n.pop !== undefined
+      const [, stack, save] = channel(n)
       const [length, back, mode] = layout(7, [stack, prior.length, n.item?.length], 3)
       const current = prior.slice(0, length)
-      if (n.push !== undefined) route.set(name, prior)
+      if (save) route.set(name, prior)
       for (const k of current) signals.add(name + k)
       if (back) signals.add(name + 'Back')
       signals.add(name + ['Empty', 'Full', 'Mixed'][mode])

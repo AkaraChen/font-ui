@@ -1,14 +1,27 @@
 import { advance, layout, tuples } from './port.mjs'
 
 const cp = String.fromCodePoint
-const address = (page, index) => cp(page * 256 + index)
+// These are operands, not cmap addresses of display glyphs. The same
+// substitution serves measurement, movable groups and the final string.
+const token = (bank, u, v = 0) => cp(0x100000 + bank, 0xea00 + u, 0xea00 + v)
+
+export function measureText(n) {
+  const [bank] = layout(25, [n.style, 0], 1)
+  const run = n.letters.map(c => token(bank, c.charCodeAt(0)))
+  n.measured = Math.ceil(advance(run.join('')))
+  n.widths = run.map(g => {
+    const units = Math.round(16 * advance(g))
+    return [units >> 4, units & 15]
+  })
+}
 
 export function compose(density = 1) {
   const scale = Math.round(density * 1024)
   let text = '', recording
-  function glyph(g, left, top) {
-    if (recording) recording.push([g, left, top])
-    text += encode(g, left, top)
+  function glyph(x, y, bank, u, v) {
+    const g = token(bank, u, v)
+    if (recording) recording.push([g, x, y])
+    text += encode(g, x, y)
   }
   function encode(g, left, top) {
     let codes = ''
@@ -25,62 +38,56 @@ export function compose(density = 1) {
   }
   // WORD JOINER gives the shaper a zero-width boundary on either side
   // of a replaceData edit. Keep the rest of the long run intact.
-  function record(paint) {
+  async function record(paint) {
     if (recording) throw Error('Nested sticky regions')
     const glyphs = []
     recording = glyphs
     text += '\u2060'
     const start = text.length
-    paint()
+    await paint()
     const length = text.length - start
     text += '\u2060'
     recording = undefined
     return { start, length, at: dy => glyphs.map(([g, x, y]) => encode(g, x, y + dy)).join('') }
   }
-  function line(run, x, y) {
-    for (const letter of run) {
-      glyph(letter, x, y)
-      x += advance(letter)
+  function line(n, x, y) {
+    for (const [i,j,dy] of n.lines) {
+      const [bank, ...origins] = layout(25, [n.style, j-i, ...n.widths.slice(i,j).flat()], 1+2*(j-i), 1024)
+      for (const [k,[dx,frac]] of tuples(origins,2).entries())
+        glyph(x+dx+frac/16, y+dy, bank, n.letters[i+k].charCodeAt(0))
     }
   }
-  // The face returns two address displacements and a repeat vector per
-  // axis. The host only relocates these records at their parent origin.
   function axis(span, dimension, end) {
-    return tuples(layout(10, [span, dimension, scale, end < 8184], 20, 1024), 5)
-      .flatMap(([at, page, slot, count, step]) =>
-        Array.from({length:count}, (_,i) => [at + i * step, page, slot]))
+    return tuples(layout(10, [span, dimension, scale, end < 8184], 20), 4)
+      .flatMap(([at, key, count, step]) => Array.from({length:count}, (_,i) => [at+i*step, key]))
   }
-  function solid(x, y, w, h, page, slot) {
-    if (!w && !h) return glyph(address(page, slot), x, y)
+  function solid(x, y, w, h, bank, u) {
+    if (!w && !h) return glyph(x, y, bank, u)
     const rows = axis(h, 1, y + h)
-    for (const [dx, p, a] of axis(w, 0, x + w))
-      for (const [dy, q, b] of rows)
-        glyph(address(page + p + q, slot + a + b), x + dx, y + dy)
+    for (const [dx, col] of axis(w, 0, x + w))
+      for (const [dy, row] of rows) glyph(x+dx, y+dy, bank, col, row)
   }
   function paint(n, x, y, paper, focus) {
-    if (!(n.ink || n.shadow || n.outline || focus || n.icon !== undefined)) return
     const layers = layout(8, [n.w,n.h,n.parameter,n.shadow,focus,n.outline,n.ink,paper,n.icon ?? -1,n.px], 24)
     for (const [dx,dy,w,h,r,ink] of tuples(layers, 6)) {
-      if (!w && !h) glyph(address(ink,r), x+dx, y+dy)
+      if (!w && !h) glyph(x+dx, y+dy, ink, r)
       else for (const [i,j,...piece] of tuples(layout(9, [w,h,r,ink], 42), 6))
         solid(x+dx+i, y+dy+j, ...piece)
     }
   }
-  function bar(x, y, h, page, slot) {
-    for (const [dy,p,b] of axis(h, 2, y))
-      glyph(address(page+p, slot+b), x, y+dy)
+  function bar(x, y, h, bank) {
+    for (const [dy,key] of axis(h, 2, y)) glyph(x, y+dy, bank, key)
   }
   function wash(x, y, w, h) {
-    const pieces = tuples(layout(12, [w, ...layout(11, [scale], 2, 4096)], 12), 6)
-    for (const [dy, shade] of tuples(layout(18, [h], 96, 4096), 2))
-      for (const [dx, page, slot, stride, count, step] of pieces)
+    const pieces = tuples(layout(12, [w, ...layout(11, [scale], 2, 1024)], 10), 5)
+    for (const [dy, shade] of tuples(layout(18, [h], 96, 1024), 2))
+      for (const [dx, bank, size, count, step] of pieces)
         for (let i=0; i<count; i++)
-          glyph(address(page, slot + stride*shade), Math.round((x+dx+i*step)*density)/density, y+dy)
+          glyph(Math.round((x+dx+i*step)*density)/density, y+dy, bank, size, shade)
   }
-  // Zero-ink delimiters expose the same rectangle to ordinary shapers.
   function hit(code, x, y, right, bottom) {
-    glyph(cp(0xf9200 + code), x, y)
-    glyph(cp(0xf9200), right, bottom)
+    glyph(x, y, 3986, code)
+    glyph(right, bottom, 3986, 0)
     return { key:cp(code), x, y, w:right-x, h:bottom-y }
   }
   return { glyph, line, hit, solid, bar, wash, paint, record, finish: () => text }

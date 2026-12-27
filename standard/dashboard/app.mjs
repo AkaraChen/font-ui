@@ -62,10 +62,21 @@ function onScroll() {
   if (reposition()) report({ repositioned: true })
 }
 
-function commit(next, proposed, viewport, { key, show, reset, resized } = {}) {
+async function commit(next, proposed, viewport, { key, show, reset, resized, progress } = {}) {
+  let last = performance.now()
+  async function pause() {
+    if (performance.now() - last < 260) return
+    if (progress) await progress()
+    else {
+      restore()
+      mount.setAttribute('aria-busy', 'true')
+      await new Promise(resolve => setTimeout(resolve, 0))
+    }
+    last = performance.now()
+  }
   const model = next.project(proposed)
   const changed = reset || model.route !== frame?.route
-  const { content: text, regions: groups, ...result } = flow(model, viewport, !changed && show && key)
+  const { content: text, regions: groups, ...result } = await flow(model, viewport, !changed && show && key, pause)
   // A queued click may cross several navigations, even a round trip.
   // Keep the capability only while the same target remains visible.
   for (const t of result.targets) {
@@ -109,39 +120,40 @@ async function process(data) {
         await new Promise((resolve) => setTimeout(resolve, 0))
         last = performance.now()
       })
-      return commit(next, next.initial, view, { reset: true })
+      return await commit(next, next.initial, view, { reset: true })
     }
     if (!frame) return
     if (data.type === 'resize') {
       if (sameSize(view, data)) return
-      return commit(app, state, data, { key: focus, show: keyboard, resized: true })
+      return await commit(app, state, data, { key: focus, show: keyboard, resized: true })
     }
     if (data.type === 'blur' || k === 'Escape') {
-      if (focus) return commit(app, state, view)
+      if (focus) return await commit(app, state, view)
       return
     }
-    if (k === 'r') return commit(app, app.initial, view, { reset: true })
+    if (k === 'r') return await commit(app, app.initial, view, { reset: true })
     const { targets } = frame
     if (k === 'Tab' && targets.length) {
       let i = targets.findIndex((t) => t.key === focus)
       if (i < 0 && data.shift) i = 0
       const next = targets[(i + (data.shift ? -1 : 1) + targets.length) % targets.length]
-      return commit(app, state, view, { key: next.key, show: true })
+      return await commit(app, state, view, { key: next.key, show: true })
     }
     const click = data.type === 'click'
     if (!click && !['Enter', ' '].includes(k)) return
     const key = click ? data.hit?.key : focus
     if (!targets.some((t) => t.key === key && (!click || t.generation === data.hit.generation))) {
-      if (keyboard) commit(app, state, view)
+      if (keyboard) await commit(app, state, view)
       else focus = undefined
       return
     }
-    commit(app, app.step(state, key), view, { key, show: !click })
+    await commit(app, app.step(state, key), view, { key, show: !click })
   } catch (e) {
     console.warn(e.message)
     restore()
     emit({ error: e.message, revision: current })
   } finally {
+    mount.removeAttribute('aria-busy')
     restore()
   }
 }
@@ -285,7 +297,7 @@ export async function start(program, probe, status) {
         if (bytes) await show('Checking font layout…' + note(bytes))
       })
     }
-    flow(test.project(test.initial), size())
+    await flow(test.project(test.initial), size())
   } catch (e) {
     throw Error('Font layout check failed. ' + e.message + '\nTry a current Chrome or Firefox.')
   }
@@ -299,7 +311,9 @@ export async function start(program, probe, status) {
   try {
     const next = await load(program, progress)
     viewport = size()
-    commit(next, next.initial, viewport, { reset: true })
+    let batch = 0
+    await commit(next, next.initial, viewport, { reset: true,
+      progress: () => show('Laying out the page…\nBatch ' + ++batch) })
   } catch (e) {
     throw Error('Source or layout failed. ' + e.message)
   }

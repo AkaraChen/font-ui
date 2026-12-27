@@ -34,7 +34,7 @@ export async function instrument(page) {
     ]) {
       const original = Document.prototype[method]
       Document.prototype[method] = function (...args) {
-        if (/(^|:)canvas$/i.test(args[i])) reject(method)
+        if (/(^|:)(canvas|svg)$/i.test(args[i])) reject(method)
         return original.apply(this, args)
       }
     }
@@ -74,11 +74,11 @@ export async function instrument(page) {
       if (n.parentElement?.localName !== 'main' || (first && n !== first)) reject('other measurement node')
       if (this.startOffset === 0) {
         const s = n.data
-        const payload = s.replace(/^[\u01b2\ue811]+/, '')
+        const payload = s.replace(/^[\u01b2\u01b3\ue811\ue814]+/, '')
         const input = payload.replace(/[\u01b0\ue813]+$/, '')
         record = undefined
         if (s.startsWith('\u01b2') || s.startsWith('\ue811')) {
-          record = { input, cells: s.length - payload.length, fuel: payload.length - input.length, marks: [] }
+          record = { input, prefix:s.slice(0,s.length-payload.length), cells: s.length - payload.length, fuel: payload.length - input.length, marks: [] }
           if (s.startsWith('\u01b2')) {
             const [source, event] = input.split('\u0100')
             record.source = source.replace(/[\u01a0-\u01a4]/g, (c) => '\n\r\t\v\f'[c.charCodeAt(0) - 0x1a0])
@@ -90,7 +90,12 @@ export async function instrument(page) {
       if (record) {
         if (!this.startOffset) record.start = rect.width
         else if (rect.width === 130) record.end = rect.width
-        else record.marks.push(rect.width - 1)
+        else if (this.endOffset === this.startOffset + 2) {
+          const word = Math.round(rect.width) - 131
+          record.marks.push(word & 127)
+          if (word >> 7 === 129) record.end = 130
+          else record.marks.push(word >> 7)
+        } else record.marks.push(rect.width - 1)
       }
       return rect
     }
@@ -178,8 +183,8 @@ export async function controls(page, dir) {
         const n = main.firstChild,
           frame = n.data,
           r = new Range()
-        const { cells, input, fuel } = probes[0]
-        n.data = '\u01b2'.repeat(cells) + input + '\u01b0'.repeat(fuel)
+        const { prefix, input, fuel } = probes[0]
+        n.data = prefix + input + '\u01b0'.repeat(fuel)
         r.setStart(n, 0)
         r.setEnd(n, 1)
         const width = r.getBoundingClientRect().width

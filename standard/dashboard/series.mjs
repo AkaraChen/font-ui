@@ -4,14 +4,24 @@ import { advance, measure, ratio, layout, tuples } from './port.mjs'
 // layout are those returned by the font (records.py). Column zero is the
 // unit advance. Other digits address cells numbered from one in Lua.
 const cp = String.fromCharCode
-const text = (n) => n.letters.map((g) => cp(g.charCodeAt(0) % 128)).join('')
+const text = n => n.letters.join('')
+const columns = s => layout(23, [s.length, ...s], s.length)
 const verb = (s) => Array.from(s, (c) => cp(0xee00 + c.charCodeAt(0))).join('')
-const project = (s) => measure('\ue800' + s + '\ue801')
+// The key includes the operator, all operands and membership pairs.
+// Row references and mounted objects stay local to the current frame.
+const projections = new Map()
+function project(input) {
+  if (!projections.has(input)) {
+    if (projections.size >= 4096) projections.clear()
+    projections.set(input, measure('\ue800' + input + '\ue801'))
+  }
+  return projections.get(input)
+}
 function extend(n, suffix) {
-  return { ...n, letters: [...n.letters, ...[...suffix].map((c) => cp(n.base + c.charCodeAt(0)))] }
+  return { ...n, letters: [...n.letters, ...suffix] }
 }
 
-function indices(n, records, state, span, cache) {
+function indices(n, records, state, span) {
   if (records.length > 128) throw Error('Relation capacity')
   if (n.cap && (!Number.isInteger(+n.cap) || +n.cap < 0 || +n.cap > 127)) throw Error('Window capacity')
   const op = verb(n.selectBy)
@@ -19,7 +29,7 @@ function indices(n, records, state, span, cache) {
     .map((r, i) => {
       let line = op + cp(0xee80 + i)
       if (n.tag !== undefined) {
-        const field = n.column ? text(r.children[n.column - 1]) : r.tag
+        const field = n.column ? text(r.children[columns(n.column)[0]]) : r.tag
         for (let j = 0; j < Math.max(field.length, n.tag.length); j++)
           line += cp(0xef00 + (field.charCodeAt(j) || 0), 0xef80 + (n.tag.charCodeAt(j) || 0))
       } else if (n.column) {
@@ -35,8 +45,7 @@ function indices(n, records, state, span, cache) {
       return line
     })
     .join('')
-  if (!cache.has(input)) cache.set(input, project(input))
-  return cache.get(input)
+  return project(input)
 }
 
 export function prepare(model) {
@@ -48,17 +57,18 @@ export function prepare(model) {
         if (!n.source) return [n]
         const data = rows(n.source, depth + 1)
         if (!n.selectBy) return data
-        return indices(n, data, model.values, span, tests).map((i) => data[i])
+        return indices(n, data, model.values, span).map((i) => data[i])
       })
       sources.set(port, records)
     }
     return sources.get(port)
   }
-  function span(records, columns) {
+  function span(records, spec) {
+    const fields = columns(spec)
     let run = ''
     for (const r of records)
-      for (const c of columns) {
-        const value = c === '0' ? 1 : Number(text(r.children[c - 1]))
+      for (const c of fields) {
+        const value = c < 0 ? 1 : Number(text(r.children[c]))
         if (!Number.isInteger(value) || value < 0 || value > 1023) throw Error('Invalid magnitude')
         run += cp(0xea00 + value)
       }
@@ -72,71 +82,93 @@ export function prepare(model) {
     return cp(...project(verb(n.summary) + digits))
   }
   // Conditional children of a repeated record use the same one-row
-  // projection. Reuse identical requests only within this layout.
-  const tests = new Map()
+  // projection.
   function matches(n, record) {
-    return indices(n, [record], model.values, span, tests).length > 0
+    return indices(n, [record], model.values, span).length > 0
   }
-  function resolve(node) {
-    const n = { ...node }
-    if (n.record && n.column && !n.source) return { ...n.record.children[n.column - 1] }
-    if (n.record && n.rowFill) n.ink = n.record.ink
-    if (n.labelFrom) {
-      n.children = [extend(n.children[0], text(n.record.children[n.labelFrom - 1]))]
-    } else if (n.series) {
-      const records = rows(n.series)
-      n.extent = span(rows(n.source), n.column)
-      n.layers = n.children.map((c) => ({ ...c, spans: records.map((r) => span([r], c.column)) }))
-      n.children = []
-    } else if (n.axis) {
-      n.ticks = rows(n.source).map((r) => extend(n.children[0], text(r.children[n.column - 1])))
-      n.children = []
-    } else if (n.summary) {
-      n.children = [extend(n.children[0], label(n))]
-    } else if (n.source) {
-      n.children = rows(n.source).flatMap((record) => n.children.map((c) => ({ ...c, record })))
-    }
-    return n
+  // Projection destinations are selected by mount in the font. A join
+  // is a list of references, so two mounts never share mutable layout.
+  const projectors = [
+    () => ({}),
+    n => {
+      const data = rows(n.source)
+      const refs = layout(22, [n.children.length, data.length], 2*n.children.length*data.length, 1024)
+      return {children:tuples(refs, 2).map(([j,i]) => ({...n.children[j], record:data[i]}))}
+    },
+    n => ({children:[extend(n.children[0], label(n))]}),
+    (n,k) => ({children:[], ticks:rows(n.source).map(r => extend(n.children[0], text(r.children[k])))}),
+    n => {
+      const data = rows(n.series)
+      return {children:[], extent:span(rows(n.source), n.column),
+        layers:n.children.map(c => ({...c, spans:data.map(r => span([r], c.column))}))}
+    },
+    (n,k) => ({children:[extend(n.children[0], text(n.record.children[k]))]})
+  ]
+  function mount(node, parent, visible) {
+    const record = node.record || parent
+    const show = visible && model.enabled(node) && (!node.selectBy || matches(node, record))
+    const [target, op, k, ink] = layout(21, [show, !!node.slot, !!record, node.column?.length === 1 ? node.column : 0, node.rowFill,
+      node.ink, record?.ink, node.labelFrom, !!node.series, !!node.axis, !!node.summary, !!node.source], 4)
+    if (!target) return []
+    if (target === 1) return model.get(node.slot).map(child => ({child, record}))
+    if (target === 2) return [{box:{...record.children[op]}}]
+    const n = {...node, record, ink}
+    return [{box:Object.assign(n, projectors[op](n,k))}]
   }
-  return { resolve, matches }
+  return mount
 }
 
-// A nonterminal result contains complete inputs for the next shaping
-// pass. Terminal rows give local x/y, depth and paired outline offsets.
+// Subdivision returns more of the same packets or a terminal run.
 function* contours(packet) {
-  const [more, ...data] = layout(16, packet, 33, 4096)
+  const [more, ...data] = layout(16, packet, 33, 1024)
   if (more) {
     for (const child of tuples(data, 7)) yield* contours(child)
   } else yield* tuples(data, 4)
 }
 
-export function plot(output, n, x, y) {
+export async function plot(output, n, x, y, pause) {
   const { h, layers } = n
   if (!Number.isInteger(+n.guides) || +n.guides < 0 || +n.guides > 127) throw Error('Guide capacity')
-  const chart = layout(17, [n.w, h, n.guides, n.swatch, layers.length,
-    ...layers.flatMap(c => [c.swatch, c.stroke])], 16)
-  const [width, rule] = chart
-  for (const dy of chart.slice(2, 2 + Number(n.guides))) output.solid(x, y+dy, width, 1, rule, 0)
-  const offset = 2 + Number(n.guides)
-  const order = chart.slice(offset, offset + layers.length)
-  const banks = tuples(chart.slice(offset + layers.length), 4)
+  const [width, ...tape] = layout(17, [n.w, h, n.guides, n.swatch, layers.length,
+    ...layers.flatMap(c => [c.swatch, c.stroke])], 4+3*n.guides+18*layers.length, 1024)
+  const banks = tuples(tape.splice(tape.length-3*layers.length), 3)
   const count = layers[0].spans.length
-  const xs = layout(14, [width, count], count, 4096)
-  const levels = xs.map((_, i) => layout(15, [h, n.extent, layers.length,
-    ...layers.map(c => c.spans[i])], layers.length, 2048))
-  const strokes = []
-  for (const j of order) {
-    const [fill, stroke, page, slot] = banks[j]
-    for (let i = 1; i < count; i++) {
-      const packet = [xs[i-1], xs[i], levels[i-1][j], levels[i][j],
-        levels[i-2]?.[j] ?? levels[i-1][j], levels[i+1]?.[j] ?? levels[i][j], n.curve]
-      for (const [dx,dy,depth,id] of contours(packet)) {
-        output.bar(x+dx, y+h-depth, depth, page, slot)
-        output.glyph(String.fromCodePoint(256*fill+id), x+dx, y+h+dy/4)
-        strokes.push([String.fromCodePoint(256*stroke+id), x+dx, y+h+dy/4])
-      }
+  const xs = layout(14, [width, count], count, 2048)
+  const levels = []
+  for (const i of xs.keys()) {
+    levels.push(layout(15, [h, n.extent, layers.length, ...layers.map(c => c.spans[i])], layers.length))
+    await pause()
+  }
+  const spans = tuples(layout(26, [count, n.curve], 42), 14)
+  const runs = []
+  function* points(j) {
+    const vectors = [xs, levels.map(row => row[j])]
+    for (const [length,mode,...fields] of spans) {
+      const refs = tuples(fields, 2)
+      for (let i=0; i<length; i++)
+        yield* contours([...refs.map(([v,k]) => vectors[v][k+i]), mode])
     }
   }
-  output.wash(x, y, width, h)
-  for (const line of strokes) output.glyph(...line)
+  const ops = tuples(tape, 3)
+  for (let i=0; i<ops.length; i++) {
+    const [op,j,value] = ops[i]
+    if (op === 1) output.solid(x, y+value, width, 1, j, 0)
+    else if (op === 3) output.wash(x, y, width, h)
+    else if (op === 2) {
+      const steps = ops.slice(i+1, i+1+value)
+      i += value
+      const cached = runs[j], run = runs[j] ??= []
+      for (const point of cached || points(j)) {
+        if (!cached) run.push(point)
+        const [dx,dy,depth,id] = point
+        for (const [kind,k] of steps) {
+          const bank = banks[j][k]
+          if (kind === 4) output.bar(x+dx, y+h-depth, depth, bank)
+          else if (kind === 5) output.glyph(x+dx, y+h+dy/4, bank, id)
+          else throw Error('Invalid vector')
+        }
+        await pause()
+      }
+    } else throw Error('Invalid operation')
+  }
 }
