@@ -134,6 +134,7 @@ class Machine:
             dispatch.append((["H", keys], [(0, a.context(choices, visible=visible))]))
         dispatch.insert(0, (["H", pure], [(1, a.context(local, visible=visible))]))
         tick = a.context(dispatch, visible=visible)
+        a.execution = range(len(a.passes), len(a.passes) + passes)
         a.context(
             [(["H", sorted(set(self.heads))], [(0, tick)] * 512)], visible=visible, repeat=passes
         )

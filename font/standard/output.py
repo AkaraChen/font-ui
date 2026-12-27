@@ -206,7 +206,7 @@ def output(m, proj, copy, drop, register, promote):
         group = LIT[start : start + width]
         begin = a.lookup(6, [page], visible=["H", *cols, *headers(group)])
         r(["print", group], ["letters", (2, rename(group, cols[: len(group)]))], after=[begin])
-    stored = {t: "spell." + t for t in lex.IDENTIFIERS}
+    stored = {t: "spell." + t for t in lex.IDENTIFIERS[: -len(lex.DYNAMIC)]}
     place_letter = a.change({src: [src, "letter"] for src in stored.values()})
     for lit, src in stored.items():
         begin = a.context([(["H", list(stored.values())], [(1, place_letter)])], visible=["H", src])

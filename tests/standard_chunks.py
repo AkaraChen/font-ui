@@ -66,7 +66,10 @@ def run_case(
     inspect_heap=False,
 ):
     data = data.encode() if isinstance(data, str) else data
-    value = shape(wire(data, None, fuel) if fuel else data, lua_bytes=len(data))
+    try:
+        value = shape(wire(data, None, fuel) if fuel else data, lua_bytes=len(data))
+    except MemoryError as error:
+        raise MemoryError(f"{name}: no glyphs with {fuel} padding characters") from error
     path = "chunks/" + name
     (ROOT / (path + ".lua")).write_bytes(data)
     dump(path + ".json", value)
@@ -1947,6 +1950,865 @@ def matrix(workers=1):
         "syntax.error.const",
         REJECTED,
         fuel=32768,
+    )
+
+    check(
+        "load-diagnostic-1",
+        "local f,e=load([[return 'oh\\p']]) assert(f==nil and e:find([[near ''oh\\p']],1,true))",
+        1,
+        fuel=32768,
+    )
+    check(
+        "load-diagnostic-2",
+        'local f,e=load([[return "ab\\x4!"]]) assert(f==nil and e:find([[near \'"ab\\x4!\']],1,true))',
+        1,
+        fuel=32768,
+    )
+    check(
+        "load-diagnostic-3",
+        "local f,e=load([[return '\\999q']]) assert(f==nil and e:find([[near ''\\999q']],1,true))",
+        1,
+        fuel=32768,
+    )
+    check(
+        "load-diagnostic-4",
+        "local f,e=load([[return 'a\\u{A?']]) assert(f==nil and e:find([[near ''a\\u{A?']],1,true))",
+        1,
+        fuel=32768,
+    )
+    check(
+        "load-diagnostic-5",
+        "local f,e=load([[return '\\u{80000000}']]) assert(f==nil and e:find([[near ''\\u{80000000']],1,true))",
+        1,
+        fuel=32768,
+    )
+    check(
+        "load-diagnostic-6",
+        "local f,e=load([[return 'a\\u99']]) assert(f==nil and e:find([[missing '{']],1,true))",
+        1,
+        fuel=32768,
+    )
+    check(
+        "load-diagnostic-7",
+        "local f,e=load([[return 'b\\u{7fffffff}']]) assert(f()=='b'..utf8.char(2147483647))",
+        1,
+        fuel=32768,
+    )
+    check(
+        "load-diagnostic-8",
+        "local f,e=load([[return '\\400x']]) assert(f==nil and e:find([[near ''\\400y']],1,true))",
+        0,
+        status=FAILED,
+        fuel=32768,
+    )
+    check(
+        "load-diagnostic-9",
+        "local f,e=load([[return '\\x4x']]) assert(f==nil and e:find([[near ''\\x4']],1,true))",
+        0,
+        status=FAILED,
+        fuel=32768,
+    )
+    check(
+        "load-diagnostic-10",
+        "local f,e=load([[return '\\u{3d']]) assert(f==nil and e:find([[near ''\\u{3D'']],1,true))",
+        0,
+        status=FAILED,
+        fuel=32768,
+    )
+    check(
+        "load-diagnostic-11",
+        "local a=load('global n return n',nil,'t',{n=30}) local b=load('global n return n',nil,'t',{n=40}) assert(a()==30 and b()==40 and n==nil)",
+        1,
+        fuel=32768,
+    )
+    check(
+        "load-diagnostic-12",
+        "local f=load('local _ENV={v=19} do local _ENV={v=90} global v end global v return v',nil,'t',{v=5}) assert(f()==19)",
+        1,
+        fuel=32768,
+    )
+    check(
+        "load-diagnostic-13",
+        "local f=load([[local _ENV={v=31} global v return function() return v end]],nil,'t',{v=44}) local h=f() collectgarbage() assert(h()==31)",
+        1,
+        fuel=32768,
+    )
+
+    check("load-text-1", 'assert(type(load)=="function")', 1)
+    check("load-text-2", 'assert(type(load("return true"))=="function")', 1)
+    check("load-text-3", 'local f=load("return true") assert(f() and f()==true)', 1)
+    check("load-text-4", 'assert(load("return 3")()==3)', 1)
+    check("load-text-5", 'assert(load("return 2 + 3 * 4")()==14)', 1)
+    check("load-text-6", 'local f=load("return 32-19") assert(f()==13)', 1)
+    check("load-text-7", 'local f=load("return (7+3)*2") assert(f()==20)', 1)
+    check("load-text-8", 'assert(load("return false")()==false)', 1)
+    check("load-text-9", 'assert(load("return \'\'")()=="")', 1)
+    check("load-text-10", 'assert(load("return \'abc\'")()=="abc")', 1)
+    check("load-text-11", 'local t="q" local f=load("ret".."urn \'"..t.."\'") assert(f()=="q")', 1)
+    check("load-text-12", 'local f=load("return \\"hi\\"") assert(f()=="hi")', 1)
+    check("load-text-13", 'assert(load("return \'\\\\u{41}\'")()=="A")', 1)
+    check("load-text-14", 'assert(load("return \'\\\\u{4eac}\'")()=="京")', 1)
+    check("load-text-15", 'assert(load("return \'\\\\u{1F697}\'")()=="🚗")', 1, fuel=8192)
+    check(
+        "load-text-16",
+        'assert(load("return \'\\\\u{0}\\\\u{20}\\\\u{7fffffff}\'")()=="\\0 \\u{7fffffff}")',
+        1,
+        fuel=8192,
+    )
+    check(
+        "load-text-17",
+        'local function f(n) return load("return "..n.."+10") end local a,b=f(1),f(9) assert(a()==11 and b()==19 and a()==11)',
+        1,
+    )
+    check(
+        "load-text-18",
+        'local f=load("return 3, 5, nil") local r=table.pack(f()) assert(r.n==3 and r[1]==3 and r[2]==5)',
+        1,
+    )
+    check("load-text-19", 'assert(load("return 2+3")()==6)', 0, status=FAILED)
+    check("load-text-20", 'local f,e=load("return 1 +") assert(not f and type(e)=="string")', 1)
+    check("load-text-21", 'local f,e=load("return (3") assert(not f and type(e)=="string")', 1)
+    check("load-text-22", 'local f,e=load("return \'foo") assert(not f and type(e)=="string")', 1)
+    check(
+        "load-text-23",
+        'local f,e=load("return \'\\\\u{XZ}\'") assert(not f and type(e)=="string")',
+        1,
+    )
+    check(
+        "load-text-24",
+        'local a=load("return \'one\'") local b=load("return \'two\'") assert(a()=="one" and b()=="two" and a()=="one")',
+        1,
+    )
+    check(
+        "load-text-25",
+        'local f=load("return \'a\\\\nb\'") collectgarbage() assert(f()=="a\\nb")',
+        1,
+    )
+    check(
+        "load-text-26",
+        'local f=load("return 1, \'a\', 2, \'b\'") local a,b,c,d=f() assert(a==1 and b=="a" and c==2 and d=="b")',
+        1,
+    )
+    check("load-text-27", 'local f=load("return true and false or 4") assert(f()==4)', 1)
+    check("load-text-28", 'assert(select("#",load("")())==0)', 1)
+    check("load-text-29", 'assert(load("return 0")()==0)', 1)
+    check("load-text-30", 'assert(load("return 100")()==100)', 1)
+    check("load-text-31", 'assert(load("return \'a\'")()=="z")', 0, status=FAILED)
+    check("load-operator-1", 'assert(assert(load("return 3.4"))() == 3.4)', 2)
+    check("load-operator-2", 'assert(assert(load("return .4,3"))() == .4)', 2)
+    check("load-operator-3", 'assert(assert(load("return 4."))() == 4.)', 2)
+    check("load-operator-4", 'assert(assert(load("return 4.+.5"))() == 4.5)', 2)
+    check("load-operator-5", 'local f,e=load("return 4.5.") assert(not f and type(e)=="string")', 1)
+    check("load-operator-6", 'assert(load("return 34e-1")()==3.4)', 1)
+    check("load-operator-7", 'assert(load("return 0x1e+1")()==31)', 1)
+    check("load-operator-8", 'assert(load("return 1e+2")()==100)', 1)
+    check("load-operator-9", 'assert(load("return 0x.8p+2")()==2)', 1)
+    check("load-operator-10", 'assert(load("return 0X12")()==18)', 1)
+    check("load-operator-11", 'assert(load("return 1~=2")())', 1)
+    check("load-operator-12", 'assert(load("return 2<=2 and 3>=3")())', 1)
+    check("load-operator-13", 'assert(load("return 1==1")())', 1)
+    check("load-operator-14", 'assert(load("return 13//5")()==2)', 1)
+    check("load-operator-15", "assert(load(\"return 'a'..'b'\")()==\"ab\")", 1)
+    check("load-operator-16", 'assert(load("return 1<<3")()==8)', 1)
+    check("load-operator-17", 'assert(load("return 64>>2")()==16)', 1)
+    check(
+        "load-operator-18", 'local f,e=load("return 11abc") assert(not f and type(e)=="string")', 1
+    )
+    check(
+        "load-operator-19", 'local f,e=load("return 0x3p-") assert(not f and type(e)=="string")', 1
+    )
+    check("load-operator-20", 'local f,e=load("return 0x") assert(not f and type(e)=="string")', 1)
+    check("load-operator-21", 'assert(load("return 2", "d")()==2)', 1)
+    check("load-operator-22", 'assert(load("return 3.4")()==3.41)', 0, status=FAILED)
+    check("load-operator-23", 'assert(load("return 2~=2")())', 0, status=FAILED)
+    check("load-operator-24", 'assert(load("return 0x1e+1")()==32)', 0, status=FAILED)
+    check("load-escape-1", 'assert(load("return \'\\\\x61\\\\x7A\'")()=="az")', 1)
+    check("load-escape-2", 'assert(load("return \'\\\\065\'")()=="A")', 1)
+    check("load-escape-3", 'assert(load("return \'\\\\1234\'")()=="{4")', 1)
+    check("load-escape-4", 'assert(load("return \'\\\\1\\\\12x\'")()=="\\1\\12x")', 1)
+    check("load-escape-5", 'assert(load("return \'\\\\255\\\\000\'")()=="\\255\\0")', 1)
+    check("load-escape-6", 'assert(load("return \'\\\\z \\t\\nq\'")()=="q")', 1)
+    check("load-escape-7", 'assert(load("return \'a\\\\\\r\\nb\'")()=="a\\nb")', 1)
+    check("load-escape-8", 'assert(load("return \'a\\\\\\nb\'")()=="a\\nb")', 1)
+    check(
+        "load-escape-9",
+        'assert(load("return \'\\\\n\\\\v\\\\r\\\\b\\\\a\\\\t\\\\f\'")()=="\\n\\v\\r\\b\\a\\t\\f")',
+        1,
+    )
+    check(
+        "load-escape-10",
+        'local f,e=load("return \'\\\\q\'") assert(not f and type(e)=="string")',
+        1,
+    )
+    check(
+        "load-escape-11",
+        'local f,e=load("return \'\\\\xA\'") assert(not f and type(e)=="string")',
+        1,
+    )
+    check(
+        "load-escape-12",
+        'local f,e=load("return \'\\\\x\'") assert(not f and type(e)=="string")',
+        1,
+    )
+    check(
+        "load-escape-13",
+        'local f,e=load("return \'\\\\999\'") assert(not f and type(e)=="string")',
+        1,
+    )
+    check(
+        "load-escape-14",
+        'local f,e=load("return \'\\\\256\'") assert(not f and type(e)=="string")',
+        1,
+    )
+    check(
+        "load-escape-15",
+        'local f,e=load("return \'\\\\u{}\'") assert(not f and type(e)=="string")',
+        1,
+    )
+    check(
+        "load-escape-16",
+        'local f,e=load("return \'\\\\u9\'") assert(not f and type(e)=="string")',
+        1,
+    )
+    check(
+        "load-escape-17",
+        'local f,e=load("return \'\\\\u{80000000}\'") assert(not f and type(e)=="string")',
+        1,
+        fuel=8192,
+    )
+    check(
+        "load-escape-18",
+        'local f,e=load("return \'\\\\u{10000000000000000}\'") assert(not f and type(e)=="string")',
+        1,
+    )
+    check("load-escape-19", 'assert(load("return \'\\\\u{000000000000041}\'")()=="A")', 1)
+    check(
+        "load-escape-20", 'assert(load("return \'\\\\u{10ffff}\'")()=="\\u{10ffff}")', 1, fuel=8192
+    )
+    check(
+        "load-escape-21",
+        'assert(load("return \'\\\\u{7fffffff}\'")()=="\\u{7fffffff}")',
+        1,
+        fuel=8192,
+    )
+    check("load-escape-22", 'assert(load("return \'\\\\x7a\'")()=="x")', 0, status=FAILED)
+    check(
+        "load-escape-23",
+        'local f,e=load("return \'\\\\xxyz\'") local g=load("return \'kiwi\'") assert(not f and g()=="kiwi")',
+        1,
+    )
+    check(
+        "load-escape-24",
+        'local f,e=load("return \'a\\n\'") local g=load("return \'kiwi\'") assert(not f and g()=="kiwi")',
+        1,
+    )
+    check("load-scope-1", 'assert(load("return a")()==nil)', 1)
+    check("load-scope-2", 'a=9 assert(load("return a")()==9)', 1)
+    check("load-scope-3", 'local a=9 assert(load("return a")()==nil)', 1)
+    check("load-scope-4", 'local f=load("local a=5 return a") assert(f()==5)', 1)
+    check("load-scope-5", 'local f=load("local a,b=5,9 return a+b") assert(f()==14)', 1)
+    check(
+        "load-scope-6",
+        'local f=load("local cat=2 local cats=3 return cat*cats") assert(f()==6)',
+        1,
+        fuel=8192,
+    )
+    check(
+        "load-scope-7",
+        'local f=load("return function(x,y) return x+y end")() assert(f(5,6)==11)',
+        1,
+    )
+    check(
+        "load-scope-8", 'local f=load("return function(x,y) return x-y end")() assert(f(6,5)==1)', 1
+    )
+    check(
+        "load-scope-9",
+        'local f=load("return function(long_name,second) return second // long_name end")() assert(f(3,14)==4)',
+        1,
+        fuel=8192,
+    )
+    check(
+        "load-scope-10",
+        'local f=load("return function(x) return function(y) return x+y end end")() assert(f(6)(5)==11)',
+        1,
+    )
+    check(
+        "load-scope-11",
+        'local f=load("local a=6 return function(y) return a+y end")() assert(f(5)==11)',
+        1,
+    )
+    check(
+        "load-scope-12",
+        'local f=load("return function(x,y) return x+y end")() local g=load("return function(a,b) return a*b end")() assert(f(5,6)==11 and g(5,6)==30)',
+        1,
+        fuel=8192,
+    )
+    check(
+        "load-scope-13",
+        'local f=load("return function(x,y) return x+y end")() collectgarbage() assert(f(5,6)==11)',
+        1,
+    )
+    check("load-scope-14", 'assert(load("return type(3)")()=="number")', 1)
+    check("load-scope-15", "assert(load(\"return string.len('hello')\")()==5)", 1, fuel=8192)
+    check("load-scope-16", 'assert(load("return _VERSION")()=="Lua 5.5")', 1)
+    check(
+        "load-scope-17", 'local f=load("dynamicName=42") f() assert(dynamicName==42)', 1, fuel=8192
+    )
+    check(
+        "load-scope-18",
+        'local f=load("dynamicName=42") local g=load("return dynamicName") f() assert(g()==42)',
+        1,
+        fuel=8192,
+    )
+    check(
+        "load-scope-19",
+        'local f=load("return function(x,y) return x+y end")() assert(f(5,6)==10)',
+        0,
+        status=FAILED,
+    )
+    check("load-scope-20", 'local f=load("return function(x,y) return x+y") assert(not f)', 1)
+    check("load-scope-21", 'local f=load("return 3 end") assert(not f)', 1)
+    check("load-scope-22", 'local f=load("return function(x) return x end") assert(f()(8)==8)', 1)
+    check("load-scope-23", 'local f=load("local a=4 return a+b") b=5 assert(f()==9)', 1)
+    check("load-scope-24", 'a=2 local a=4 local f=load("return a") assert(f()==2)', 1)
+    check(
+        "load-scope-25",
+        'local f=load("local a=4 local b=6 return a*b") assert(f()==24 and f()==24)',
+        1,
+    )
+    check("load-scope-26", 'local f=load("return _ENV") assert(f()==_G)', 1, fuel=8192)
+    check("load-scope-27", 'local f=load("return math.abs(-4)") assert(f()==4)', 1, fuel=8192)
+    check("load-scope-28", 'local f=load("return X + 3") _ENV.X=10 assert(f()==13)', 1, fuel=8192)
+    check(
+        "load-scope-29",
+        'local f=load("return X + 3") _ENV.X=10 assert(f()==14)',
+        0,
+        status=FAILED,
+        fuel=8192,
+    )
+    check("load-reader-1", "local f=load(function() return nil end) assert(f and f()==nil)", 1)
+    check("load-reader-2", "assert(not load(function () return true end))", 1)
+    check(
+        "load-reader-3",
+        'local t={nil,"return ","3"} local f=load(function() return table.remove(t,1) end) assert(f()==nil)',
+        1,
+    )
+    check(
+        "load-reader-4",
+        'local i=0 local t={"return ","4+","2"} local f=load(function() i=i+1 return t[i] end) assert(f()==6 and i==4)',
+        1,
+    )
+    check(
+        "load-reader-5",
+        'local i=0 local f=load(function() i=i+1 if i==1 then return "return 7" end return "" end) assert(f()==7 and i==2)',
+        1,
+    )
+    check(
+        "load-reader-6",
+        'local f,msg=load(function() error("hhi") end) assert(not f and string.find(msg,"hhi"))',
+        1,
+    )
+    check("load-reader-7", 'assert(load("return _ENV", nil, nil, 123)() == 123)', 1)
+    check("load-reader-8", 'local e={foo=7} local f=load("return foo",nil,"t",e) assert(f()==7)', 1)
+    check(
+        "load-reader-9", 'local e={} local f=load("y=4",nil,nil,e) f() assert(e.y==4 and y==nil)', 1
+    )
+    check(
+        "load-reader-10",
+        'local f,e=load("return 3","test","b") assert(not f and string.find(e,"attempt to load a text chunk"))',
+        1,
+    )
+    check("load-reader-11", 'local f,e=load("return 3","test","bt") assert(f()==3)', 1)
+    check("load-reader-12", 'assert(load("-- a\\n return 3")()==3)', 1)
+    check("load-reader-13", 'assert(load("return 3--bla")()==3)', 1)
+    check("load-reader-14", 'assert(load("return 3-1--bla")()==2)', 1)
+    check("load-reader-15", 'assert(load("return 4",nil,"t")()==4)', 1)
+    check("load-reader-16", 'assert(load("return 3",nil,nil,nil)()==3)', 1)
+    check(
+        "load-reader-17",
+        'local f,e=load("return 3+",nil,nil,{}) assert(not f and type(e)=="string")',
+        1,
+    )
+    check("load-reader-18", 'assert(load("return _ENV",nil,nil,123)()==124)', 0, status=FAILED)
+    check("load-reader-19", 'local f=load("return 4",nil,"b") assert(f)', 0, status=FAILED)
+    check(
+        "load-reader-20",
+        'local f,e=load(function() return {} end) assert(not f and type(e)=="string")',
+        1,
+    )
+    check(
+        "load-reader-21",
+        'local a={} local f=load("return _ENV", nil, nil,a) collectgarbage() assert(f()==a)',
+        1,
+    )
+    check(
+        "load-reader-22",
+        'local function make(s) return load(s) end local a=make("return \'z\'") local b=make("return \'j\'") assert(a()=="z" and b()=="j")',
+        1,
+    )
+    check("load-reader-23", 'local f=load("local s=\'hi\' return s") assert(f()=="hi")', 1)
+    check(
+        "load-rest-1",
+        'local f=load("return ...") local a,b,c=f(3,nil,5) assert(a==3 and b==nil and c==5)',
+        1,
+    )
+    check(
+        "load-rest-2",
+        'local f=load("return {...}") local x=f(2,3) assert(x[1]==2 and x[2]==3 and x[3]==nil)',
+        1,
+    )
+    check("load-rest-3", 'local f=load("return ...") assert(select("#", f())==0)', 1)
+    check("load-rest-4", 'local f=load("return ...") assert(select("#", f(1,nil,nil))==3)', 1)
+    check(
+        "load-rest-5",
+        'local f=load("return 3") f(1,2,3) local function g(x) return x end assert(g()==nil)',
+        1,
+    )
+    check("load-rest-6", "assert(load(\"return 'abc'..'def'\")()==\"abcdef\")", 1)
+    check("load-rest-7", 'assert(load("return 1+2*3")()==7)', 1)
+    check("load-rest-8", 'assert(load("return ...")("hi")=="hi")', 1)
+    check(
+        "load-rest-9", "local f=load(\"return false and 'bad' or 'yes'\") assert(f()==\"yes\")", 1
+    )
+    check("load-rest-10", 'local f=load("return true or 99999") assert(f()==true)', 1)
+    check(
+        "load-rest-11",
+        'local f,e=load("*a = 123") assert(not f and string.find(e,"unexpected symbol"))',
+        1,
+    )
+    check(
+        "load-rest-12",
+        'local f,e=load("return 1 +") local g=load("return 3+7") assert(not f and g()==10)',
+        1,
+    )
+    check("load-rest-13", 'local f,e=load("return true --ok\\n") assert(f())', 1)
+    check("load-rest-14", 'local f,e=load("return 5 --unterminated") assert(f()==5)', 1)
+    check(
+        "load-rest-15", 'local f,e=load("return false --[[ hidden ]] or true") assert(f()==true)', 1
+    )
+    check("load-rest-16", 'local f=load("return ...") assert(f(1)==2)', 0, status=FAILED)
+    check("load-rest-17", "local f=load(\"return '\\\\u{400000000000000001}'\") assert(not f)", 1)
+    check("load-rest-18", 'local f,e=load("return 1; return 2") assert(not f)', 1)
+    check(
+        "load-rest-19", 'local f,e=load("return function(a,a) return a end") assert(f()(5,8)==8)', 1
+    )
+    check("load-rest-20", 'local f,e=load("local a = 1; return (a+2") assert(not f)', 1)
+    check("load-boundary-1", 'assert(math.type(tonumber("9223372036854775807"))=="integer")', 1)
+    check("load-boundary-2", 'assert(math.type(tonumber("9223372036854775808"))=="float")', 1)
+    check("load-boundary-3", 'assert(tonumber("9223372036854775808")==2.0^63)', 1)
+    check("load-boundary-4", 'assert(tonumber("9223372036854775809")==2.0^63)', 1)
+    check("load-boundary-5", 'assert(tonumber("9223372036854776832")==2.0^63)', 1)
+    check("load-boundary-6", 'assert(math.type(tonumber("-9223372036854775808"))=="integer")', 1)
+    check("load-boundary-7", 'assert(math.type(tonumber("-9223372036854775809"))=="float")', 1)
+    check(
+        "load-boundary-8", 'assert(tonumber("-9223372036854775809")==math.mininteger)', 1, fuel=8192
+    )
+    check("load-boundary-9", 'assert(tonumber("18446744073709551615")==2.0^64)', 1)
+    check("load-boundary-10", 'assert(tonumber("18446744073709551616")==2.0^64)', 1)
+    check("load-boundary-11", 'assert(tonumber("18446744073709551617")==2.0^64)', 1)
+    check("load-boundary-12", 'assert(tonumber("36893488147419103232")==2.0^65)', 1)
+    check("load-boundary-13", 'assert(tonumber("9223372036854775808x")==nil)', 1)
+    check("load-boundary-14", 'assert(tonumber("9223372036854775808  x")==nil)', 1)
+    check("load-boundary-15", 'assert(tonumber("  9223372036854775808  ")==2.0^63)', 1)
+    check(
+        "load-boundary-16",
+        'assert(tonumber("9223372036854775808")==math.mininteger)',
+        0,
+        status=FAILED,
+    )
+    check("load-boundary-17", 'assert(tonumber("18446744073709551616")==0)', 0, status=FAILED)
+    check(
+        "load-boundary-18",
+        'assert(math.mininteger==load("return " .. math.mininteger)())',
+        1,
+        fuel=8192,
+    )
+    check("load-if-1", 'assert(load("if true then return 42 else return 17 end")()==42)', 1)
+    check("load-if-2", 'assert(load("if false then return 42 else return 17 end")()==17)', 1)
+    check("load-if-3", 'assert(load("if false then return 42 end return 17")()==17)', 1)
+    check("load-if-4", 'assert(load("if 0 then return 42 end return 17")()==42)', 1)
+    check(
+        "load-if-5",
+        'assert(load("local a=2 if a==2 then a=4 else a=7 end return a")()==4)',
+        1,
+        fuel=8192,
+    )
+    check(
+        "load-if-6",
+        'assert(load("local a=2 if a~=2 then a=4 else a=7 end return a")()==7)',
+        1,
+        fuel=8192,
+    )
+    check(
+        "load-if-7",
+        'assert(load("if true then if false then return 0 else return 8 end else return 5 end")()==8)',
+        1,
+    )
+    check(
+        "load-if-8",
+        'assert(load("if false then if true then return 0 end else return 5 end")()==5)',
+        1,
+    )
+    check(
+        "load-if-9",
+        'local f=load("return function(a) if a then return 2 else return 5 end end")() assert(f(true)==2 and f(nil)==5)',
+        1,
+    )
+    check(
+        "load-if-10",
+        'local f=load("if true then return 1 else return (1 + ) end") assert(not f)',
+        1,
+    )
+    check(
+        "load-if-11",
+        'local f=load("if false then return (1 + ) else return 1 end") assert(not f)',
+        1,
+    )
+    check("load-if-12", 'local f=load("if true then return 3") assert(not f)', 1)
+    check(
+        "load-if-13",
+        "local a=load(\"if false then error('not taken') end return 4\") assert(a()==4)",
+        1,
+    )
+    check(
+        "load-if-14",
+        "local a=load(\"if true then error('taken') end return 4\") assert(not pcall(a))",
+        1,
+    )
+    check(
+        "load-if-15",
+        'local f=load("local a=9 if true then local a=4 end return a") assert(f()==9)',
+        1,
+    )
+    check(
+        "load-if-16",
+        'local f=load("if false then return 1 else return 3 end") assert(f()==1)',
+        0,
+        status=FAILED,
+    )
+    check(
+        "load-if-17", 'assert(load("if nil then return 1 end if true then return 4 end")()==4)', 1
+    )
+    check(
+        "load-if-18",
+        'local f=load("if true then local x=9 else return 3 end return 4") assert(f()==4)',
+        1,
+    )
+    check("load-env-1", 'local l=load load=false local f=l("return load") assert(f()==false)', 1)
+    check(
+        "load-env-2",
+        'local a,b=load,"text" local t={a,b} assert(t[1]("return 5")()==5 and type(a)=="function")',
+        1,
+    )
+    check("load-env-3", "local x=load(\"return load('return 5')()\") assert(x()==5)", 1, fuel=8192)
+    check(
+        "load-env-4",
+        'local x=load("local a=2 return function(b) return a+b end") local f=x() collectgarbage() assert(f(5)==7)',
+        1,
+    )
+    check(
+        "load-env-5",
+        'local f=load("return 1") local g=load("return -1") assert(f()~=g() and f()==1 and g()==-1)',
+        1,
+    )
+    check(
+        "load-env-6",
+        'local f=load("return \'abc\'") local g=load("return \'def\'") collectgarbage() assert(f()=="abc" and g()=="def")',
+        1,
+    )
+    check(
+        "load-env-7",
+        'local v={a=3} local f=load("a=a+5 return a",nil,"t",v) assert(f()==8 and f()==13 and v.a==13)',
+        1,
+        fuel=8192,
+    )
+    check("load-env-8", 'local v={a=3} local f=load("return a",nil,"t",v) v.a=7 assert(f()==7)', 1)
+    check(
+        "load-env-9", 'local f=load("local f=function()return 1 end return f()") assert(f()==1)', 1
+    )
+    check(
+        "load-env-10",
+        'local a=2 local f=load("return a+1",nil,"t",{a=3}) assert(f()==4 and a==2)',
+        1,
+    )
+    check("load-env-11", 'local ok,e=pcall(load,"return 2", nil, "b") assert(ok and e==nil)', 1)
+    check(
+        "load-env-12",
+        "local f=load(\"return 'abc'\") local g=load(\"return 'abc'\") assert(f~=g and f()==g())",
+        1,
+    )
+    check(
+        "load-env-13",
+        'local v={} local f=load("x=4",nil,"t",v) assert(v.x==nil and f() == nil and v.x==4)',
+        1,
+    )
+    check(
+        "load-env-14",
+        'local f=load("return 2") assert(getmetatable(f)==nil and type(f)=="function")',
+        1,
+    )
+    check(
+        "load-env-15",
+        'local f=load("local x=1 return x,3,nil") local a,b,c=f() assert(a==1 and b==3 and c==nil)',
+        1,
+    )
+    check("load-env-16", 'assert(not load("return \'unterminated"))', 1)
+    check("load-env-17", 'assert(not load("if false then return (1+) else return 9 end"))', 1)
+    check(
+        "load-loop-1",
+        'local f=load("local n=0 for j=1,5 do n=n+j end return n") assert(f()==15)',
+        1,
+        fuel=8192,
+    )
+    check(
+        "load-loop-2",
+        'local f=load("local sum=0 for j=7,1,-2 do sum=sum+j end return sum") assert(f()==16)',
+        1,
+        fuel=8192,
+    )
+    check(
+        "load-loop-3",
+        'local f=load("local i=0 while i<10 do i=i+1 end return i") assert(f()==10)',
+        1,
+        fuel=8192,
+    )
+    check(
+        "load-loop-4",
+        'local f=load("local i=0 repeat i=i+1 until i==12 return i") assert(f()==12)',
+        1,
+        fuel=8192,
+    )
+    check("load-loop-5", 'local f=load("local i=0 do local i=1 end return i") assert(f()==0)', 1)
+    check(
+        "load-loop-6",
+        'local f=load("local x=0 for i=1,4 do for j=1,3 do x=x+i*j end end return x") assert(f()==60)',
+        1,
+        fuel=8192,
+    )
+    check(
+        "load-loop-7",
+        'local f=load("local i=0 while true do i=i+1 if i==3 then break end end return i") assert(f()==3)',
+        1,
+        fuel=8192,
+    )
+    check(
+        "load-loop-8",
+        'local f=load("local s=0 for i,v in ipairs({1,3,7}) do s=s+v end return s") assert(f()==11)',
+        1,
+        fuel=8192,
+    )
+    check("load-loop-9", 'local f=load("repeat local x=9 until x==9 return x") assert(f()==nil)', 1)
+    check("load-loop-10", 'assert(not load("for i=1,5 do return x"))', 1)
+    check("load-loop-11", 'assert(not load("for = 1,4 do return y end"))', 1)
+    check("load-loop-12", 'assert(not load("do return true"))', 1)
+    check("load-loop-13", 'assert(not load("repeat return false"))', 1)
+    check("load-loop-14", 'assert(not load("while true do break"))', 1)
+    check("load-loop-15", 'assert(not load("return function() do x=1 end"))', 1)
+    check("load-loop-16", 'assert(not load("if false then for i=1,4 do return (1+) end end"))', 1)
+    check("load-loop-17", 'assert(not load("repeat return 1 until"))', 1)
+    check(
+        "load-loop-18",
+        'local f=load("local i=0 for j=2,4 do i=i+j end return i") assert(f()==10)',
+        0,
+        status=FAILED,
+        fuel=8192,
+    )
+    check(
+        "load-loop-19",
+        'local f=load("local s=0 for i=1,... do s=s+1 end return s") assert(f(4)==4 and f(0)==0)',
+        1,
+        fuel=8192,
+    )
+    check(
+        "load-loop-20",
+        "local f=load(\"local x={...} for i=1,select('#',...) do assert(x[i]==select(i,...)) end return true\") assert(f(1,2,nil))",
+        4,
+        fuel=8192,
+    )
+    check("load-long-1", 'assert(load("return [[hello]]")()=="hello")', 1)
+    check("load-long-2", 'assert(load("return [==[hello]==]")()=="hello")', 1)
+    check("load-long-3", 'assert(load("return [==[he]=]llo]==]")()=="he]=]llo")', 1)
+    check("load-long-4", 'assert(load("return [==[]===]]==]")()=="]===]")', 1)
+    check("load-long-5", 'assert(load("return [=[]=]")()=="")', 1)
+    check("load-long-6", 'assert(load("return [=[\\nhello]=]")()=="hello")', 1)
+    check("load-long-7", 'assert(load("return [=[\\n\\rhello]=]")()=="hello")', 1)
+    check(
+        "load-long-8",
+        'assert(load("return [[\\r\\nhello\\n\\rWorld]]")()=="hello\\nWorld")',
+        1,
+        fuel=8192,
+    )
+    check("load-long-9", 'assert(load("return [[x\\n\\ny\\r\\rz]]")()=="x\\n\\ny\\n\\nz")', 1)
+    check("load-long-10", 'assert(load("return [[\\rabc\\n]]")()=="abc\\n")', 1)
+    check("load-long-11", 'assert(load("return [[a\\0\\0b]]")()=="a\\0\\0b")', 1)
+    check("load-long-12", 'assert(load("return [[\\\\u{31}]]")()=="\\\\u{31}")', 1)
+    check("load-long-13", 'assert(load("return [[abc]] .. [=[DEF]=]")()=="abcDEF")', 1)
+    check("load-long-14", 'assert(not load("return [[abc]"))', 1)
+    check("load-long-15", 'assert(not load("return [=[abc]]"))', 1)
+    check("load-long-16", 'assert(not load("return [====a"))', 1)
+    check("load-long-17", 'assert(not load("return [="))', 1)
+    check("load-long-18", "assert(load(\"--[==[return 'one']==]\\nreturn 'two'\")()==\"two\")", 1)
+    check("load-long-19", 'assert(load("--[[ignored]] return 6")()==6)', 1)
+    check("load-long-20", 'assert(load("--[==not a long comment\\nreturn 6")()==6)', 1)
+    check("load-long-21", 'assert(load("--[=[--]]\\n]=] return 12")()==12)', 1)
+    check("load-long-22", 'assert(not load("--[=[ a \\n ]]"))', 1)
+    check(
+        "load-long-23",
+        "assert(load(\"local x={'one', 'two'} return x[2]\")()==\"two\")",
+        1,
+        fuel=8192,
+    )
+    check("load-long-24", 'assert(load("return [====[\\n]=]]=]====]")()=="]=]]=")', 1)
+    check(
+        "load-long-25", 'assert(load("return [====[\\n]=]]=]====]")()=="wrong")', 0, status=FAILED
+    )
+    check("load-long-26", 'assert(load("return [[ hello ]]")()=="hello")', 0, status=FAILED)
+    check("select-text-1", "assert(select(string.char(35),1,2,nil)==3)", 1)
+    check("select-text-2", 'assert(select("#suffix",1,nil)==2)', 1)
+    check("select-text-3", 'assert(select("#"..tostring(7),nil,nil,nil)==3)', 1)
+    check("select-text-4", 'assert(select("2",1,2,3)==2)', 1)
+    check("select-text-5", 'assert(select("-1",1,2,3)==3)', 1)
+    check("select-text-6", 'assert(select("3",1,2,3)==3)', 1)
+    check("select-text-7", 'assert(not pcall(select,"abc",2,4,5))', 1)
+    check("select-text-8", 'assert(not pcall(select,"",1))', 1)
+    check("select-text-9", 'assert(not pcall(select,"0",1,2))', 1)
+    check("select-text-10", "assert(not pcall(select,{},1))", 1)
+    check(
+        "select-text-11",
+        "local function f(...) return select(\"#\"..'items', ...) end assert(f(1,nil,2)==3)",
+        1,
+    )
+    check(
+        "select-text-12", 'local function f(...) return select("2", ...) end assert(f(1,2,3)==2)', 1
+    )
+    check(
+        "select-text-13",
+        "local function f(...) return select(string.char(35),...) end assert(f(nil,nil,nil,nil,nil,nil,nil,nil)==8)",
+        1,
+        fuel=8192,
+    )
+    check("select-text-14", "assert(select(\"#\"..'x',1,2)==3)", 0, status=FAILED)
+    check("select-text-15", 'local a,b,c=select("2",0,1,nil,2) assert(a==1 and b==nil and c==2)', 1)
+    check("select-text-16", "local f=load(\"return select('#', ...)\") assert(f(1,2,nil)==3)", 1)
+    check(
+        "select-text-18",
+        "local function f(...t) t.n=10000 return ... end assert(select('#'..'items',f())==10000)",
+        1,
+    )
+    check(
+        "select-text-19",
+        "local function f(...t) t.n=10000 return ... end assert(select('#'..'items',f())==9999)",
+        0,
+        status=FAILED,
+    )
+
+    check(
+        "unpack-sparse-1",
+        "local b=select('#'..'items', table.unpack({n=10000},1,10000)) assert(b==10000)",
+        1,
+        fuel=8192,
+    )
+    check(
+        "unpack-sparse-2",
+        "local t={[1]=11,[5000]=22,[10000]=33} local function f(...v) assert(v.n==10000 and v[1]==11 and v[5000]==22 and v[10000]==33 and v[2]==nil) end f(table.unpack(t,1,10000))",
+        1,
+        fuel=8192,
+    )
+    check(
+        "unpack-sparse-3",
+        "local t={[4000]=1,[7000]=2,[13000]=4} t[4000]=3 local u=table.pack(table.unpack(t,1,10000)) assert(u.n==10000 and u[4000]==3 and u[7000]==2 and u[13000]==nil)",
+        1,
+        fuel=8192,
+    )
+    check(
+        "unpack-sparse-4",
+        "local t={[1]=1,[5000]=2} local function f(...v) t[1]=7 t[5000]=9 assert(v[1]==1 and v[5000]==2) end f(table.unpack(t,1,5000))",
+        1,
+        fuel=8192,
+    )
+    check(
+        "unpack-sparse-5",
+        "local t={[5000]=1} t[5000]=nil local u=table.pack(table.unpack(t,1,5000)) assert(u.n==5000 and u[5000]==nil)",
+        1,
+        fuel=8192,
+    )
+    check("unpack-sparse-6", 'assert(select("#",table.unpack({},1,90000))==90000)', 1, fuel=8192)
+    check(
+        "unpack-sparse-7",
+        'assert(select("#",table.unpack({},1,90000))==89999)',
+        0,
+        status=FAILED,
+        fuel=8192,
+    )
+    check(
+        "unpack-sparse-9", 'assert(select("#",table.unpack({},1,12000))==12001)', 0, status=FAILED
+    )
+    check(
+        "load-global-1",
+        'local ok=pcall(load("local _ENV={Q=false} global Q=3")) assert(not ok and Q==nil)',
+        1,
+    )
+    check(
+        "load-global-2",
+        'local e={A=false} local ok=pcall(load("global A=5",nil,"t",e)) assert(not ok and e.A==false and A==nil)',
+        1,
+    )
+    check(
+        "load-global-3",
+        'local e={v=27} local f=load("global v return v",nil,"t",e) assert(f()==27)',
+        1,
+    )
+    check(
+        "load-global-4",
+        'local e={v=false} local f=load("global v v=2 return v",nil,"t",e) assert(f()==2 and e.v==2)',
+        1,
+    )
+    check(
+        "load-global-5",
+        'local e={} local f=load("global A=5 return A",nil,"t",e) assert(f()==5 and e.A==5 and A==nil)',
+        1,
+    )
+    check(
+        "load-global-6",
+        'local e={} local f=load("global A=5 return A",nil,"t",e) f() local b,msg=pcall(f) assert(not b and string.find(msg,"global \'A\' already defined"))',
+        1,
+        fuel=8192,
+    )
+    check("load-global-7", "local a=3 global a=7 assert(a==7)", 1)
+    check(
+        "load-global-8",
+        'local a=30 local f=load("global a=1 return a") assert(f()==1 and a==30)',
+        1,
+    )
+    check(
+        "load-global-9",
+        'local e={z=7} local f=load("global z return function() return z end",nil,"t",e) local g=f() e.z=8 assert(g()==8)',
+        1,
+    )
+    check("load-global-10", 'local f=load("local _ENV={v=5} global v return v") assert(f()==5)', 1)
+    check(
+        "load-global-11",
+        'local f=load("local _ENV={a=3} do local _ENV={a=5} global a return a end") assert(f()==5)',
+        1,
+        fuel=8192,
+    )
+    check(
+        "load-global-12",
+        'local f=load("global a=2") f() local ok=pcall(f) assert(ok)',
+        0,
+        status=FAILED,
+    )
+    check(
+        "load-global-13",
+        'local e={} local f=load("global a=3",nil,"t",e) f() assert(a==3)',
+        0,
+        status=FAILED,
+    )
+    check(
+        "load-global-14",
+        'local f=load("local _ENV={a=false} global a=5 return a") local ok,msg=pcall(f) assert(not ok and string.find(msg,"already defined"))',
+        1,
+        fuel=8192,
     )
 
     # The unmodified cases are deliberately independent of the file driver.

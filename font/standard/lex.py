@@ -9,17 +9,20 @@ from ot import seq
 
 CHARS = "".join(map(chr, range(32, 127))) + "\n\r\t\v\f" + "".join(map(chr, range(128, 256)))
 KEYS = ascii_letters + digits
-NAMES = bank("id", NAME_COUNT)
-FUN = bank("fn", 64)
+LOADED_LOOPS = {"for": 3, "while": 2, "repeat": 2}
+DYNAMIC = bank("chunkID", 10)
+NAMES = bank("id", NAME_COUNT) + DYNAMIC
+ENTRIES = bank("chunkEntry", 16)
+FUN = bank("fn", 70)
 END = bank("end", len(FUN))
 IF_COUNT = 32
-IF = bank("if", IF_COUNT + 8)
-REPEAT = bank("repeat", 12)
+IF = bank("if", IF_COUNT + 8 + 4)
+REPEAT = bank("repeat", 12 + LOADED_LOOPS["repeat"])
 UNTIL = bank("until", len(REPEAT))
 ELSE = bank("else", len(IF))
 FI = bank("fi", len(IF))
-WHILE = bank("while", 8)
-FOR = bank("for", 32)
+WHILE = bank("while", 8 + LOADED_LOOPS["while"])
+FOR = bank("for", 32 + LOADED_LOOPS["for"])
 LOOP = WHILE + FOR
 BODY = bank("do", len(LOOP))
 NEXT = bank("nextLoop", len(LOOP))
@@ -55,6 +58,7 @@ BUILTINS = [
     "Text",
     "Action",
     "tostring",
+    "load",
     "tonumber",
     "collectgarbage",
     "assert",
@@ -248,7 +252,7 @@ FIELDS += PROPERTIES
 # use ordinary string equality and the same byte reader as literals.
 IDENTIFIERS = ["key." + n for n in NAMES]
 ROOT_ACCESS = ["_G", "require", SPELL["require"], SPELL["package"]]
-SPELLINGS = ["spell." + n for n in IDENTIFIERS]
+SPELLINGS = ["spell." + n for n in IDENTIFIERS[: -len(DYNAMIC)]]
 LETTERS = [BYTES[ord(c)] for c in ascii_letters + "_" + digits] + ["close"]
 PRESERVED = ["spelling." + g for g in LETTERS]
 STYLES += ["brand", "inverse", "badge"]
@@ -345,6 +349,8 @@ TOKENS = [
     "divide",
     "eof",
     "bad",
+    "chunkValue",
+    "chunkString",
 ]
 # Quoted bytes, identifier comparison columns, and the VM's stored
 # values have disjoint lifetimes. Reuse their GIDs without changing
@@ -851,6 +857,10 @@ def lex(a):
     # Spelling cannot be observed without iteration or computed keys.
     # Discard the private copies in that case, before the two cursor walks.
     dynamic = [
+        "load",
+        SPELL["load"],
+        "_ENV",
+        "_G",
         "require",
         SPELL["require"],
         "global",
@@ -1003,13 +1013,13 @@ def lex(a):
     )
     a.join({("function", n, "lp"): "namedFunction" + n for n in names}, visible=TOKENS)
     change({"namedFunction" + n: [n, "eq", "function", "lp"] for n in names})
-    number(a, "function", FUN)
+    number(a, "function", FUN[:-6])
     # An elseif is a nested if in the previous else scope. Delay its
     # extra closing end until the original inner arm has been paired.
     number(a, "if", IF[:IF_COUNT])
-    number(a, "elseif", IF[IF_COUNT:])
+    number(a, "elseif", IF[IF_COUNT:-4])
     change({i: ["else", i] for i in IF[IF_COUNT:]})
-    number(a, "repeat", REPEAT)
+    number(a, "repeat", REPEAT[: -LOADED_LOOPS["repeat"]])
     fixed = bank("repeatHead", len(REPEAT))
     fix_repeat = a.change(rename(REPEAT, fixed))
     a.context(
@@ -1018,8 +1028,8 @@ def lex(a):
         repeat=len(REPEAT),
     )
     change(rename(fixed, REPEAT))
-    number(a, "while", WHILE)
-    number(a, "for", FOR)
+    number(a, "while", WHILE[: -LOADED_LOOPS["while"]])
+    number(a, "for", FOR[: -LOADED_LOOPS["for"]])
     # Resolve functions and both kinds of conditional in the same pass.
     # Resolved delimiters disappear from the next pass's projection.
     paired = bank("paired", len(FUN) + len(IF))
@@ -1102,7 +1112,7 @@ def lex(a):
         | {"pairedThen": "then"}
         | dict.fromkeys(IF, "if")
     )
-    resolve(a, NAMES, TOKENS, once, change, sub)
+    resolve(a, NAMES[:NAME_COUNT], TOKENS, once, change, sub)
     change(rename(TOKENS, SOURCE) | {"boot": ["init", PC]})
 
 

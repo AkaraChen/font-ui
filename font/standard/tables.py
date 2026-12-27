@@ -44,12 +44,10 @@ def assignment_continuations(m, argc, look, register, promote):
     r(["stmt", "remainingSaved", VAL, argc[0]], ["stmt"])
     r(["stmt", "remainingSaved"], ["resumeSaved", 2])
     r(["raise", VAL, "remainingSaved", VAL], ["raise", 2, "remainingAssignments"])
-    for state, missing in [("beginEnvironment", []), ("resolveAlias", ["nil"])]:
-        k = len(missing)
-        move(
-            [state, *missing, "set", VAL, NAMES, "remainingSaved", VAL],
-            ["useEnvironment", 6 + k, "set", 3 + k, 4 + k, "remainingSaved", 6 + k],
-        )
+    move(
+        ["beginEnvironment", "set", VAL, NAMES, "remainingSaved", VAL],
+        ["useEnvironment", 6, "set", 3, 4, "remainingSaved", 6],
+    )
     r(["stmt", "remainingAssignments", argc[0]], ["stmt"])
     r(["stmt", "remainingAssignments"], ["assignNext"])
     r(["raise", VAL, "remainingAssignments", argc[0]], ["raise", 2])
@@ -79,7 +77,7 @@ def tables(m, look, take, register, get_target, target, promote, argc):
     look(["fieldStart", FIELDS[:-1]], ["fieldEq", 2], [take])
     look(["fieldStart", NAMES], ["maybeKey", 2], [take])
     r(["maybeKey", "eq", NAMES], ["expr", "field", 3], [take])
-    r(["maybeKey", TOKENS, NAMES], ["load", 3, "field", "child"])
+    r(["maybeKey", TOKENS, NAMES], ["readBinding", 3, "field", "child"])
     r(["fieldStart", "ls"], ["expr", "explicitKey"], [take])
     look(["post", "rs", VAL, "explicitKey"], ["fieldEq", 3], [take])
     r(["fieldEq", "eq", keys], ["expr", "field", 3], [take])
@@ -95,7 +93,7 @@ def tables(m, look, take, register, get_target, target, promote, argc):
     r(["fieldEnd", "rb", PTR], ["fields", 3])
 
     # Finish call and index suffixes before reducing unary operators.
-    r(["assign", ["ls", "dot"], NAMES], ["load", 3, "lvalue"])
+    r(["assign", ["ls", "dot"], NAMES], ["readBinding", 3, "lvalue"])
     r(["post", ["ls", "dot"], PTR, ["nestedTarget", "ignore"]], ["post", 2, 3, "lvalue"])
     # Ordinary accesses can stay on the raw path until a metatable
     # actually exists. Only the font inspects this per-state flag.
@@ -126,18 +124,18 @@ def tables(m, look, take, register, get_target, target, promote, argc):
     look(["targetName", NAMES, argc[1:-1]], ["targetSuffix", 2, 3], [take])
     r(
         ["targetSuffix", ["ls", "dot", "lp", "lb", "colon", *STRING], NAMES, argc[1:-1]],
-        ["load", 3, "lvalue", 4],
+        ["readBinding", 3, "lvalue", 4],
     )
     for n in range(1, len(argc) - 1):
         r(
             ["targetSuffix", "eq", "_ENV", argc[n]],
-            ["load", "_ENV", "saveLast", argc[n + 1]],
+            ["readBinding", "_ENV", "saveLast", argc[n + 1]],
             [take],
         )
         if n < len(argc) - 2:
             r(
                 ["targetSuffix", "comma", "_ENV", argc[n]],
-                ["load", "_ENV", "saveMore", argc[n + 1]],
+                ["readBinding", "_ENV", "saveMore", argc[n + 1]],
                 [take],
             )
         for state, fields, label in [
@@ -229,6 +227,15 @@ def tables(m, look, take, register, get_target, target, promote, argc):
     strings = list(KEY_STRINGS.values())
     for name in strings:
         r(["compare", name, name], ["sameValue"])
+    from lex import DYNAMIC
+
+    dynamic_keys = [KEY_STRINGS[n] for n in DYNAMIC]
+    static_keys = [k for k in strings if k not in dynamic_keys]
+    other_names = [k for k in names if k not in DYNAMIC]
+    r(["compare", DYNAMIC, other_names], ["strings", (2, KEY_STRINGS), (3, KEY_STRINGS)])
+    r(["compare", other_names, DYNAMIC], ["strings", (2, KEY_STRINGS), (3, KEY_STRINGS)])
+    r(["compare", dynamic_keys, static_keys], ["strings", 2, 3])
+    r(["compare", static_keys, dynamic_keys], ["strings", 2, 3])
     r(["compare", strings, strings], ["different"])
     r(["compare", names, [*STRING, *PTR]], ["compare", (2, KEY_STRINGS), 3])
     r(["compare", [*STRING, *PTR], names], ["compare", 2, (3, KEY_STRINGS)])

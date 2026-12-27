@@ -14,7 +14,14 @@ def logic(m, look, take, skip, remove):
         r(["post", op, evaluate], ["expr", "logicalValue"], [take])
         look(["post", op, jump], ["skipAtom", op, 3], [take])
     look(["skipAtom", ["not", "sub", "length", "bitXor"]], ["skipAtom"], [take])
-    look(["skipAtom", [*STRING, *CONSTANTS, *SIGNED, *NAMES, *BUILTINS]], ["skipMore"], [take])
+    look(
+        [
+            "skipAtom",
+            ["chunkValue", "chunkString", *STRING, *CONSTANTS, *SIGNED, *NAMES, *BUILTINS],
+        ],
+        ["skipMore"],
+        [take],
+    )
     for f, jump in zip(FUN, skip):
         look(["skipAtom", f], ["skipMore"], [remove, jump])
     look(["skipMore", "decimalPart"], ["skipAtom"], [take])

@@ -72,9 +72,9 @@ DEPENDENCIES = {
 ANCHORS = (b"assert", b"check", b"load", b"pcall", b"error(", b"test(")
 
 
-def probe(key, data):
+def probe(key, data, features=None):
     try:
-        record = shape(data, lua_bytes=len(data))
+        record = shape(data, features=features, lua_bytes=len(data))
     except MemoryError:
         return {"input_sha256": sha(data), "font_sha256": sha(FONT), "status": "budget-or-memory"}
     glyphs = record.pop("glyphs")
@@ -84,6 +84,55 @@ def probe(key, data):
         path.write_bytes(gzip.compress(json.dumps(glyphs).encode(), mtime=0))
         record["glyphs"] = str(path.relative_to(ROOT))
     return record
+
+
+def trace_features(rounds):
+    """Select a finite number of the same GSUB interpreter lookups."""
+    assert 0 <= rounds < 256
+    return {
+        "calt": False,
+        "TRCE": True,
+        **{f"RUN{bit}": True for bit in range(8) if rounds & (1 << bit)},
+    }
+
+
+def checkpoints(name, data):
+    # A shaper that runs out of operations discards *all* the glyphs.
+    # Run a bounded search for a smaller trace on exactly the same bytes,
+    # independent of the program and its results. Do not count the trace
+    # as a return, a syntax verdict or coverage for the full input.
+    attempts = []
+    low, high = 0, 64
+    for _ in range(4):
+        rounds = (low + high) // 2
+        features = trace_features(rounds)
+        row = probe(f"{name}.{rounds}", data, features)
+        attempts.append({"rounds": rounds, "features": features, **row})
+        if "glyphs" in row:
+            low = rounds
+        else:
+            high = rounds
+    return attempts
+
+
+def verify_trace():
+    # Calibrate with a counter independent of the official examples.
+    # Its first round must still be in the loop. A sufficiently long
+    # trace must agree with the default feature, including every glyph.
+    from standard import wire
+
+    program = b"local a=0 for i=1,20 do a=a+i end assert(a==210)"
+    data = wire(program, None, 8192)
+    ref = shape(data, lua_bytes=len(program))
+    assert ref["status"] == "chunk-returned" and ref["assertions_passed"] == 1
+    for rounds in (0, 1, 15, 128):
+        record = shape(data, features=trace_features(rounds), lua_bytes=len(program))
+        if rounds < 2:
+            assert record["status"] == "incomplete" and not record["assertions_passed"]
+            assert record["syntax"] == ("syntax.valid" if rounds else "unknown")
+        else:
+            assert record["glyphs"] == ref["glyphs"]
+        dump(f"inventory/trace-{rounds}.json", record)
 
 
 def audit(file):
@@ -137,6 +186,7 @@ def audit(file):
         "bytes": len(data),
         "lines": len(lines),
         "whole": whole,
+        "checkpoints": checkpoints(file.name, data) if outcome == "budget-or-memory" else [],
         "review_by_line": Counter(row["review"] for row in observations),
         "line_probes": Counter(
             row["isolated_probe"]["status"] for row in observations if "isolated_probe" in row
@@ -161,6 +211,7 @@ def inventory(workers):
         }
     assert originals == {f.name: f.read_bytes() for f in files}
     (ROOT / "inventory").mkdir(parents=True, exist_ok=True)
+    verify_trace()
     with ProcessPoolExecutor(workers) as pool:
         results = sorted(pool.map(audit, files), key=lambda row: row["file"])
     summary = {
@@ -181,12 +232,37 @@ def inventory(workers):
     dump("inventory.json", {**summary, "records": results})
     # Before the streaming format reader, this whole file exhausted the
     # shaper at byte 2105, even though smaller isolated cases passed.
-    # Require progress past string.format without treating a subsequent
-    # stop (currently load) as a successful return.
-    control = next(r["whole"] for r in results if r["file"] == "constructs.lua")
+    # Dynamic load now executes the generated operator tests. If the
+    # default run exhausts HarfBuzz, still require actual glyph evidence
+    # of the same progress from an unpadded prefix of that computation.
+    audit_row = next(r for r in results if r["file"] == "constructs.lua")
+    control = audit_row["whole"]
+    if control["status"] == "budget-or-memory":
+        traces = [r for r in audit_row["checkpoints"] if "glyphs" in r]
+        assert traces, "no unpadded interpreter trace"
+        control = max(traces, key=lambda row: row["rounds"])
+        assert control["input_sha256"] == audit_row["whole"]["input_sha256"]
+        assert control["font_sha256"] == audit_row["whole"]["font_sha256"]
     assert control.get("syntax") == "syntax.valid", control.get("status")
     assert control["assertions_passed"] >= 25 and control["assertions_failed"] == 0
     assert control["next"][1] >= 2106, control["next"]
+    # Also require the normal feature to execute loaded code. Keep
+    # the padded run separate from the unchanged archive statistics.
+    from standard import wire
+
+    program = ALL.with_name("constructs.lua").read_bytes()
+    padded = shape(wire(program, None, 131072), lua_bytes=len(program))
+    dump(
+        "inventory/constructs-padded.json",
+        {
+            "source_sha256": sha(program),
+            "fuel": 131072,
+            **padded,
+        },
+    )
+    assert padded["syntax"] == "syntax.valid"
+    assert padded["assertions_passed"] >= 32 and padded["assertions_failed"] == 0
+    assert padded["next"][1] > 2106
     print(json.dumps(summary))
 
 

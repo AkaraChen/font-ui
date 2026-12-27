@@ -13,6 +13,7 @@ from lex import (
     CONSTANTS,
     ELSE,
     END,
+    ENTRIES,
     EVENT,
     FI,
     FIELDS,
@@ -142,6 +143,7 @@ DATA = [
     *VAL,
     *NAMES,
     *FUN,
+    *ENTRIES,
     *FIELDS,
     "metaSlot",
     "globalRef",
@@ -210,7 +212,7 @@ def runtime(m):
     def const(src, dest):
         return a.change(dict.fromkeys(src, dest))
 
-    # Example: r(["load", NAMES], ["find", 2]) keeps the matched
+    # Example: r(["readBinding", NAMES], ["find", 2]) keeps the matched
     # name. A tuple (2, map) would instead translate it to a new alphabet.
     # before/after are nested GSUB lookups invoked at H.
     # The source cursor points at the next token. A lookahead is copied
@@ -247,8 +249,9 @@ def runtime(m):
     remove = proj([(["H", PC], [(0, clear), (1, const([PC], []))])])
     push = proj(
         [
-            (["H", d, PC], [(0, clear), (2, a.change({PC: s})), (1, a.change({d: n}))])
+            (seq, [(0, clear), (ci, a.change({PC: s})), (di, a.change({d: n}))])
             for d, n, s in zip(DEPTH, DEPTH[1:], RET)
+            for seq, ci, di in [(["H", d, PC], 2, 1), (["H", PC, d], 1, 2)]
         ]
     )
     pop = proj(
@@ -301,6 +304,9 @@ def runtime(m):
     drop = proj([(["H", bus], [(1, const(bus, []))])])
     peek = at_cursor([(1, ch(SOURCE, tagged))], SOURCE)
     cached = rename(TOKENS, tagged)
+    # A cached token can sit on either side of the stack. Choose the
+    # orientation once, at the head. For loaded code the cached token
+    # itself is the first glyph and directly indexes the transfer rule.
     forward = a.context(
         [
             (["?"], [(0, k) for _, k in ops], [], [cached[v]])
@@ -309,7 +315,11 @@ def runtime(m):
         ],
         visible=["?", *tagged],
     )
-    fetch = proj([(["H", "?"], [(1, forward)])])
+    backward = a.context(
+        [([cached[v], "?"], ops) for v, ops in zip(values, transfers) if v in cached],
+        visible=["?", *tagged],
+    )
+    fetch = proj([(["H", "?"], [(1, forward)]), (["H", tagged], [(1, backward)])])
 
     advance_op = a.context(
         [
@@ -349,6 +359,11 @@ def runtime(m):
         }:
             return {v: "bus." + v for v in items}, [copy, drop]
         marks = [prefix + "." + v for v in items]
+        if prefix == "chunkByte":
+            # The input cmap glyphs are consumed before the VM starts.
+            # Reuse their GIDs for the private load() byte stream only.
+            marks = [a.cmap.get(i, g) if i < 256 else g for i, g in enumerate(marks)]
+            assert items == [*BYTES, "close"] and len(set(marks)) == len(marks)
         m.hide(marks)
         send = a.change(rename(marks, ["bus." + v for v in items]))
         read = proj(
@@ -758,6 +773,10 @@ def runtime(m):
         "foldText",
         "moreChars",
         "charLink",
+        "chunkPair",
+        "buildName",
+        "withEnv",
+        "readerConcat",
         "partAdded",
         "lowerTriple",
         "upperTriple",
@@ -825,6 +844,7 @@ def runtime(m):
     r(["statement", ["lp", "statementParen"]], ["expr", "group", "ignore"], [take])
     r(["statement", "semi"], ["stmt"], [take])
     # Non-UI chunks can reach EOF without producing a display list.
+    r(["statement", "eof", "got"], ["exitList", COUNT[0], "got"])
     r(["statement", "eof", "main"], ["chunk.done"])
     r(["statement", IF], ["expr", "test", 2], [take])
     # File chunks may declare a default policy and explicit writable
@@ -861,7 +881,7 @@ def runtime(m):
             "globalRef",
             2,
             "globalAlias",
-            "load",
+            "readBinding",
             2,
             "initializeGlobal",
             2,
@@ -928,8 +948,8 @@ def runtime(m):
     r(["builtinCall", ["lp", "lb"], BUILTINS], ["got", 3, "ignore"])
     r(["ignore", VAL], ["stmt"])
     look(["statement", NAMES], ["assign", 2], [take])
-    r(["assign", "colon", NAMES], ["load", 3, "ignore"])
-    r(["assign", ["lp", "lb", *STRING], NAMES], ["load", 3, "ignore"])
+    r(["assign", "colon", NAMES], ["readBinding", 3, "ignore"])
+    r(["assign", ["lp", "lb", "chunkString", *STRING], NAMES], ["readBinding", 3, "ignore"])
     r(["assign", "eq", NAMES], ["expr", "set", 3], [take])
     r(["statement", "return"], ["expr", "ret"], [take])
     r(["statement", END], ["exitList", COUNT[0]])
@@ -938,7 +958,7 @@ def runtime(m):
     # after peeking it, except when installing a new head.
     r(["binding", ENV, VAL, NAMES], ["new", 2, 3, 4, "bind"])
     r(["bind", PTR], [(2, env)])
-    for mode in ["load", "set"]:
+    for mode in ["readBinding", "set"]:
         r([mode], ["envRead", "?", mode], after=getenv)
     r(["envRead", ENV], [(2, env), "find", 2])
     r(["find", PTR], ["read", 2, "found", 2])
@@ -969,11 +989,11 @@ def runtime(m):
     from lex import LIBRARIES
 
     defaults = [*builtin, *(SPELL[s] for s in LIBRARIES)]
-    r(["find", "nil", "load", defaults], ["checkGlobal", "?", 4], after=get_globals)
+    r(["find", "nil", "readBinding", defaults], ["checkGlobal", "?", 4], after=get_globals)
     r(["checkGlobal", "?", defaults], ["defaultValue", 3])
     r(["checkGlobal", PTR, defaults], ["globals", 2, "globalRead", 3])
     r(["seekEntry", "nil", defaults, "globalLoaded"], ["defaultValue", 3])
-    r(["find", "nil", "load", "_ENV"], ["globals", "?"], after=get_globals)
+    r(["find", "nil", "readBinding", "_ENV"], ["globals", "?"], after=get_globals)
     r(["globals", "?"], ["new", "luaVersion", "_VERSION", "nil", "globalList"])
     r(["globalList", PTR], ["new", "table", 2, NUM[0], "globals"])
     r(
@@ -988,13 +1008,12 @@ def runtime(m):
         after=read_address,
     )
     r(["globals", PTR], [(2, global_pointer), "got", 2])
-    r(["find", "nil", "load", NAMES], ["globals", "?", "globalRead", 4], after=get_globals)
+    r(["find", "nil", "readBinding", NAMES], ["globals", "?", "globalRead", 4], after=get_globals)
     r(["find", "nil", "set", VAL, NAMES], ["globals", "?", "globalWrite", 4, 5], after=get_globals)
 
     # Resolve a free name in two steps. The first walk must still see
     # locals *outside* a shadowing _ENV. Only a miss or an explicit
     # global declaration starts the walk to the nearest _ENV upvalue.
-    m.hide("hasEnvironment")
     # Install the base table in a single substitution before the first
     # allocation. All fields are ordinary records, including the circular
     # _G link. Programs that cannot observe this table retain the lazy path.
@@ -1008,7 +1027,7 @@ def runtime(m):
     reserve = proj([(["H", free[0]], [(1, a.change({free[0]: free[len(fields) + 1]}))])])
     r(
         ["startEnvironment"],
-        [*initial, "hasEnvironment", *global_pointer[PTR[0]], "let", PTR[0], "_ENV"],
+        [*initial, *global_pointer[PTR[0]], "let", PTR[0], "_ENV"],
         before=[reserve],
     )
     r(["startGlobals"], [*initial, *global_pointer[PTR[0]], "stmt"], before=[reserve])
@@ -1031,24 +1050,40 @@ def runtime(m):
     r(["got", PTR, "matchedLibrary", ENV, DATA], ["sameValue", "matched", 2, 4, 5])
     r(["pairCell", "libraryField", libraries, ENV], ["library", 3, "nextLibrary", 3, 4])
     r(["got", PTR, "nextLibrary", libraries, ENV], ["pairCell", 2, 4, 5])
-    explicit = proj([(["H", "hasEnvironment", "find"], [(2, a.change({"find": "resolveAlias"}))])])
-    r(["resolveAlias", "nil"], ["envRead", "?", "lookupEnvironment"], after=getenv)
+    # Explicit globals in loaded code may have an _ENV even if the
+    # caller has none. Search the lexical chain at the point of use,
+    # falling back to the root only when the chain has ended.
+    r(["find", "nil", "lookupEnvironment"], ["find", "nil"])
     r(["found", ENV, VAL, "_ENV", PTR, "lookupEnvironment"], ["useEnvironment", 3])
     for n in NAMES:
-        r(["found", ENV, VAL, n, PTR, "load", n], ["got", 3])
+        r(["found", ENV, VAL, n, PTR, "readBinding", n], ["got", 3])
         r(["found", ENV, VAL, n, PTR, "set", VAL, n], ["update", 2, 5, 7, 8])
-        r(["found", ENV, "globalRef", n, PTR, "load", n], ["globalAlias", "load", 7])
+        r(["found", ENV, "globalRef", n, PTR, "readBinding", n], ["globalAlias", "readBinding", 7])
         r(["found", ENV, "globalRef", n, PTR, "set", VAL, n], ["globalAlias", "set", 7, 8])
     # Keep every binding probe local to the stack. Invoking a projection
     # here would route every ordinary variable lookup through the head
     # and scan intervening heap records even when _ENV is never used.
     r(["found", "nil", VAL, "_ENV", PTR], ["beginEnvironment"])
     r(["found", ENV, [*VAL, "globalRef"], NAMES, PTR], ["find", 2])
+    # Only a lexical _ENV can redirect an explicit global. Probe for
+    # stored names first, including bindings created by load. An unrelated
+    # binding just costs a walk, which still checks the exact parent chain.
+    environment = a.change({"find": "resolveAlias"})
+    probe = a.context(
+        [
+            (["find"], [(0, environment)], [store["_ENV"]], []),
+            (["find"], [(0, environment)], [], [store["_ENV"]]),
+        ],
+        visible=["find", store["_ENV"]],
+    )
+    explicit = proj([(["H", "find"], [(1, probe)])])
     r(["globalAlias"], ["find", "nil"], after=[explicit])
+    r(["resolveAlias", "nil"], ["beginEnvironment"])
     r(["beginEnvironment"], ["envRead", "?", "lookupEnvironment"], after=getenv)
     # The original table owns the lazy built-ins. An alias of it must
     # observe the same defaults, even after the chunk replaces _ENV.
     r(["useEnvironment", PTR], ["initialTable", "?", 2], after=get_globals)
+    r(["initialTable", "?", PTR], ["environmentType", 3])
     r(["initialTable", PTR, PTR], [(2, global_pointer), "compare", 2, 3, "isInitial", 3])
     r(["sameValue", "isInitial", PTR], ["find", "nil"])
     r(["different", "isInitial", PTR], ["environmentType", 3])
@@ -1057,7 +1092,7 @@ def runtime(m):
     from machine import reorder
 
     move = reorder(m, *register("target", DATA), promote)
-    move(["got", "kind.table", "environmentValue", PTR, "load", NAMES], ["metaRead", 6, 4])
+    move(["got", "kind.table", "environmentValue", PTR, "readBinding", NAMES], ["metaRead", 6, 4])
     move(
         ["got", "kind.table", "environmentValue", PTR, "set", VAL, NAMES],
         ["metaWrite", 6, 7, 4, "stmt"],
@@ -1078,7 +1113,10 @@ def runtime(m):
         ],
         after=fetch_value,
     )
-    for mode, op, tail in [("load", "__index", [NAMES]), ("set", "__newindex", [VAL, NAMES])]:
+    for mode, op, tail in [
+        ("readBinding", "__index", [NAMES]),
+        ("set", "__newindex", [VAL, NAMES]),
+    ]:
         r(
             ["got", "nil", "scalarEnvironment", list(scalar.values()), VAL, mode, *tail],
             ["raise", 4],
@@ -1089,7 +1127,15 @@ def runtime(m):
         )
         r(["got", "nil", "scalarHandler", list(scalar.values()), VAL, mode, *tail], ["raise", 4])
     move(
-        ["got", [*PTR, *BUILTINS], "scalarHandler", list(scalar.values()), VAL, "load", NAMES],
+        [
+            "got",
+            [*PTR, *BUILTINS],
+            "scalarHandler",
+            list(scalar.values()),
+            VAL,
+            "readBinding",
+            NAMES,
+        ],
         ["got", 2, "getHook", 7, 5],
     )
     move(
@@ -1104,13 +1150,16 @@ def runtime(m):
     )
 
     # Expression parsing. Only completed operands enter the operator stack.
+    from loading import loader
+
+    loader(m, register, promote, take, push, pop, remove, getenv, registry, copy, drop)
     look(["expr"], ["atom"])
     r(["atom", [*STRING, *INTEGERS, *BUILTINS, *CONSTANTS]], ["got", 2], [take])
     r(
         ["atom", [*END, *ELSE, *FI, *UNTIL, *NEXT, "endDo", "semi", "eof"], "ret"],
         ["exitList", COUNT[0]],
     )
-    r(["atom", NAMES], ["load", 2], [take])
+    r(["atom", NAMES], ["readBinding", 2], [take])
     r(["atom", "lb"], ["fields", "nil", "table", NUM[0]], [take])
     r(["atom", "lp"], ["expr", "group"], [take])
     for f, j in zip(FUN, skip):
@@ -1385,6 +1434,7 @@ def runtime(m):
     r(["unwind", VAL, "got"], ["discard", "?", 2, "got"], after=[remove, pop, *getenv])
     r(["discard", ENV, VAL], ["restore", "?", 3], after=getcaller)
     r(["restore", ENV, VAL, "got"], [(2, env), "got", 3])
+    r(["returnTo", "eof", VAL, "got"], ["discard", "?", 3, "got"], after=[remove, pop, *getenv])
     r(["returnTo", "eof", VAL, "main"], ["unwind", 3, "main"])
     # A heap reference can be a string, a number, a table or even a
     # callable object. Invoke it only when the input includes the event

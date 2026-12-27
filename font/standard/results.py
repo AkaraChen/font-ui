@@ -338,14 +338,19 @@ def unpack(m, register, promote):
     r(["got", SIGNED, "rangeWidth", *frame], ["raise", "excessResults"])
     r(["got", PTR, "rangeWidth"], ["expandBits", 2, "rangeWide"])
     # Reject ranges which cannot fit even on an empty default Lua stack.
-    # Retain an explicit capacity gap below that limit.
+    # Snapshot ordinary sequences, including implicit nils. A table
+    # with a metatable must preserve the order of its __index calls.
     limit = 1_000_000 - 1
     for i in reversed(range(11)):
         v = (limit >> (i * 6)) & 63
         if v:
             high = [D[(limit >> (j * 6)) & 63] for j in range(i + 1, 11)]
-            r(["bits", *[D] * i, D[:v], *high, "rangeWide"], ["unsupported.unpackWidth"])
+            r(["bits", *[D] * i, D[:v], *high, "rangeWide"], ["largeRange"])
     r(["bits", *[D] * 11, "rangeWide", *frame], ["raise", "excessResults"])
+    move(["largeRange", PTR, U[1], PTR], ["indexed", "metaSlot", 4, "rangeMeta", 2, 4])
+    r(["got", "nil", "rangeMeta", PTR, PTR], ["snapshot", 4, 5])
+    r(["got", VAL, "rangeMeta"], ["unsupported.unpackWidth"])
+    r(["largeRange", *frame], ["unsupported.unpackWidth"])
     move(["readRange", num, num, PTR], ["metaRead", 3, 4, "unpacking", 2, 3, 4])
     move(["readRange", *frame], ["basicIndex", 3, 4, "unpacking", 2, 3, 4])
     move(["got", VAL, "unpacking", *frame], ["compare", 4, 5, "moreResults", 2, 4, 5, 6])
@@ -457,7 +462,7 @@ def variadic(m, look, take, args, getarg, getenv, copy):
     r(["restHead", PTR, nums], ["new", "table", 2, 3, "restTable"])
     r(["restTable", PTR, hidden], ["let", 2, hidden])
     r(["restTable", PTR, NAMES], ["binding", "?", 2, hidden, "let", 2, 3], after=getenv)
-    r(["atom", "varargs"], ["load", hidden, "expandArgs"], [take])
+    r(["atom", "varargs"], ["readBinding", hidden, "expandArgs"], [take])
     # The last argument of a call and last list entry of a constructor
     # expand all results. Elsewhere only one value is consumed.
     for i, c in enumerate(RESULTS):
@@ -506,7 +511,6 @@ def variadic(m, look, take, args, getarg, getenv, copy):
                 ["call", c, *rest, [nums[0], *SIGNED[: 1 - i - len(nums)]], "select"],
                 ["raise", "nil"],
             )
-            r(["call", c, *rest, PTR, "select"], ["expandBits", i + 2, "indexSign"])
 
             for start in range(1, i):
                 r(
@@ -557,6 +561,41 @@ def sparse_results(m, look, take, env, getenv, getcaller, register, remove, pop,
     move = reorder(m, *register("target", DATA), promote)
     n = [*SIGNED, *PTR]
     block = [n, PTR]
+    # select tests the leading byte of a string, independent of how
+    # the string was built. Preserve the argument vector until an index
+    # or the count selector has been obtained.
+    from runtime import STRING
+
+    indirect = [x for x in [*STRING, *PTR] if x != SINGLE[35]]
+    r(["selectIndex", indirect], ["call", COUNT[1], 2, "type", "selectKind", 2])
+    r(
+        ["got", "kind.string", "selectKind", indirect],
+        ["call", COUNT[1], 4, "string.byte", "selectByte", 4],
+    )
+    r(["received", COUNT[1], U[35], "selectByte", indirect], ["selector", SINGLE[35]])
+    r(["received", COUNT[1], U, "selectByte", indirect], ["selectNumber", 5])
+    r(["received", COUNT[0], "selectByte", indirect], ["selector", "nil"])
+    r(["got", "kind.number", "selectKind", PTR], ["selectNumber", 4])
+    r(["got", VAL, "selectKind", indirect], ["selector", "nil"])
+    r(["selectNumber", indirect], ["call", COUNT[1], 2, "math.tointeger", "selectIntegral"])
+    r(["got", VAL, "selectIntegral"], ["selector", 2])
+    valid = [*SIGNED, SINGLE[35]]
+    for size, c in enumerate(COUNT[1:]):
+        rest = [VAL] * size
+        move(
+            ["call", c, *rest, indirect, "select"],
+            ["selectIndex", size + 3, c, *range(3, size + 3)],
+        )
+        move(["selector", valid, c, *rest], ["call", c, *range(4, size + 4), 2, "select"])
+        r(["selector", "nil", c, *rest], ["raise", "nil"])
+        r(["selector", PTR, c, *rest], ["expandBits", 2, "indexSign"])
+    move(
+        ["restArgs", "rp", *block, COUNT[1], indirect, "select"],
+        ["selectIndex", 6, "selectList", 3, 4],
+    )
+    move(["selector", valid, "selectList", *block], ["restArgs", "rp", 4, 5, COUNT[1], 2, "select"])
+    r(["selector", "nil", "selectList", *block], ["raise", "nil"])
+    r(["selector", PTR, "selectList", U, PTR], ["expandBits", 2, "indexSign"], [take])
     done = ["packWide", "spread", "wideExit", "arrayWide", "wideRest", "wideCall", "wideChars"]
     r(["snapshot", *block], ["prepend", 2, 3, "spread", COUNT[0]])
     for i, c in enumerate(COUNT):

@@ -1,0 +1,576 @@
+"""Feed an in-memory text chunk to the regular source cursor."""
+
+from lex import BUILTINS, ENTRIES, PC, SINGLE, SYMS
+from lex import BYTES as B
+from lex import INTEGERS as U
+from machine import bank, rename, reorder
+from runtime import COUNT, DATA, ENV, PTR, STRING, VAL
+
+
+def loader(m, register, promote, take, push, pop, remove, getenv, registry, copy, drop):
+    a = m.a
+    r = m.rule
+    proj = m.projection
+    move = reorder(m, *register("target", [*DATA, *B, "close"]), promote)
+    S = [*STRING, *PTR]
+    stream = [*B, "close"]
+    text, _ = register("text", stream)
+    unlexed, get = register("chunkByte", stream)
+    labels = bank("chunkStart", len(ENTRIES))
+    slots = bank("chunkSlot", len(ENTRIES) + 1)
+    m.hide(labels, slots)
+    m.start.append(slots[0])
+    select = proj(
+        [
+            (
+                ["H", "selectChunk", slot],
+                [
+                    (2, a.change({slot: dest})),
+                    (1, a.change({"selectChunk": [label, "chunkNext", entry]})),
+                ],
+            )
+            for label, entry, slot, dest in zip(labels, ENTRIES, slots, slots[1:])
+        ]
+    )
+    from runtime import RESULTS
+
+    r(
+        ["call", COUNT[4], VAL, [*S, "nil"], [*S, "nil"], VAL, "load"],
+        ["new", "nil", 3, "_ENV", "withEnv", 4, 6],
+    )
+    r(["withEnv", PTR, [*S, "nil"], VAL], ["loadMode", 2, 3, 4])
+    r(["call", COUNT[3], [*S, "nil"], [*S, "nil"], VAL, "load"], ["loadMode", "nil", 3, 5])
+    r(["call", COUNT[2], [*S, "nil"], VAL, "load"], ["loadInput", "nil", 4])
+    r(["call", COUNT[1], VAL, "load"], ["loadInput", "nil", 3])
+    r(["loadMode", ENV, "nil", VAL], ["loadInput", 2, 4])
+    move(
+        ["loadMode", ENV, S, VAL],
+        ["call", COUNT[2], SINGLE[116], 3, "string.find", "textMode", 2, 4],
+    )
+    r(["received", COUNT[2], U, U, "textMode", ENV, VAL], ["loadInput", 6, 7])
+    r(["got", U, "textMode", ENV, VAL], ["loadInput", 4, 5])
+    r(["got", "nil", "textMode", ENV, VAL], ["received", COUNT[2], "textDenied", "nil"])
+    move(["loadInput", ENV, VAL], ["loadType", 3, 2])
+    r(["loadType", VAL], ["call", COUNT[1], 2, "type", "readerType", 2])
+    r(["got", "kind.function", "readerType", VAL], ["readerBody", 4, "emptyString"])
+    r(["got", ["kind.string", "kind.number"], "readerType", VAL], ["compileString", 4])
+    r(["got", VAL, "readerType", VAL, ENV], ["raise", "stringExpected"])
+    r(["readerBody", VAL], ["call", COUNT[0], 2, "readerPiece", 2])
+    for n, c in enumerate(RESULTS):
+        r(["received", c, *[VAL] * n, "readerPiece"], ["got", n + 2 if n else "nil", "readerPiece"])
+    r(["raise", VAL, "readerPiece", VAL, S, ENV], ["received", COUNT[2], 2, "nil"])
+    r(["got", ["nil", "emptyString"], "readerPiece", VAL, S], ["compileString", 5])
+    r(["got", VAL, "readerPiece"], ["call", COUNT[1], 2, "type", "pieceType", 2])
+    move(
+        ["got", ["kind.string", "kind.number"], "pieceType", VAL, VAL, S],
+        ["new", "pair", 4, 6, "readerConcat", 5],
+    )
+    move(["readerConcat", PTR, VAL], ["readerBody", 3, 2])
+    r(["got", VAL, "pieceType", VAL, VAL, S, ENV], ["received", COUNT[2], "readerError", "nil"])
+    r(["compileString", VAL], ["print", 2, text["close"], "collectSource"])
+    # Transfer the byte stream to a private register before number or
+    # string conversions can reuse the output port.
+    copyText = a.change({text[v]: unlexed[v] for v in stream})
+    finish = a.change({"collectSource": "selectChunk"})
+    rows = [
+        (["H", *[[text[v] for v in B]] * n], [(i, copyText) for i in range(1, n + 1)])
+        for n in (16, 8, 4, 2, 1)
+    ]
+    rows.append((["H", text["close"], "collectSource"], [(1, copyText), (2, finish)]))
+    transfer = proj(rows)
+    r(["collectSource"], ["collectSource"], after=[transfer, select])
+    r(["chunkNext"], ["chunkIn", "?"], after=get)
+    r(["chunkIn", "close"], ["src.eof", "chunkCheck"])
+    for label, entry in zip(labels, ENTRIES):
+        seek = proj([(["H", label], [(1, a.change({label: [label, PC]}))])])
+        r(["chunkCheck", entry], ["validate", "checkLoaded", entry], after=[push, seek])
+        r(["invoke", "closure", ENV, entry, PTR], ["chunkEnv", "?", 3], after=[push, seek, *getenv])
+    env, _ = register("env", ENV)
+    caller, _ = register("caller", ENV)
+    r(["chunkEnv", ENV, ENV], [(2, caller), (3, env), "collectRest", "nil", U[0], "varargsRef"])
+    r(
+        ["checkStmt", "eof", "checkLoaded", ENTRIES, ENV],
+        ["createLoaded", 4, 5],
+        after=[remove, pop],
+    )
+    move(["createLoaded", ENTRIES, ENV], ["new", "closure", 3, 2, "got"])
+    # Literals stay with their tokens, using the existing collector root
+    # representation. The cursor identifies this particular occurrence.
+    inject = a.change({x: [x, "bus." + v] for v, x in zip(PTR, registry)})
+    loadValue = a.context([([PC, registry], [(1, inject)])], visible=[PC, *registry])
+    r(
+        ["atom", ["chunkValue", "chunkString"]],
+        ["got", "?"],
+        [take],
+        [proj([(["H", PC], [(1, loadValue)])]), copy, drop],
+    )
+    r(
+        ["post", "chunkString", [*BUILTINS, *PTR]],
+        ["call", COUNT[1], "?", 3],
+        [take],
+        [proj([(["H", PC], [(1, loadValue)])]), copy, drop],
+    )
+    r(["chunkIn", [B[i] for i in [9, 10, 11, 12, 13, 32]]], ["chunkNext"])
+    pairs = {
+        "==": "equal",
+        "~=": "unequal",
+        "<=": "le",
+        ">=": "ge",
+        "<<": "shl",
+        ">>": "shr",
+        "//": "floorDiv",
+        "..": "concat",
+    }
+    sym = {
+        **SYMS,
+        "#": "length",
+        "%": "mod",
+        "^": "power",
+        "/": "divide",
+        "&": "bitAnd",
+        "|": "bitOr",
+        "~": "bitXor",
+        ".": "dot",
+        "[": "ls",
+        "]": "rs",
+        ":": "colon",
+    }
+    r(["chunkIn", B[45]], ["chunkDash", "?"], after=get)
+    r(["chunkDash", B[45]], ["chunkComment", "?"], after=get)
+    r(["chunkDash", stream], ["src.sub", "chunkIn", 2])
+    r(["chunkComment", "close"], ["chunkIn", "close"])
+    r(["chunkComment", [B[10], B[13]]], ["chunkNext"])
+    r(["chunkComment", B[91]], ["chunkBracket", "?", U[0], "ignoreBlock"], after=get)
+    r(["chunkComment", B], ["chunkComment", "?"], after=get)
+    sym.pop("-")
+    # Keep both the opening width and the current candidate width. When
+    # a closing delimiter mismatches, replay its bytes and test the next
+    # byte again: it may be the start of the real closing delimiter.
+    levels = U[:17]
+    modes = ["textBlock", "ignoreBlock"]
+    inc = rename(levels[:-1], levels[1:])
+    dec = rename(levels[1:], levels[:-1])
+    r(["chunkIn", B[91]], ["chunkBracket", "?", U[0], "textBlock"], after=get)
+    r(["chunkBracket", B[61], levels[:-1]], ["chunkBracket", "?", (3, inc)], after=get)
+    r(["chunkBracket", B[61], levels[-1]], ["unsupported.delimiter"])
+    r(["chunkBracket", B[91], levels, modes], ["longStart", "?", 3, 4, "emptyString"], after=get)
+    r(["chunkBracket", stream, levels, "ignoreBlock"], ["chunkComment", 2])
+    r(["chunkBracket", stream, U[0], "textBlock"], ["src.ls", "chunkIn", 2])
+    r(["chunkBracket", B, levels, "textBlock"], ["lexFail", "badString"])
+    r(
+        ["chunkBracket", "close", levels, "textBlock", ENTRIES, ENV],
+        ["received", COUNT[2], "badString", "nil"],
+    )
+    for first, second, tag in [(10, 13, "longLF"), (13, 10, "longCR")]:
+        r(["longStart", B[first]], [tag, "?"], after=get)
+        r([tag, B[second]], ["longBody", "?"], after=get)
+        r([tag, stream], ["longBody", 2])
+        r(["longBody", B[first], levels, "textBlock", S], [tag + "Next", "?", 3, 4, 5], after=get)
+        r([tag + "Next", B[second], levels, "textBlock", S], ["longAdd", SINGLE[10], 3, 5])
+        move(
+            [tag + "Next", stream, levels, "textBlock", S],
+            ["new", "pair", SINGLE[10], 5, "chunkPair", "putRest", 2, U[0], 3],
+        )
+    r(["longStart", stream], ["longBody", 2])
+    r(
+        ["longBody", "close", levels, modes, S, ENTRIES, ENV],
+        ["received", COUNT[2], "badString", "nil"],
+    )
+    r(["longBody", B[93], levels], ["longClose", "?", U[0], 3], after=get)
+    r(["longBody", B, levels, "ignoreBlock"], ["longBody", "?", 3, 4], after=get)
+    r(["longBody", B, levels, "textBlock", S], ["longAdd", (2, rename(B, SINGLE)), 3, 5])
+    move(["longAdd", SINGLE, levels, S], ["new", "pair", 2, 4, "chunkPair", "longStep", 3])
+    move(["chunkPair", PTR, "longStep", levels], ["longMore", 4, "textBlock", 2])
+    r(["longMore"], ["longBody", "?"], after=get)
+    r(["longClose", B[61], levels[:-1]], ["longClose", "?", (3, inc)], after=get)
+    for width in levels:
+        r(["longClose", B[93], width, width, "ignoreBlock", S], ["chunkNext"])
+        r(
+            ["longClose", B[93], width, width, "textBlock", "emptyString"],
+            ["src.emptyString", "chunkNext"],
+        )
+        r(
+            ["longClose", B[93], width, width, "textBlock", PTR],
+            ["src.chunkString", (6, rename(PTR, registry)), "chunkNext"],
+        )
+    r(["longClose", stream, levels, levels, "ignoreBlock"], ["longBody", 2, 4, 5])
+    move(
+        ["longClose", stream, levels, levels, "textBlock", S],
+        ["new", "pair", SINGLE[93], 6, "chunkPair", "putRest", 2, 3, 4],
+    )
+    move(["chunkPair", PTR, "putRest", stream, levels, levels], ["putRest", 4, 5, 6, 2])
+    move(
+        ["putRest", stream, levels[1:], levels, S],
+        ["new", "pair", SINGLE[61], 5, "chunkPair", "putRest", 2, (3, dec), 4],
+    )
+    r(["putRest", stream, U[0], levels, S], ["longBody", 2, 4, "textBlock", 5])
+    sym.pop("[")
+    for c in sorted({k[0] for k in pairs}):
+        state = "chunkOp." + sym[c]
+        r(["chunkIn", B[ord(c)]], [state, "?"], after=get)
+        if c == ".":
+            r([state, B[46]], ["thirdDot", "?"], after=get)
+            r(["thirdDot", B[46]], ["src.varargs", "chunkNext"])
+            r(["thirdDot", stream], ["src.concat", "chunkIn", 2])
+        for k, op in pairs.items():
+            if k.startswith(c) and c != ".":
+                r([state, B[ord(k[1])]], ["src." + op, "chunkNext"])
+        if c == ".":
+            r([state, B[48:58]], ["chunkNumber", 2, SINGLE[46]])
+        r([state, stream], ["src." + sym.pop(c), "chunkIn", 2])
+    for c, op in sym.items():
+        r(["chunkIn", B[ord(c)]], ["src." + op, "chunkNext"])
+
+    # Hold a full word until its right boundary has been observed.
+    def chars(s):
+        return [B[ord(x)] for x in s]
+
+    from string import ascii_letters, digits
+
+    initial = chars(ascii_letters + "_")
+    digit = chars(digits)
+    word = initial + digit
+    r(["chunkIn", initial], ["chunkWord", "?", 2, "wordEnd"], after=get)
+    r(["chunkWord", word], ["chunkWord", "?", 2], after=get)
+    for k in ["return", "true", "false", "nil", "and", "or", "not"]:
+        r(["chunkWord", stream, *chars(k)[::-1], "wordEnd"], ["src." + k, "chunkIn", 2])
+    from lex import DYNAMIC, END, FUN, SPELL
+    from runtime import KEY_STRINGS
+
+    functions = FUN[-6:]
+    fslots = bank("dynamicFunction", len(functions) + 1)
+    m.hide(fslots)
+    m.start.append(fslots[0])
+    pickfn = proj(
+        [
+            (
+                ["H", "assignDynamic", idx],
+                [(1, a.change({"assignDynamic": "activate" + fn})), (2, a.change({idx: nxt}))],
+            )
+            for fn, idx, nxt in zip(functions, fslots, fslots[1:])
+        ]
+    )
+
+    def kw(s):
+        return ["chunkWord", stream, *chars(s)[::-1], "wordEnd"]
+
+    r(kw("function"), ["assignDynamic", 2], after=[pickfn])
+    for f, e in zip(functions, END[-6:]):
+        r(["activate" + f, stream], ["src." + f, "chunkIn", 2, f])
+        r([*kw("end"), f], ["src." + e, "chunkIn", 2])
+    from lex import ELSE, FI, IF
+
+    cond = IF[-4:]
+    branches = ELSE[-4:]
+    done = FI[-4:]
+    marks = bank("chunkCondition", len(cond))
+    remaining = bank("dynamicIf", len(cond) + 1)
+    m.hide(remaining, marks)
+    m.start.append(remaining[0])
+    pickIf = proj(
+        [
+            (
+                ["H", "assignCondition", idx],
+                [
+                    (1, a.change({"assignCondition": "activate" + branch})),
+                    (2, a.change({idx: nxt})),
+                ],
+            )
+            for branch, idx, nxt in zip(cond, remaining, remaining[1:])
+        ]
+    )
+    r(kw("if"), ["assignCondition", 2], after=[pickIf])
+    selectElse = a.change({"src.then": "src.thenElse"})
+    for branch, alt, end, mark in zip(cond, branches, done, marks):
+        # The then token is rewritten only after this exact condition's
+        # else is read, keeping nested and adjacent delimiters separate.
+        patch = a.context([([mark, "src.then"], [(1, selectElse)])], visible=[mark, "src.then"])
+        attach = proj([(["H", mark], [(1, patch)])])
+        r(["activate" + branch, stream], ["src." + branch, "chunkIn", 2, branch])
+        r([*kw("then"), branch], [mark, "src.then", "chunkIn", 2, alt])
+        r([*kw("else"), alt], ["src." + alt, "chunkIn", 2, end], after=[attach])
+        r([*kw("end"), [alt, end]], ["src." + end, "chunkIn", 2])
+    from lex import BODY, FOR, LOADED_LOOPS, LOOP, NEXT, REPEAT, UNTIL, WHILE
+
+    r(kw("in"), ["src.in", "chunkIn", 2])
+    r(kw("break"), ["src.break", "chunkIn", 2])
+    for name, heads in [("for", FOR), ("while", WHILE), ("repeat", REPEAT)]:
+        heads = heads[-LOADED_LOOPS[name] :]
+        flags = bank("chunkLoop" + name, len(heads) + 1)
+        m.hide(flags)
+        m.start.append(flags[0])
+        key = "select" + name
+        assign = proj(
+            [
+                (["H", key, c], [(1, a.change({key: "activate" + head})), (2, a.change({c: nxt}))])
+                for head, c, nxt in zip(heads, flags, flags[1:])
+            ]
+        )
+        r(kw(name), [key, 2], after=[assign])
+        for h in heads:
+            r(["activate" + h, stream], ["src." + h, "chunkIn", 2, h])
+            if name == "repeat":
+                r([*kw("until"), h], ["src." + UNTIL[REPEAT.index(h)], "chunkIn", 2])
+            else:
+                i = LOOP.index(h)
+                r([*kw("do"), h], ["src." + BODY[i], "chunkIn", 2, NEXT[i]])
+                r([*kw("end"), NEXT[i]], ["src." + NEXT[i], "chunkIn", 2])
+    r(kw("do"), ["src.blockDo", "chunkIn", 2, "endDo"])
+    r([*kw("end"), "endDo"], ["src.endDo", "chunkIn", 2])
+    for block in (cond, branches, done, LOOP, REPEAT, NEXT, "endDo"):
+        r(["chunkCheck", block], ["unfinishedBlock"])
+        r(["unfinishedBlock", block], ["unfinishedBlock"])
+    r([*kw("end"), ENTRIES], ["rejectEnd", 2, 7])
+    r(["rejectEnd", "close", ENTRIES, ENV], ["received", COUNT[2], "badOperand", "nil"])
+    r(["rejectEnd", B], ["lexFail", "badOperand"])
+    for f in functions:
+        r(["chunkCheck", f], ["unfinishedBlock"])
+        r(["unfinishedBlock", f], ["unfinishedBlock"])
+    r(["unfinishedBlock", ENTRIES, ENV], ["received", COUNT[2], "badOperand", "nil"])
+    for k in [
+        "local",
+        "global",
+        "_ENV",
+        "_VERSION",
+        "_G",
+        "n",
+        "self",
+        "__tostring",
+        "__newindex",
+        "__metatable",
+        "__index",
+    ]:
+        r(kw(k), ["src." + k, "chunkIn", 2])
+    for k, v in SPELL.items():
+        r(kw(k), ["src." + v, "chunkIn", 2])
+    for k in ["then", "else", "elseif", "until", "goto"]:
+        r(kw(k), ["unsupportedBlock", 2])
+    separators = [x for x in [*B[9:14], *B[32:127], "close"] if x not in word]
+    stash, resume = register("resumeByte", separators)
+    r(["chunkWord", separators], [(2, stash), "buildName", "emptyString"])
+    r(
+        ["buildName", S, word],
+        ["new", "pair", 2, (3, {g: SINGLE[B.index(g)] for g in word}), "buildName"],
+    )
+    r(["buildName", PTR, "wordEnd"], ["intern0", 2])
+    # Dynamic spellings are rooted in exactly the same way as literals.
+    for i, ident in enumerate(DYNAMIC):
+        marker = "declared." + ident
+        m.hide(marker)
+        name = "intern" + str(i)
+        addr = a.context([([marker, registry], [(1, inject)])], visible=[marker, *registry])
+        fetchid = [proj([(["H", marker], [(1, addr)])]), copy, drop]
+        r(["print", KEY_STRINGS[ident]], ["print", "?"], after=fetchid)
+        r([name, PTR], ["check" + ident, "?", 2], after=fetchid)
+        r(
+            ["check" + ident, "?", PTR],
+            [marker, (3, rename(PTR, registry)), "src." + ident, "chunkResume"],
+        )
+        r(
+            ["check" + ident, PTR, PTR],
+            ["compare", 2, "?", "match" + ident, 3, (3, register("target", PTR)[0])],
+            after=register("target", PTR)[1],
+        )
+        r(["sameValue", "match" + ident, PTR], ["src." + ident, "chunkResume"])
+        r(["different", "match" + ident, PTR], ["intern" + str(i + 1), 3])
+    r(["chunkResume"], ["chunkIn", "?"], after=resume)
+    r(["chunkIn", digit], ["chunkNumber", "?", (2, rename(digit, SINGLE[48:58]))], after=get)
+    r(["chunkNumber", chars("xX"), SINGLE[48]], ["appendHex", 2, 3, "chunkBody"])
+    digitsBody = word + chars(".")
+    for mode, app, expo in [
+        ("chunkNumber", "appendDecimal", "eE"),
+        ("chunkHex", "appendHex", "pP"),
+    ]:
+        r([mode, chars(expo), S], [app, 2, 3, "chunkSign"])
+        r([mode, digitsBody, S], [app, 2, 3, "chunkBody"])
+        r(
+            [app, digitsBody, S],
+            ["new", "pair", (2, {b: SINGLE[B.index(b)] for b in digitsBody}), 3, "chunkPair", mode],
+        )
+        r(["chunkPair", PTR, mode, "chunkSign"], [mode + "Sign", "?", 2], after=get)
+        r(
+            [mode + "Sign", chars("+-"), S],
+            [
+                "new",
+                "pair",
+                (2, rename(chars("+-"), [SINGLE[43], SINGLE[45]])),
+                3,
+                "chunkPair",
+                mode,
+                "chunkBody",
+            ],
+        )
+        r([mode + "Sign", stream, S], [mode, 2, 3])
+        r(["chunkPair", PTR, mode, "chunkBody"], [mode, "?", 2], after=get)
+        move([mode, stream, S], ["call", COUNT[1], 3, "tonumber", "numericChunk", 2])
+    r(["got", U, "numericChunk", stream], [(2, rename(U, ["src." + v for v in U])), "chunkIn", 4])
+    r(
+        ["got", PTR, "numericChunk", stream],
+        ["src.chunkValue", (2, rename(PTR, registry)), "chunkIn", 4],
+    )
+    r(
+        ["got", "nil", "numericChunk", "close", ENTRIES, ENV],
+        ["received", COUNT[2], "badNumeral", "nil"],
+    )
+    r(["got", "nil", "numericChunk", B], ["lexFail", "badNumeral"])
+    # String literals can hold NUL and non-ASCII bytes. Decode escapes
+    # now; operators and function calls execute when the closure is called.
+    q = chars("'\"")
+    r(["chunkIn", q], ["chunkStr", "?", 2, "emptyString"], after=get)
+    for quote in q:
+        r(["chunkStr", quote, quote, "emptyString"], ["src.emptyString", "chunkNext"])
+        r(
+            ["chunkStr", quote, quote, PTR],
+            ["src.chunkString", (4, rename(PTR, registry)), "chunkNext"],
+        )
+    r(["chunkStr", "close", q, S, ENTRIES, ENV], ["received", COUNT[2], "badString", "nil"])
+    r(["chunkStr", B[92]], ["chunkEscape", "?"], after=get)
+    r(["chunkStr", chars("\r\n"), q, S], ["lexFail", "badString"])
+    r(["chunkStr", B], ["chunkAppend", (2, rename(B, SINGLE))])
+    spaces = [B[i] for i in [9, 10, 11, 12, 13, 32]]
+    r(["chunkEscape", B[122]], ["chunkSpace", "?"], after=get)
+    r(["chunkSpace", spaces], ["chunkSpace", "?"], after=get)
+    r(["chunkSpace", stream], ["chunkStr", 2])
+    for first, second, tag in [(10, 13, "escapedLF"), (13, 10, "escapedCR")]:
+        r(["chunkEscape", B[first]], [tag, "?"], after=get)
+        r([tag, B[second]], ["chunkAppend", SINGLE[10]])
+        move([tag, stream, q, S], ["new", "pair", SINGLE[10], 4, "chunkPair", "resumeStr", 2, 3])
+    escaped = chars("abfnrtv") + [B[i] for i in [92, 39, 34]]
+    letters = [SINGLE[i] for i in [7, 8, 12, 10, 13, 9, 11, 92, 39, 34]]
+    r(["chunkEscape", escaped], ["chunkAppend", (2, rename(escaped, letters))])
+    r(["chunkEscape", B[117]], ["openCode", "?"], after=get)
+    hexes = chars("abcdefABCDEF0123456789")
+    toHex = {b: SINGLE[B.index(b)] for b in hexes}
+    r(["chunkEscape", B[120]], ["escapeX", "?"], after=get)
+    r(["escapeX", hexes], ["escapeX2", "?", (2, toHex)], after=get)
+    r(["escapeX2", hexes, S], ["new", "pair", (2, toHex), 3, "chunkPair", "parseX"])
+    r(["chunkPair", PTR, "parseX"], ["call", COUNT[2], U[16], 2, "tonumber", "escapedByte"])
+    r(["got", U[:256], "escapedByte"], ["chunkAppend", (2, rename(U[:256], SINGLE))])
+    r(["chunkEscape", digit], ["escapeD2", "?", (2, toHex)], after=get)
+    for stage, tail in [("escapeD2", "parseD2"), ("escapeD3", "parseD3")]:
+        r([stage, digit, S], ["new", "pair", (2, toHex), 3, "chunkPair", tail])
+        move([stage, stream, S], ["call", COUNT[1], 3, "tonumber", "escapedByteEnd", 2])
+    r(["chunkPair", PTR, "parseD2"], ["escapeD3", "?", 2], after=get)
+    r(["chunkPair", PTR, "parseD3"], ["call", COUNT[1], 2, "tonumber", "escapedByte"])
+    r(["got", U[256:], "escapedByte"], ["decimalOver", "?", 2], after=get)
+    r(["got", U[:256], "escapedByteEnd"], ["escapedByteValue", (2, rename(U[:256], SINGLE))])
+    move(
+        ["escapedByteValue", S, stream, q, S],
+        ["new", "pair", 2, 5, "chunkPair", "resumeDigit", 3, 4],
+    )
+    move(["chunkPair", PTR, "resumeDigit", stream, q], ["chunkStr", 4, 5, 2])
+    move(["chunkPair", PTR, "resumeStr", stream, q], ["chunkStr", 4, 5, 2])
+    r(["openCode", B[123]], ["codeDigits", "?", "emptyString"], after=get)
+    # Build diagnostics only on the failure path. The current byte is
+    # part of the near token, except when the source has been consumed.
+    # Combine the prefix, opening quote, decoded bytes and partial escape
+    # using the same lazy string pairs as ordinary Lua concatenation.
+    literalByte = rename(B, SINGLE)
+
+    def invalid(stage, reason, marker, digits=None):
+        tail = [digits] if digits else []
+        quote = 3 + len(tail)
+        pieces = ([3] if digits else []) + [SINGLE[ord(c)] for c in marker[::-1]]
+        suffix = [*pieces, SINGLE[92], quote, quote + 1, reason]
+        r(
+            [stage, B, *tail, q, S],
+            ["nearToken", SINGLE[39], (2, literalByte), *suffix, "discardTail"],
+        )
+        r([stage, "close", *tail, q, S], ["nearToken", SINGLE[39], *suffix, "sourceEnded"])
+
+    r(["chunkEscape", "close", q, S, ENTRIES, ENV], ["received", COUNT[2], "badString", "nil"])
+    invalid("chunkEscape", "badEscape", "")
+    invalid("escapeX", "badHexDigit", "x")
+    invalid("escapeX2", "badHexDigit", "x", S)
+    invalid("openCode", "badOpenBrace", "u")
+    invalid("decimalOver", "badDecimalByte", "", U[256:])
+    r(["nearToken", S, [*S, *U]], ["new", "pair", 2, 3, "chunkPair", "nearJoined"])
+    r(["chunkPair", PTR, "nearJoined"], ["nearToken", 2])
+    for quote in q:
+        r(
+            ["nearToken", S, quote, S],
+            ["new", "pair", 2, 4, "chunkPair", "nearJoined", literalByte[quote]],
+        )
+    r(["nearToken", PTR, "sourceEnded", ENTRIES, ENV], ["received", COUNT[2], 2, "nil"])
+    r(["nearToken", PTR, "discardTail"], ["lexFail", 2])
+    # Ignore leading zeros but require a digit. Never allow the base
+    # converter to wrap a long Unicode escape modulo 2^64.
+    groups = bank("significant", 9)
+    r(["codeDigits", B[48], "emptyString"], ["codeDigits", "?", SINGLE[48]], after=get)
+    r(["codeDigits", B[48], SINGLE[48]], ["codeDigits", "?", SINGLE[48]], after=get)
+    r(["codeDigits", B[125], SINGLE[48]], ["chunkAppend", SINGLE[0]])
+    r(
+        ["codeDigits", hexes, ["emptyString", SINGLE[48]]],
+        ["new", "pair", (2, toHex), "emptyString", "chunkPair", groups[1]],
+    )
+    for idx, tag in enumerate(groups[1:], 1):
+        r(["chunkPair", PTR, tag], [tag, "?", 2], after=get)
+        if idx < 8:
+            r([tag, hexes, PTR], ["new", "pair", (2, toHex), 3, "chunkPair", groups[idx + 1]])
+        if idx == 8:
+            r([tag, B[125], PTR], ["call", COUNT[2], U[16], 3, "tonumber", "encodeEscape", 3])
+            r([tag, hexes, PTR], ["tooManyDigits", 2, 3])
+        else:
+            r([tag, B[125], PTR], ["call", COUNT[2], U[16], 3, "tonumber", "encodeEscape"])
+        r([tag, stream, PTR], ["incompleteEscape", 2, 3])
+    invalid("tooManyDigits", "badCodePoint", "u{", S)
+    invalid("incompleteEscape", "badCloseBrace", "u{", S)
+    invalid("codeDigits", "badHexDigit", "u{", S)
+    r(["got", [*U, *PTR], "encodeEscape"], ["call", COUNT[1], 2, "utf8.char", "unicodeEscape"])
+    r(["got", S, "unicodeEscape", PTR], ["chunkAppend", 2])
+    r(["got", S, "unicodeEscape"], ["chunkAppend", 2])
+    r(
+        ["raise", VAL, "unicodeEscape", PTR],
+        ["nearToken", SINGLE[39], 4, SINGLE[123], SINGLE[117], SINGLE[92], "invalidScalar"],
+    )
+    r(
+        ["nearToken", PTR, "invalidScalar", q, S],
+        ["nearToken", 2, 4, 5, "badCodePoint", "discardTail"],
+    )
+    move(["chunkAppend", S, q, S], ["new", "pair", 2, 4, "chunkPair", "stringStep", 3])
+    move(["chunkPair", PTR, "stringStep", q], ["chunkMore", 4, 2])
+    r(["chunkMore"], ["chunkStr", "?"], after=get)
+    for err in ["badString", "badNumeral", "badOperand"]:
+        r(["lexFail", err], ["dropSourceByte", "?", err], after=get)
+        r(["dropSourceByte", B, err], ["lexFail", err])
+        r(["dropSourceByte", "close", err, ENTRIES, ENV], ["received", COUNT[2], err, "nil"])
+    r(["lexFail", PTR], ["dropSourceByte", "?", 2], after=get)
+    r(["dropSourceByte", B, PTR], ["lexFail", 3])
+    r(["dropSourceByte", "close", PTR, ENTRIES, ENV], ["received", COUNT[2], 3, "nil"])
+    for err, msg in [
+        ("syntax.error.statement", "badOperand"),
+        ("syntax.error.return", "badOperand"),
+        ("syntax.error.operand", "badOperand"),
+        ("syntax.error.paren", "badGroup"),
+        ("syntax.error.for", "badOperand"),
+    ]:
+        r(
+            [
+                err,
+                [
+                    "returns",
+                    "paren",
+                    "inThen",
+                    "inElse",
+                    "inFunc",
+                    "initializer",
+                    "argument",
+                    "condition",
+                    "inLoop",
+                    "inRepeat",
+                    "inDo",
+                    "fromExpr",
+                    "toExpr",
+                    "stepExpr",
+                    "iterExpr",
+                    "loopCondition",
+                    "untilCond",
+                ],
+            ],
+            [err],
+        )
+        r(
+            [err, "checkLoaded", ENTRIES, ENV],
+            ["received", COUNT[2], msg, "nil"],
+            after=[remove, pop],
+        )

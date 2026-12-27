@@ -33,6 +33,7 @@ class Assembler:
         self.entries = []
         self.filters = {}
         self.passes = []
+        self.execution = range(0)
         self.cmap = {}
         self.metrics = {}
 
@@ -329,8 +330,31 @@ class Assembler:
             kind, data = parts[i]
             blocks[ext[i]] = pack(">HHI", 1, kind, start - ext[i])
             start += len(data)
-        script = words(1) + b"DFLT" + words(8, 4, 0, 0, 0xFFFF, 1, 0)
-        features = words(1) + b"calt" + words(8, 0, len(self.passes), *self.passes)
+        # Private diagnostic features share the actual lookup indices.
+        # With calt disabled TRCE runs the same front and back ends.
+        # RUN0..RUN7 select 1, 2, ... 128 repetitions of the same VM
+        # lookup. No new rules, inputs or state are added for tracing.
+        tags = {b"calt": self.passes}
+        if self.execution:
+            begin, end = self.execution.start, self.execution.stop
+            tags[b"TRCE"] = self.passes[:begin] + self.passes[end:]
+            bit = 0
+            while begin + (1 << bit) <= end:
+                stop = begin + (1 << bit)
+                tags[f"RUN{bit}".encode()] = self.passes[begin:stop]
+                begin = stop
+                bit += 1
+        count = len(tags)
+        script = words(1) + b"DFLT" + words(8, 4, 0, 0, 0xFFFF, count, *range(count))
+        records = []
+        bodies = []
+        offset = 2 + count * 6
+        for tag, indices in sorted(tags.items()):
+            records.append(tag + words(offset))
+            body = words(0, len(indices), *indices)
+            bodies.append(body)
+            offset += len(body)
+        features = words(count) + b"".join(records + bodies)
         font["GSUB"] = DefaultTable("GSUB")
         font["GSUB"].data = (
             words(1, 0, 10, 10 + len(script), 10 + len(script) + len(features))

@@ -49,13 +49,13 @@ def modules(m, register, promote):
     for i, name in enumerate(names):
         r(["sameValue", "testedModule", text, name, *names_and_root[i + 1 :]], ["library", name])
     r(["different", "testedModule", text, names_and_root], ["requireFrom", 3])
-    r(["sameValue", "testedModule", text, "_G"], ["find", "nil", "load", "_ENV"])
+    r(["sameValue", "testedModule", text, "_G"], ["find", "nil", "readBinding", "_ENV"])
     r(["requireFrom", text], ["unsupported.module", 2])
 
     # The registry owns both tables, even if Lua assigns a new value to
     # package or to one of its fields. There is no filesystem searcher.
     r(["cached", "?", preload], ["moduleList", "nil", preload])
-    r(["cached", "?", loaded], ["find", "nil", "load", "_ENV", "loadedRoot"])
+    r(["cached", "?", loaded], ["find", "nil", "readBinding", "_ENV", "loadedRoot"])
     r(
         ["got", PTR, "loadedRoot"],
         [

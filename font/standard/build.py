@@ -4,16 +4,16 @@ from pathlib import Path
 
 from display import display
 from fontTools.colorLib.builder import populateCOLRv0
-from fontTools.ttLib.tables.otTables import PaintFormat
 from fontTools.fontBuilder import FontBuilder
 from fontTools.pens.ttGlyphPen import TTGlyphPen
+from fontTools.ttLib.tables.otTables import PaintFormat
 from lex import lex
 from machine import Machine
 from ot import Assembler
 from runtime import runtime
 
 
-def build(*, passes=256, out=Path("dist/standard")):
+def build(*, passes=320, out=Path("dist/standard")):
     a = Assembler()
     a.gid(".notdef")
     lex(a)

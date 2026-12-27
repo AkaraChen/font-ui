@@ -298,6 +298,40 @@ def conversions(m, register):
         ["checkDecimal", *[Z] * 10, D[8], "decimalText", "minus"],
         ["appendDigits", *limbs, "decimalText", "minus"],
     )
+    # Beyond INT64_MAX a decimal string is parsed as a float. Round
+    # values in the half-ULP intervals around exact powers of two. The
+    # spacing just below the power is half the spacing just above it.
+    # The exact signed minimum was consumed by the integer path above.
+    for exponent in range(63, 66):
+        leading = 1 << (exponent - 60)
+        half = 1 << (exponent - 53)
+        up = [
+            [D, D[: half // 64], *[Z] * 8, D[leading]],
+            [Z, D[(half // 64) % 64], D[half // 4096], *[Z] * 7, D[leading]],
+        ]
+        down = [[D, D[64 - half // 128 :], *[D[-1]] * 8, D[leading - 1]]] if exponent > 63 else []
+        for parts in up + down:
+            r(
+                ["checkDecimal", *parts, "decimalText", signs],
+                ["roundedBoundary", "?", U[exponent], 14],
+                after=fetch,
+            )
+    r(
+        ["roundedBoundary", end, U, "positive"],
+        ["numberEnd", 2, "new", "floatPower", 3, U[1], "got"],
+    )
+    r(
+        ["roundedBoundary", end, U[63], "minus"],
+        ["numberEnd", 2, "packLong", *[Z] * 10, D[8], "asFloat"],
+    )
+    r(
+        ["roundedBoundary", end, U, "minus"],
+        ["numberEnd", 2, "new", "floatPower", 3, VALUES[-1], "got"],
+    )
+    r(
+        ["roundedBoundary", [b for b in BYTES if b not in [*end, *digits, *e, dot]], U, signs],
+        ["badNumeric", 2],
+    )
     r(["appendDigits", *full, "decimalText"], ["textDigit", "?", *limbs], after=fetch)
     r(
         ["textDigit", digits, *full],
@@ -332,6 +366,8 @@ def conversions(m, register):
         )
     r(["numberEnd", whitespace], ["numberEnd", "?"], after=fetch)
     r(["numberEnd", "close"], [])
+    r(["numberEnd", BYTES, "new", "floatPower", U, SIGNED, "got"], ["badNumeric", 2])
+    r(["numberEnd", BYTES, "packLong", *full, "asFloat"], ["badNumeric", 2])
     for marker, tail in [("readPower", []), ("firstPower", [powers]), ("powerDigit", [U, powers])]:
         r([marker, [*BYTES, "close"], *tail, "hexDigits", *full, SIGNED, signs], ["badNumeric", 2])
     # Reject malformed input without leaving a stale text cursor.

@@ -6,8 +6,9 @@ jobs:
   standard:
     runs-on: ubuntu-24.04
     # Two independent builds, the unmodified suite and both browser inputs.
-    # The 890-range run hit 40 minutes during the whole-file inventory.
-    timeout-minutes: 75
+    # Full generated UTF-8 chunks and unpadded progress traces run in
+    # addition to the earlier 50-minute suite. Keep all assertion gates.
+    timeout-minutes: 115
     steps:
       - uses: actions/checkout@v4
         with:

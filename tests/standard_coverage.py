@@ -39,16 +39,6 @@ OPEN_RANGES = [
         "function name observed by the debug library in comparisons",
     ),
     (
-        "language",
-        "constructs",
-        263,
-        293,
-        8,
-        "load a multiline function and compare short circuit results",
-    ),
-    ("library", "vararg", 137, 139, 1, "load a chunk returning the main vararg list"),
-    ("library", "vararg", 142, 150, 9, "run a loaded vararg chunk with five arguments and none"),
-    (
         "library",
         "vararg",
         249,
@@ -57,16 +47,6 @@ OPEN_RANGES = [
         "vararg reads do not allocate and the argument table supports writes",
         [(234, 257)],
     ),
-    (
-        "library",
-        "strings",
-        207,
-        207,
-        1,
-        "reload the quoted string containing a newline",
-        [(204, 204), (207, 207)],
-    ),
-    ("library", "strings", 208, 209, 1, "reload adjacent decimal escapes and digits"),
     (
         "library",
         "strings",
@@ -83,7 +63,6 @@ OPEN_RANGES = [
         ("library", "math", n, n, 1, "remainder with math.pi and an exact decimal divisor")
         for n in (575, 576)
     ),
-    ("library", "literals", 11, 15, 2, "load a chunk with whitespace and a NUL in a string"),
     ("library", "literals", 125, 130, 512, "identify letters and continuation bytes with load"),
     (
         "library",
@@ -94,20 +73,8 @@ OPEN_RANGES = [
         "load generated 15001-byte names and capture both",
         [(11, 11), (135, 144)],
     ),
-    (
-        "library",
-        "literals",
-        167,
-        170,
-        2,
-        "compile and run a nested long-bracket literal",
-        [(161, 161), (167, 170)],
-    ),
     ("library", "literals", 282, 295, 256, "generated four-byte strings in bracketed load inputs"),
-    ("library", "literals", 326, 328, 2, "string.format %q and load round trip"),
-    ("library", "literals", 336, 343, 3, "load diagnostics for malformed numerals"),
     ("library", "math", 545, 545, 1, "signed scientific conversion to a large float"),
-    ("language", "locals", 44, 48, 1, "local in a dynamically loaded chunk"),
     (
         "library",
         "locals",
@@ -117,7 +84,6 @@ OPEN_RANGES = [
         "environment upvalue of a loaded chunk",
         [(8, 8), (77, 89)],
     ),
-    ("language", "goto", 463, 474, 4, "run-time errors on global redefinition via load"),
     (
         "language",
         "closure",
@@ -153,7 +119,6 @@ OPEN_RANGES = [
     ),
     ("library", "closure", 239, 277, 20, "upvalue identity and joining"),
     ("library", "pm", 125, 151, 11, "charset construction with 128 return values"),
-    ("library", "pm", 213, 221, 2, "runtime loading from a replacement"),
     ("library", "pm", 262, 272, 4, "large repetitions and backtracking"),
     ("library", "pm", 422, 449, 206, "identity and reuse after substitution"),
     (
@@ -185,6 +150,130 @@ SYNTAX_RANGES = [
 ]
 
 RANGES = [
+    (
+        "library",
+        "literals",
+        167,
+        170,
+        2,
+        "compile and run a nested long-bracket literal",
+        [(161, 161), (167, 170)],
+    ),
+    # These are complete calls to the archive's lexerror helper. A load
+    # failure alone is insufficient: string.find must see the exact suffix.
+    *(
+        (
+            "library",
+            "literals",
+            f"lex-{line}",
+            line,
+            1,
+            topic,
+            [(82, 86), (line, line)],
+        )
+        for first, last, topic in [
+            (88, 100, "malformed escape and near-token spelling"),
+            (102, 104, "decimal byte out of range and following character"),
+            (107, 113, "Unicode escape range, digits and unmatched braces"),
+            (116, 122, "end-of-input diagnostics in unfinished literals"),
+        ]
+        for line in range(first, last + 1)
+    ),
+    ("language", "goto", 463, 474, 4, "run-time errors on global redefinition via load"),
+    (
+        "library",
+        "calls",
+        342,
+        343,
+        2,
+        "incremental reader and explicit global environment",
+        [(326, 336), (342, 343)],
+    ),
+    ("library", "vararg", 142, 150, 9, "run a loaded vararg chunk with five arguments and none"),
+    ("library", "pm", 213, 221, 2, "runtime loading from a replacement"),
+    (
+        "language",
+        "constructs",
+        263,
+        293,
+        8,
+        "load a multiline function and compare short circuit results",
+    ),
+    ("library", "strings", 394, 394, 1, "comment ending at EOF in a loaded program", [(394, 394)]),
+    ("library", "calls", 431, 431, 2, "environment and varargs", [(431, 431)]),
+    (
+        "library",
+        "calls",
+        435,
+        445,
+        2,
+        "closures returned by a chunk assembled a byte at a time",
+        [(329, 336), (435, 445)],
+    ),
+    ("library", "literals", 11, 15, 2, "load a chunk with whitespace and a NUL in a string"),
+    ("library", "literals", 326, 328, 2, "string.format %q and load round trip"),
+    ("library", "literals", "331-load", 331, 1, "unfinished dynamic string", [(331, 331)]),
+    (
+        "library",
+        "literals",
+        "332-load",
+        332,
+        1,
+        "unescaped newline in a dynamic string",
+        [(332, 332)],
+    ),
+    ("library", "literals", "333-load", 333, 1, "invalid decimal escape", [(333, 333)]),
+    ("library", "literals", "334-load", 334, 1, "invalid bracket delimiter", [(334, 334)]),
+    ("library", "literals", 336, 343, 3, "load diagnostics for malformed numerals"),
+    (
+        "library",
+        "strings",
+        207,
+        207,
+        1,
+        "reload the quoted string containing a newline",
+        [(204, 204), (207, 207)],
+    ),
+    ("library", "strings", 208, 209, 1, "reload adjacent decimal escapes and digits"),
+    ("library", "math", 385, 385, 1, "load signed minimum as decimal text", [(14, 14), (385, 385)]),
+    (
+        "library",
+        "math",
+        386,
+        386,
+        1,
+        "load integer maximum without losing precision",
+        [(14, 14), (84, 86), (386, 386)],
+    ),
+    ("language", "locals", 44, 48, 1, "local in a dynamically loaded chunk"),
+    ("library", "vararg", 137, 139, 2, "load a chunk returning the main vararg list"),
+    (
+        "library",
+        "calls",
+        87,
+        90,
+        1,
+        "repeated dynamic lookup and multiple returns",
+        [(80, 84), (87, 90)],
+    ),
+    ("library", "calls", 86, 86, 2, "load a nested call and recurse", [(80, 86)]),
+    ("library", "calls", 346, 346, 1, "reader with binary-only mode", [(326, 340), (346, 346)]),
+    (
+        "library",
+        "calls",
+        347,
+        347,
+        1,
+        "text with binary-only mode",
+        [(326, 328), (338, 340), (347, 347)],
+    ),
+    ("library", "calls", 349, 350, 1, "reader immediately returning nil", [(349, 350)]),
+    ("library", "calls", 352, 352, 1, "reader returning a boolean", [(352, 352)]),
+    ("library", "calls", 356, 358, 1, "nil reader result terminates the chunk", [(356, 358)]),
+    ("library", "calls", 410, 410, 1, "malformed reader input", [(329, 340), (410, 410)]),
+    ("library", "calls", 411, 411, 1, "malformed text", [(338, 340), (411, 411)]),
+    ("library", "calls", 412, 412, 1, "reader exception", [(338, 340), (412, 412)]),
+    ("library", "calls", 415, 415, 1, "numeric environment", [(415, 415)]),
     ("library", "utf8", 37, 38, 2, "offset beyond the first and last byte"),
     (
         "library",
@@ -1609,6 +1698,17 @@ def utf8_cases():
                 prefix.append((86, 86))  # local i
             spans = [*prefix, (first, last), (105, 105), *call]
             yield ("library", "utf8", f"{line}-{first}", last, expected, topic, spans)
+        # Include the actual construction and invocation of the chunk
+        # and both assertions inside checksyntax, not a decoded payload.
+        yield (
+            "library",
+            "utf8",
+            f"{line}-checksyntax",
+            line,
+            5,
+            "compiled Unicode escapes after the three initial checks",
+            [(19, 35), (40, 49), (105, 105), *call],
+        )
         yield (
             "library",
             "utf8",
@@ -1620,8 +1720,9 @@ def utf8_cases():
         )
 
 
+UTF8_GAPS = {"239-full", "247-full"}
 for case in utf8_cases():
-    destination = OPEN_RANGES if case[2].endswith("-full") else RANGES
+    destination = OPEN_RANGES if case[2] in UTF8_GAPS else RANGES
     destination.append(case)
 
 
@@ -1632,7 +1733,9 @@ def run_probe(case):
     attempts = []
     # Retry only on missing glyphs. A semantic stop is a result, even if a
     # longer transport could have given the shaper more operations.
-    for fuel in (0, 8192, 16384, 32768, 65536, 131072, 262144):
+    # The next doubling (524288) fails even on a 12-byte assertion in
+    # HarfBuzz 15. Leave room for the original chunk below that boundary.
+    for fuel in (0, 8192, 16384, 32768, 65536, 131072, 262144, 516096):
         data = wire(src, None, fuel) if fuel else src
         try:
             d = shape(data, lua_bytes=len(src))
@@ -1955,7 +2058,8 @@ def observe(workers=1):
             topic,
         )
     # Each worker gets its own font and HarfBuzz buffer. Names must be
-    # unique before any files are written. map preserves the ledger order.
+    # unique before any files are written. Schedule large assertion groups
+    # early but emit records in the same order as the sequential run.
     names = [row["name"] for row in rows] + [case[0] for case in pending]
     assert len(set(names)) == len(names)
     if workers == 1:
@@ -1963,8 +2067,12 @@ def observe(workers=1):
             record(*run_probe(case))
     else:
         with ProcessPoolExecutor(workers) as pool:
-            for result in pool.map(run_probe, pending):
-                record(*result)
+            jobs = {
+                case[0]: pool.submit(run_probe, case)
+                for case in sorted(pending, key=lambda case: -(case[3] or 0))
+            }
+            for name in names[len(rows) :]:
+                record(*jobs[name].result())
     totals = {}
     for category in ("syntax-accept", "syntax-reject", "language", "library"):
         c = Counter(row["verdicts"][category] for row in rows if category in row["verdicts"])

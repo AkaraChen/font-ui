@@ -50,8 +50,8 @@ def syntax(m, look, take, remove, ops):
         *BUILTINS,
         *FIELDS,
     ]
-    strings = [*LIT, *SINGLE, "emptyString", *COLORS, *STYLES]
-    literal = [*CONSTANTS, *strings, *INTEGERS]
+    strings = ["chunkString", *LIT, *SINGLE, "emptyString", *COLORS, *STYLES]
+    literal = ["chunkValue", *CONSTANTS, *strings, *INTEGERS]
     then = ["then", "thenElse"]
     alt = ["else", *ELSE]
     end = ["end", *FI]
@@ -111,6 +111,9 @@ def syntax(m, look, take, remove, ops):
     policies = ["noGlobals", "readOnlyGlobals", "anyGlobals"]
     bindings = [*mutable.values(), *fixed.values(), *policies]
     pending.extend(bindings)
+    for reason in ["paren", "operand", "statement", "return", "for"]:
+        error = "syntax.error." + reason
+        r([error, bindings], [error])
     # Fuse token consumption and lookahead. Both use the same cursor
     # and this avoids an extra round trip to distant source tokens.
     look(["validate"], ["checkStmt"])
@@ -137,6 +140,10 @@ def syntax(m, look, take, remove, ops):
     look(["checkStmt", UNTIL, "inRepeat"], ["operand", "untilCond"], [take])
     r(["checkStmt", closing], ["syntax.error.block"])
     r(["checkStmt", literal], ["syntax.error.statement"])
+    r(
+        ["checkStmt", ["mul", "add", "divide", "comma", "eq", "lt", "gt"]],
+        ["syntax.error.statement"],
+    )
     r(["checkStmt", "ls"], ["syntax.error.statement"])
     look(["checkStmt", WHILE], ["operand", "loopCondition"], [take])
     look(["checkStmt", FOR], ["forName"], [take])
@@ -432,6 +439,7 @@ def syntax(m, look, take, remove, ops):
     ]:
         r([state, TOKENS], ["abandon"])
     r(["abandon", pending], ["abandon"])
+    r(["abandon", "checkLoaded"], ["load.unsupported"])
     r(
         ["abandon", "main"],
         ["syntax.unchecked", "stmt", "main"],
