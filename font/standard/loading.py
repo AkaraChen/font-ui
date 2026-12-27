@@ -797,9 +797,10 @@ def loader(
         ["syntax.error.attribute", "globalCloseError", "checkLoaded", "compileFrame", ENV],
         ["errorLocation", "globalCloseError"],
     )
-    r(["syntax.error.global", "constPrefix", TOKENS], ["syntax.error.global", "constPrefix"])
-    for kind in ("constPrefix", "undeclaredPrefix"):
-        prefix = ["constPrefix"] if kind == "constPrefix" else []
+    for kind in ("constPrefix", "envPrefix", "undeclaredPrefix"):
+        prefix = [kind] if kind != "undeclaredPrefix" else []
+        if prefix:
+            r(["syntax.error.global", kind, TOKENS], ["syntax.error.global", kind])
         r(
             ["syntax.error.global", *prefix, "checkLoaded", "compileFrame", ENV],
             ["globalSite", "?", kind],
@@ -810,7 +811,10 @@ def loader(
             ["new", "pair", 2, kind, "constMessage" if prefix else "undeclaredName"],
         )
     r(["undeclaredName", PTR], ["new", "pair", "undeclaredEnd", 2, "errorLocation"])
-    r(["globalSite", "?", ["constPrefix", "undeclaredPrefix"]], ["errorLocation", "badGlobal"])
+    r(
+        ["globalSite", "?", ["constPrefix", "envPrefix", "undeclaredPrefix"]],
+        ["errorLocation", "badGlobal"],
+    )
     r(["syntax.error.global", TOKENS], ["syntax.error.global"])
     for err, msg in [
         ("syntax.error.global", "badGlobal"),

@@ -64,6 +64,7 @@ ERRORS = {
     "badArguments": "function arguments expected",
     "badThen": "'then' expected",
     "badBlock": "unmatched block delimiter",
+    "envPrefix": "_ENV is global when accessing variable '",
     "undeclaredPrefix": "variable '",
     "undeclaredEnd": "' not declared",
     "badGlobal": "global variable not declared",

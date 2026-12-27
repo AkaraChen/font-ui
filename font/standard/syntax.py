@@ -119,7 +119,7 @@ def syntax(m, look, take, remove, ops, copy, drop):
     mutable = {n: "mutable." + n for n in names}
     fixed = {n: "fixed." + n for n in names}
     policies = ["noGlobals", "readOnlyGlobals", "anyGlobals"]
-    bindings = [*mutable.values(), *fixed.values(), *policies]
+    bindings = [*mutable.values(), *fixed.values(), *policies, "globalBinding", "globalEnvironment"]
     # A loaded chunk uses a fresh lexical stack. A label remains
     # visible in nested blocks but never crosses a function boundary.
     from lex import DYNAMIC
@@ -159,7 +159,8 @@ def syntax(m, look, take, remove, ops, copy, drop):
         ["syntax.error.attribute", "globalCloseError", pending],
         ["syntax.error.attribute", "globalCloseError"],
     )
-    r(["syntax.error.global", "constPrefix", pending], ["syntax.error.global", "constPrefix"])
+    for prefix in ("constPrefix", "envPrefix"):
+        r(["syntax.error.global", prefix, pending], ["syntax.error.global", prefix])
     pending.extend(INTEGERS[1:255])
     for reason in (
         "duplicate",
@@ -283,18 +284,44 @@ def syntax(m, look, take, remove, ops, copy, drop):
     look(["checkStmt", "global"], ["globalPolicy"], [take])
     look(["globalPolicy", "mul"], ["checkStmt", "anyGlobals"], [take])
     look(["globalPolicy", "lt"], ["globalPrefixAttr"], [take])
-    look(["globalPrefixAttr", SPELL["const"]], ["prefixClose"], [take])
+    look(["globalPrefixAttr", SPELL["const"]], ["globalPrefixClose"], [take])
     r(["globalPrefixAttr", SPELL["close"]], ["syntax.error.attribute", "globalCloseError"])
     r(["globalPrefixAttr", TOKENS], ["syntax.error.attribute"])
+    look(["globalPrefixClose", "gt"], ["globalFixed"], [take])
+    look(["globalFixed", "mul"], ["checkStmt", "readOnlyGlobals"], [take])
     look(["globalPolicy", SPELL["none"]], ["checkStmt", "noGlobals"], [take])
-    look(["globalPolicy", names], ["globalAnnotation", 2], [take])
-    look(["globalAnnotation", "lt", names], ["globalAttr", (3, fixed)], [take])
-    look(["globalAttr", SPELL["const"]], ["constClose"], [take])
-    r(["globalAttr", SPELL["close"]], ["syntax.error.attribute", "globalCloseError"])
-    r(["globalAttr", TOKENS], ["syntax.error.attribute"])
-    r(["globalAnnotation", TOKENS, names], ["optionalInit", 2, (3, mutable)])
+    # Each explicitly global name still participates in lexical shadowing.
+    # Record the storage class next to its binding. The special _ENV marker
+    # affects accesses to global names, not reads of ordinary locals.
+    for mode, next_name, table in [
+        ("globalPolicy", "globalMutable", mutable),
+        ("globalFixed", "globalFixed", fixed),
+    ]:
+        annotation = next_name + "Annotation"
+        after = next_name + "After"
+        attr = next_name + "Attr"
+        close = next_name + "Close"
+        declare = {
+            k: (["globalEnvironment"] if k == "_ENV" else []) + [v, "globalBinding"]
+            for k, v in table.items()
+        }
+        force = {
+            k: (["globalEnvironment"] if k == "_ENV" else []) + [v, "globalBinding"]
+            for k, v in fixed.items()
+        }
+        for state in dict.fromkeys((mode, next_name)):
+            look([state, names], [annotation, 2], [take])
+        look([annotation, "lt", names], [attr, 3], [take])
+        look([attr, SPELL["const"], names], [close, (3, force)], [take])
+        r([attr, SPELL["close"], names], ["syntax.error.attribute", "globalCloseError"])
+        r([attr, TOKENS, names], ["syntax.error.attribute"])
+        look([close, "gt"], [after], [take])
+        r([close, TOKENS], ["syntax.error.attribute"])
+        r([annotation, TOKENS, names], [after, 2, (3, declare)])
+        look([after, "comma"], [next_name], [take])
+        look([after, "eq"], ["operand", "initializer"], [take])
+        r([after, TOKENS], ["checkStmt", 2])
     r(["globalPolicy", TOKENS], ["checkTarget", 2, "global"])
-    look(["constName", "mul"], ["checkStmt", "readOnlyGlobals"], [take])
     look(["checkStmt", "local"], ["checkLocal"], [take])
     # Global attributes accept const, but never close.
     look(["checkLocal", "lt"], ["prefixAttr"], [take])
@@ -371,20 +398,41 @@ def syntax(m, look, take, remove, ops, copy, drop):
         ],
         visible=policies,
     )
+    env_error = a.change(
+        {k: ["syntax.error.global", "envPrefix"] for k in ("checkName", "tailExpr")}
+    )
+    check_env = m.projection(
+        [(["H", ["checkName", "tailExpr"], "globalEnvironment"], [(1, env_error)])],
+        visible=[mutable["_ENV"], fixed["_ENV"], "checkLoaded", "main"],
+    )
+    # The per-name lookup sees exactly the nearest binding. Its adjacent
+    # marker distinguishes environment-backed entries from local cells.
+    mark = a.change({v: [v, "envNeeded"] for v in [*mutable.values(), *fixed.values()]})
+    storage = a.context(
+        [([[*mutable.values(), *fixed.values()]], [(0, mark)], [], ["globalBinding"])]
+    )
+    require_env = m.projection(
+        [(["H", "envNeeded"], [(1, a.change({"envNeeded": []})), (0, check_env)])]
+    )
     for n in (
         NAMES + list(SPELL.values()) + ["global", "self", "n", "_VERSION", "_G", "_ENV", *BUILTINS]
     ):
         probe = m.a.context(
             [
                 (["H", "checkName", list(fixed.values())], [(2, capture_name), (1, invalid)]),
-                (["H", ["checkName", "tailExpr"], [*mutable.values(), *fixed.values()]], []),
-                (["H", ["checkName", "tailExpr"]], [(0, policy)]),
+                (
+                    ["H", ["checkName", "tailExpr"], [*mutable.values(), *fixed.values()]],
+                    [(2, storage), (0, require_env)],
+                ),
+                (
+                    ["H", ["checkName", "tailExpr"]],
+                    [(0, check_env)] if n == "_ENV" else [(0, policy), (0, check_env)],
+                ),
             ],
             visible=["H", "checkName", "tailExpr", mutable[n], fixed[n]],
         )
         r(["checkTarget", ["eq", "comma"], n], ["checkName", 2], after=[probe])
-        if n != "_ENV":
-            look(["operand", n], ["tailExpr"], [take], after=[probe])
+        look(["operand", n], ["tailExpr"], [take], after=[probe])
     r(["checkTarget", TOKENS, names], ["checkName", 2])
     look(["checkName", "eq"], ["operand", "initializer"], [take])
     look(["checkName", "comma"], ["nextTarget"], [take])

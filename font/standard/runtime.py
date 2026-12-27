@@ -623,6 +623,8 @@ def runtime(m):
         "keyLiteral",
         "clickValue",
         "bothFactors",
+        "decimalDivisor",
+        "bothFixed",
         "floorBoth",
         "jumpParent",
         "found",

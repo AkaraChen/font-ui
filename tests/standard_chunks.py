@@ -13,6 +13,14 @@ import uharfbuzz as hb
 from standard import ALL, FONT, ROOT, dump, sha, shape, wire
 
 FILES = {
+    "all": "f1b8b8075a71e7abc40260f6b9112e8d2a1057772f26374df4bc800d10296309",
+    "memerr": "02cc2a754e688bdfcbf507e009d899c4d367f27ced45094b68fdf208a6912491",
+    "main": "844d13f96bdbf03a554b8b466fdf21aeac2bcddb907ad2b971814c994898d457",
+    "api": "1601abc0d700cba2240c123afd513c2bb638e378b7cf11470edbbac8291efce0",
+    "files": "fe0469dd776f79ae0ffb8a09a011c379b290539d2cb6bc4afc0f22c597792b86",
+    "heavy": "fe806b885b962d67a1856d65c2d5cc0d0c2aa7c105b8321ced41498bdb1e2f8d",
+    "big": "6396916f2f7c857cf1e1bfa70e5de58bbdbcf44984357c2c4d1578d33eee12e6",
+    "tracegc": "b064a642e2d5d22c2101ec4fe0a5d805ba633ca5b69470d20ec48b4ee5ca360b",
     "code": "b63335ff980dd318f1cc4aa81bbd54952afc7ac3688c7d9042ea4c45e9993663",
     "cstack": "52ad964a0cf6161c58161d9dd0fcbec81bec949fb7ebd4ea1201c5c978df899c",
     "verybig": "2b6d30c69cbe6974068881108eae297bdedd275b429be8ec614bf5f8ee89707e",
@@ -143,6 +151,187 @@ def cases_by_name():
         cases[name] = partial(run_case, name, *args, **kwargs)
 
     # These are controls, separate from the byte-exact upstream examples.
+    for i, (src, count, status, fuel) in enumerate(
+        [
+            (
+                'local f,e=load("global _ENV, abc; abc = 10") assert(not f and string.find(e,"_ENV is global when accessing variable \'abc\'"))',
+                1,
+                RETURNED,
+                8192,
+            ),
+            (
+                'local f,e=load("global _ENV, abc; return abc") assert(not f and string.find(e,"variable \'abc\'"))',
+                1,
+                RETURNED,
+                0,
+            ),
+            (
+                'local f,e=load("global _ENV; return _ENV") assert(not f and string.find(e,"variable \'_ENV\'"))',
+                1,
+                RETURNED,
+                0,
+            ),
+            (
+                'local f,e=load("global _ENV, abc; local abc=22; return abc") assert(f and f()==22)',
+                1,
+                RETURNED,
+                0,
+            ),
+            (
+                'local f,e=load("global _ENV, abc; local _ENV={}; abc=6; return abc") assert(f and f()==6)',
+                1,
+                RETURNED,
+                8192,
+            ),
+            (
+                'local f,e=load("do global _ENV, a end; return 42") assert(f and f()==42)',
+                1,
+                RETURNED,
+                0,
+            ),
+            (
+                'local f,e=load("global m,_ENV,n; local m=3; return n") assert(not f and string.find(e,"variable \'n\'"))',
+                1,
+                RETURNED,
+                0,
+            ),
+            (
+                'local f,e=load("local m=3;global _ENV,m;return m") assert(not f and string.find(e,"variable \'m\'"))',
+                1,
+                RETURNED,
+                0,
+            ),
+            (
+                'local f,e=load("global<const>_ENV,m;return m") assert(not f and string.find(e,"variable \'m\'"))',
+                1,
+                RETURNED,
+                0,
+            ),
+            (
+                'local f,e=load("global _ENV; global *; return q") assert(not f and string.find(e,"variable \'q\'"))',
+                1,
+                RETURNED,
+                0,
+            ),
+            (
+                'local f,e=load("global _ENV, m; local function g(m) return m end return g(42)") assert(f and f()==42)',
+                1,
+                RETURNED,
+                0,
+            ),
+            (
+                'local f,e=load("global _ENV, m; local function g() return m end return g()") assert(not f and string.find(e,"variable \'m\'"))',
+                1,
+                RETURNED,
+                0,
+            ),
+            (
+                'local f,e=load("global _ENV, m; if false then m=20 end") assert(not f and string.find(e,"variable \'m\'"))',
+                1,
+                RETURNED,
+                0,
+            ),
+            (
+                'local f,e=load("global X, v<close>") assert(not f and string.find(e,"cannot be"))',
+                1,
+                RETURNED,
+                0,
+            ),
+            (
+                'local f,e=load("global x<close>, y") assert(not f and string.find(e,"cannot be"))',
+                1,
+                RETURNED,
+                0,
+            ),
+            (
+                'local f,e=load("global x <const>, y; x=1") assert(not f and string.find(e,"const variable \'x\'"))',
+                1,
+                RETURNED,
+                0,
+            ),
+            ('local f,e=load("global _ENV, abc; abc = 10") assert(f)', 0, FAILED, 0),
+            ('local f,e=load("local _ENV = {}; global abc; abc = 10") assert(not f)', 0, FAILED, 0),
+        ],
+        1,
+    ):
+        check(f"env-access-{i}", src, count, status=status, fuel=fuel)
+
+    for i, (src, count, status, fuel) in enumerate(
+        [
+            (
+                "local t='0123456789' for i=1,10 do t=t..t end assert(string.len(t)==10240)",
+                1,
+                RETURNED,
+                8192,
+            ),
+            (
+                "local a='q'..'r' local t=a..a for i=1,12 do t=t..t end assert(#t==16384 and rawlen(t)==16384)",
+                1,
+                RETURNED,
+                8192,
+            ),
+            (
+                "local t='='..'!' local s='foo'..'bar' assert(#(t..s)==8 and #(s..t)==8)",
+                1,
+                RETURNED,
+                0,
+            ),
+            (
+                "local t='A\\0B'..'C' local u=t..t assert(#u==8 and string.byte(u,6)==0)",
+                1,
+                RETURNED,
+                0,
+            ),
+            ('local t=string.rep("abc",47) assert(#(t..t)==282 and #t==141)', 1, RETURNED, 8192),
+            (
+                'local t=string.rep("abc",47) local z=string.rep("q",7) assert(#(t..z)==148)',
+                1,
+                RETURNED,
+                8192,
+            ),
+            ("local s='a' for i=1,11 do s=s..s end assert(#s == 2048)", 1, RETURNED, 8192),
+            ("local x=12.5 assert(#(x..x)==8)", 1, RETURNED, 0),
+            ('local s="12".."34" local t="1".."234" assert(#(s..t)==8)', 1, RETURNED, 0),
+            ("local t=''..'' assert(string.len(t..t)==0)", 1, RETURNED, 0),
+            (
+                "local v=string.char(1,2,3,4) local w=v..v assert(#w==8 and #(v..v..v)==12)",
+                1,
+                RETURNED,
+                0,
+            ),
+            ("local s='a' for i=1,11 do s=s..s end assert(#s == 1024)", 0, FAILED, 8192),
+            ("local s='a'..'z' local r=s..s assert(#r==2)", 0, FAILED, 0),
+        ],
+        1,
+    ):
+        check(f"shared-bytes-{i}", src, count, status=status, fuel=fuel)
+
+    for i, (src, count, status, fuel) in enumerate(
+        [
+            ("assert(3.78 / 4 == 0.945)", 1, RETURNED, 8192),
+            ("assert(-3.78 / 4 == -0.945)", 1, RETURNED, 8192),
+            ("assert(3.78 / -4 == -0.945)", 1, RETURNED, 8192),
+            ("assert(-3.78 / -4 == 0.945)", 1, RETURNED, 8192),
+            ("assert(.125/5==.025)", 1, RETURNED, 0),
+            ("assert(4.5 / 2 == 2.25)", 1, RETURNED, 8192),
+            ("assert(4.5 / 3 == 1.5)", 1, RETURNED, 8192),
+            ("assert(12.375 / 5 == 2.475)", 1, RETURNED, 8192),
+            ("assert(998.75/125==7.99)", 1, RETURNED, 8192),
+            ("assert(-498.25/25==-19.93)", 1, RETURNED, 8192),
+            ("assert(16.125 / 5 == 3.225)", 1, RETURNED, 8192),
+            ("assert(0.302 / 2 == .151)", 1, RETURNED, 8192),
+            ("assert(1.75 / 5 == .35)", 1, RETURNED, 8192),
+            ('assert(math.type(2.5/2)=="float")', 1, RETURNED, 8192),
+            ("assert(3.78/4 == .946)", 0, FAILED, 8192),
+            ("assert(-4.5/3>0)", 0, FAILED, 8192),
+            ("assert(1/0.125==8)", 1, RETURNED, 8192),
+            ("assert(3.78/4.0==.945)", 1, RETURNED, 8192),
+            ("assert(1.125/.25==4.5)", 1, RETURNED, 8192),
+        ],
+        1,
+    ):
+        check(f"exact-decimal-{i}", src, count, status=status, fuel=fuel)
+
     for i, (src, count, status, fuel) in enumerate(
         [
             (

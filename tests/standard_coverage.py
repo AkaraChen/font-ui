@@ -23,14 +23,23 @@ from standard import FONT, ROOT, dump, sha, shape, wire
 OPEN_RANGES = [
     (
         "library",
-        "goto",
-        297,
-        385,
-        18,
-        "global diagnostics, name shadowing and redeclarations",
-        [(4, 6), (297, 385)],
+        "memerr",
+        224,
+        227,
+        0,
+        "round trip the test program through dump and load",
+        [(194, 200), (224, 227)],
     ),
-    ("library", "goto", 320, 321, 1, "_ENV cannot be global", [(4, 6), (297, 300), (320, 321)]),
+    # Include the assertion inside the generated chunk in big.lua.
+    (
+        "library",
+        "big",
+        12,
+        25,
+        3,
+        "build and load the large array constructor into a separate environment",
+    ),
+    ("library", "heavy", 54, 64, 2, "load just below and above the instruction limit"),
     ("library", "goto", 17, 19, 2, "label outside loaded block", [(4, 6), (12, 15), (17, 19)]),
     ("library", "goto", 21, 23, 2, "duplicate label diagnostic", [(4, 6), (12, 15), (21, 23)]),
     (
@@ -52,15 +61,6 @@ OPEN_RANGES = [
         8,
         "protected assertions and source locations",
         [(6, 6), (644, 676)],
-    ),
-    (
-        "language",
-        "code",
-        12,
-        21,
-        1,
-        "mixed local and constant initialization after constant expressions",
-        [(4, 4), (12, 21)],
     ),
     (
         "library",
@@ -185,11 +185,74 @@ OPEN_RANGES = [
 # exercise jump validation only. Keep the actual runtime stop on file
 # without crediting or penalizing any assertion in the random tests.
 SYNTAX_RANGES = [
+    ("syntax", "tracegc", 1, 45, None, "module syntax only, runtime depends on io.stderr"),
+] + [
     ("syntax", "math", first, last, None, "control flow across a complete loop")
     for first, last in [(891, 925), (928, 960), (962, 978)]
 ]
 
 RANGES = [
+    ("library", "all", 1, 57, 0, "entry banner through the first print, before seeding"),
+    # Only the bodies and their lexical dependencies. The outer testamem
+    # calls require the C harness to set and count allocation failures.
+    ("language", "memerr", 143, 150, 0, "inner scope closes before returning the flag"),
+    ("library", "memerr", 219, 220, 0, "replacement function called on both captures"),
+    (
+        "language",
+        "memerr",
+        255,
+        258,
+        0,
+        "returned closure captures its argument",
+        [(253, 253), (255, 258)],
+    ),
+    ("library", "memerr", 262, 267, 1, "length of the first yield and a second resume"),
+    (
+        "library",
+        "memerr",
+        274,
+        274,
+        0,
+        "concatenate 100 strings with 99 separators",
+        [(271, 272), (274, 274)],
+    ),
+    ("language", "memerr", 279, 282, 0, "non-tail recursion returns 101"),
+    (
+        "library",
+        "goto",
+        297,
+        385,
+        18,
+        "global diagnostics, name shadowing and redeclarations",
+        [(4, 6), (297, 385)],
+    ),
+    ("library", "goto", 320, 321, 1, "_ENV cannot be global", [(4, 6), (297, 300), (320, 321)]),
+    (
+        "language",
+        "code",
+        12,
+        21,
+        1,
+        "mixed local and constant initialization after constant expressions",
+        [(4, 4), (12, 21)],
+    ),
+    (
+        "library",
+        "api",
+        898,
+        898,
+        1,
+        "load and call a table insertion without the surrounding C finalizer",
+    ),
+    (
+        "library",
+        "files",
+        338,
+        340,
+        1,
+        "string length after ten concatenations",
+        [(4, 4), (338, 340)],
+    ),
     (
         "library",
         "goto",
@@ -2628,6 +2691,18 @@ def utf8_cases():
 
 RANGES.extend(utf8_cases())
 
+# A returned status and zero assertions alone cannot establish the value
+# of a callback. Check its single immediate result or exact printed bytes.
+OBSERVABLES = {
+    ("all", 1): {"stdout_hex": b"\n\tStarting Tests\n".hex()},
+    ("memerr", 143): {"single_result": "true"},
+    ("memerr", 219): {"single_result": "true"},
+    ("memerr", 224): {"single_result": "true"},
+    ("memerr", 255): {"single_result": "true"},
+    ("memerr", 274): {"single_result": "true"},
+    ("memerr", 279): {"single_result": "num101"},
+}
+
 
 def run_probe(case):
     """Shape one independent input and keep the raw glyphs beside its source."""
@@ -2650,6 +2725,13 @@ def run_probe(case):
                 "input_sha256": sha(data),
                 "font_sha256": sha(FONT),
             }
+    if "single_result" in origin.get("observables", {}) and d["status"] == RETURNED:
+        names = [name for _, name, _ in d["glyphs"]]
+        at = names.index("chunk.done") + 1
+        if names[at : at + 1] == ["argc1"]:
+            at += 1
+        if names[at + 1 : at + 2] == ["depth0"]:
+            d["single_result"] = names[at]
     d.update(fuel=fuel, source_sha256=sha(src), budget_failures=attempts)
     dump(f"chunks/{name}.json", d)
     d.pop("glyphs", None)
@@ -2672,7 +2754,27 @@ def additional_cases():
     ]:
         spans = context[0] if context else [(first, last)]
         src = b"".join(excerpt(file, a, b) for a, b in spans)
-        probe(file, first, {"category": category, "ranges": spans}, src, count, topic)
+        origin = {"category": category, "ranges": spans}
+        if (file, first) in OBSERVABLES:
+            origin["observables"] = OBSERVABLES[file, first]
+        probe(file, first, origin, src, count, topic)
+    # Only the -e payload is Lua. Do not count this as a CLI check.
+    raw = excerpt("main", 516, 516)
+    start = raw.index(b"lua -e ") + len(b"lua -e ")
+    assert raw[start : start + 2] == b'a"'
+    probe(
+        "main",
+        516,
+        {
+            "category": "reject",
+            "lines": [516, 516],
+            "byte_range_in_line": [start, start + 1],
+            "diagnostics": ["syntax.error.statement"],
+        },
+        raw[start : start + 1],
+        0,
+        "bare identifier passed to -e",
+    )
     # Recover the exact load inputs from pinned byte spans. The two
     # helpers prepend a literal "return ". Decode only the documented
     # escapes in their quoted arguments. These probes test rejection,
@@ -2981,6 +3083,7 @@ def observe(workers=1):
                 status == RETURNED
                 and d.get("assertions_passed") == count
                 and not d.get("assertions_failed")
+                and all(d.get(k) == v for k, v in origin.get("observables", {}).items())
             )
             if status in ("assertion-failed", "runtime-error", REJECTED) or (
                 status == RETURNED and not complete
@@ -3000,6 +3103,7 @@ def observe(workers=1):
                     "syntax": "reject" if negative else "accept",
                     "status": None if syntax_only else REJECTED if negative else RETURNED,
                     "assertions": count,
+                    **origin.get("observables", {}),
                 },
                 "observed": {
                     k: d.get(k)
@@ -3016,6 +3120,7 @@ def observe(workers=1):
                         "next",
                         "trace",
                         "stdout_hex",
+                        "single_result",
                     )
                 },
                 "glyphs": f"chunks/{name}.json",

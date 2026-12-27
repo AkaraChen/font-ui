@@ -244,7 +244,16 @@ def tables(m, look, take, register, get_target, target, promote, argc):
         ["indexed", 2, "?", "lastIndex", 2, 3, (3, target)],
         after=get_target,
     )
+    # A concatenation may share either child with other strings. When
+    # both links refer to the same immutable subtree, evaluate its byte
+    # length once and multiply by two, using the ordinary wide ALU.
+    r(["sizeOf", "pair", PTR, PTR, PTR], ["compare", 3, 4, "sharedLength", 4, 5])
+    r(["sameValue", "sharedLength", PTR, PTR], ["read", 3, "sizeOf", 3, "multiplyLength", INT[2]])
     r(["sizeOf", ["string", "pair"], VAL, VAL, PTR], ["countBytes", 5])
+    r(
+        ["sizeOf", DATA, DATA, DATA, PTR, "multiplyLength", INT],
+        ["countBytes", 5, "multiplyLength", 7],
+    )
     r(["array", "table", PTR, SIGNED], ["read", 3, "entry"])
     r(["array", "table", "nil", INT], ["seekEntry", 3])
     r(["seekEntry", "nil", keys], ["got", "nil"])

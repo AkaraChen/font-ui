@@ -930,6 +930,79 @@ def numbers(m, take, register, look, promote):
     r(["got", ZERO, "exactParts", parts], ["floorDiv", UINT[1000], 4, "fixedParts", ZERO, ZERO])
     r(["got", UINT[1:], "exactParts"], ["unsupported.microProduct"])
 
+    # Divide a fixed decimal by an integer without dropping its tail.
+    # Work in thousandths, preserving both the whole and fractional
+    # limbs through wide division. Only commit an exact quotient.
+    for fraction, divisor, finish in (
+        (UINT[1:1000], UINT[1:], "fixedPositive"),
+        (UINT[1:1000], negative, "negateProduct"),
+        (negative, UINT[1:], "negateProduct"),
+        (negative, negative, "fixedPositive"),
+    ):
+        r(
+            ["decimalLeftOp", "decimalValue", fraction, SIGNED, divisor, "divide"],
+            ["scaleFixed", (3, absolute), (4, absolute), "fixedDividend", (5, absolute), finish],
+        )
+    r(["divide", PTR, PTR], ["read", 2, "decimalDivisor", 3])
+    product(
+        ["decimalDivisor", "decimalValue", ZERO, nonzero, PTR],
+        ["read", 5, "decimalLeftOp", 4, "divide"],
+    )
+    product(
+        ["decimalDivisor", "decimalValue", nonzero, SIGNED, PTR],
+        ["read", 5, "bothFixed", 3, 4],
+    )
+    # When the divisor also has a fractional part, scale both inputs
+    # once. Carry the remaining factor of 1000 in the numerator.
+    product(
+        ["bothFixed", "decimalValue", ZERO, SIGNED, nonzero, SIGNED],
+        ["decimalOp", "decimalValue", 5, 6, 4, "divide"],
+    )
+    for fraction, factor, finish in (
+        (UINT[1:1000], UINT, "fixedPositive"),
+        (UINT[1:1000], negative, "negateProduct"),
+        (negative, UINT, "negateProduct"),
+        (negative, negative, "fixedPositive"),
+    ):
+        r(
+            ["decimalOp", "decimalValue", fraction, SIGNED, factor, "divide"],
+            [
+                "scaleFixed",
+                (3, absolute),
+                (4, absolute),
+                "scaleNumerator",
+                ZERO,
+                (5, absolute),
+                finish,
+            ],
+        )
+        product(
+            ["bothFixed", "decimalValue", fraction, SIGNED, factor, SIGNED],
+            [
+                "scaleFixed",
+                (5, absolute),
+                (6, absolute),
+                "scaleNumerator",
+                (3, absolute),
+                (4, absolute),
+                finish,
+            ],
+        )
+    product(
+        ["got", parts, "scaleNumerator", UINT, UINT],
+        ["scaleFixed", 4, 5, "shiftNumerator", 2],
+    )
+    r(["got", parts, "shiftNumerator", parts], ["mul", UINT[1000], 2, "fixedDividend", 4])
+    product(
+        ["got", parts, "fixedDividend", parts],
+        ["mod", 4, 2, "fixedRemainder", 2, 4],
+    )
+    product(
+        ["got", ZERO, "fixedRemainder", parts, parts],
+        ["floorDiv", 5, 4, "fixedParts", ZERO, ZERO],
+    )
+    r(["got", [*UINT[1:], *PTR], "fixedRemainder"], ["unsupported.fractionPrecision"])
+
     # Fractions carry their own sign. When an integer crosses zero
     # borrow a unit to keep both limbs of a decimal pointing the same way.
     for state in ("decimalOp", "decimalLeftOp"):
