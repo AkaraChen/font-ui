@@ -1,21 +1,23 @@
-import { advance } from './port.mjs'
+import { advance, layout, tuples } from './port.mjs'
 import { compose } from './text.mjs'
-import { prepare, plot, ticks } from './series.mjs'
+import { prepare, plot } from './series.mjs'
 
 const cp = String.fromCharCode
-const total = a => a.reduce((x, y) => x + y, 0)
-const max = a => Math.max(0, ...a)
+const text = n => n.letters ? n.letters.map(c => cp(c.charCodeAt(0) % 128)).join('')
+  : n.children.map(c => c.label || text(c)).filter(Boolean).join(', ')
 
-// Positions are relative to the parent until paint. One source fragment
-// can be attached in several independent containers, at different widths.
+// A slot and its mounted children can have different responsive scopes.
+// Feed the resolved width back when the parent grants a flexible slot.
 export function flow(model, view, focus) {
   const { resolve, matches } = prepare(model)
+  function scope(n, available) {
+    return layout(1, [view.width, available, n.minWidth, n.maxWidth, n.above, n.below,
+      n.wide, n.px ?? n.pad, n.horizontal], 3)
+  }
   function expand(list, available, record, depth = 0) {
     if (depth > 48) throw Error('Circular slot')
     return list.flatMap(n => {
-      if (view.width < +n.minWidth || view.width >= +n.maxWidth) return []
-      if (!model.enabled(n) || available < +n.above || available >= +n.below) return []
-      if (n.selectBy && !matches(n, record)) return []
+      if (!model.enabled(n) || !scope(n, available)[0] || (n.selectBy && !matches(n, record))) return []
       return n.slot ? expand(model.get(n.slot), available, n.record || record, depth + 1)
         : [record ? {...n, record} : n]
     })
@@ -23,145 +25,82 @@ export function flow(model, view, focus) {
   function box(source, available, depth = 0) {
     if (depth > 48) throw Error('Circular flow')
     const n = resolve(source)
-    n.row = n.horizontal === 1
-    n.px = Number(n.px ?? n.pad)
-    n.py = Number(n.py ?? n.pad)
+    const [, basis, inner] = scope(n, available)
+    n.px ??= n.pad
+    n.py ??= n.pad
     n.flex ||= !!n.grow
-    n.x = n.y = 0
-    const basis = +n.wide || available
-    const inside = basis - 2 * n.px
-    n.children = expand(n.children, basis, n.record).map(c => box(c, n.row ? basis : inside, depth + 1))
-    const natural = n.children.map(c => c.natural)
-    const span = n.letters ? Math.ceil(total(n.letters.map(advance)))
-      : n.icon !== undefined ? 16
-      : n.row ? total(natural) + Math.max(0, natural.length - 1) * n.gap
-      : max(natural)
-    n.natural = +n.wide || 2 * n.px + Math.max(span, n.span || 0)
-    n.basis = available
-    n.sourceNode = source
-    return n
+    n.children = expand(n.children, basis, n.record).map(c => box(c, inner, depth + 1))
+    if (n.letters) n.measured = Math.ceil(advance(n.letters.join('')))
+    const [natural] = layout(2, [n.wide, n.px, n.horizontal, n.gap, n.span, n.icon !== undefined,
+      n.measured, n.children.length, ...n.children.map(c => c.natural)], 1)
+    return { ...n, sourceNode:source, basis:available, natural }
   }
-  function wrap(n, width) {
-    const lines = []
-    let i = 0
-    while (i < n.letters.length) {
-      let j = i, space = -1, sum = 0
-      for (; j < n.letters.length; j++) {
-        const c = n.letters[j]
-        if (c.charCodeAt(0) % 128 === 32) space = j
-        sum += advance(c)
-        if (sum > width && j !== i) break
-      }
-      const stop = j < n.letters.length && space > i ? space : j
-      lines.push(n.letters.slice(i, stop).join(''))
-      i = stop < j || space === j ? stop + 1 : j
-    }
-    n.lines = lines
-    return n.leading * lines.length
-  }
-  function place(n, x, y, w) {
-    // A flexible child establishes its responsive scope once the other
-    // siblings' intrinsic spans are known.
+
+  function place(n, x, w) {
     if (n.grow && w !== n.basis) Object.assign(n, box(n.sourceNode, w))
-    Object.assign(n, { x, y, w })
-    const { children, gap, px, py } = n
-    const width = w - 2 * px
-    let h = 0
-    if (n.letters) h = wrap(n, width)
-    else if (n.span !== undefined) h = Math.max(0, n.span)
-    else if (n.icon !== undefined) h = 16
-    else if (n.series) h = +n.high
-    else if (n.ticks) {
-      n.children = ticks(n, width, c => box(c, width))
-      for (const c of n.children) place(c, c.x, 0, c.natural)
-      h = max(n.children.map(c => c.h))
+    Object.assign(n, { x, w, y:0 })
+    const { children, horizontal, gap } = n
+    const [columns, width, ...spans] = layout(3, [w, n.px, horizontal, gap, n.grid, children.length,
+      ...children.flatMap(c => [c.natural, c.flex]),
+      ...children.flatMap(c => [c.natural, c.flex, !!c.letters, c.wide])], 2 + 2 * children.length, 2048)
+    children.forEach((c, i) => place(c, spans[2*i], spans[2*i+1]))
+    let content = n.span ?? 0
+    if (n.letters) {
+      const lines = layout(6, [width, n.letters.length, n.measured, n.leading, n.baseline,
+        ...n.letters.flatMap(c => {
+          const units = Math.round(16 * advance(c))
+          return [c.charCodeAt(0) % 128, units >> 4, units & 15]
+        })], 4, 2048)
+      content = lines.at(-1)
+      n.lines = tuples(lines.slice(0, -1), 3)
     }
-    else if (n.grid && children.length) {
-      const count = children.length
-      let cols = Math.max(1, Math.min(count, Math.floor((width + gap) / (+n.grid + gap))))
-      cols = Math.ceil(count / Math.ceil(count / cols))
-      for (let i = 0; i < count; i += cols) {
-        const row = children.slice(i, i + cols)
-        const edge = j => Math.floor((width + gap) * j / cols)
-        row.forEach((c, j) => place(c, px + edge(j), py + h, edge(j + 1) - edge(j) - gap))
-        const size = max(row.map(c => c.h))
-        for (const c of row) c.h = size
-        h += size + (i + cols < count ? gap : 0)
+    if (n.ticks) {
+      const anchors = layout(13, [width, n.axis, n.ticks.length,
+        ...n.ticks.map(t => Math.ceil(advance(t.letters.join(''))))], 32, 8192)
+      for (const [k, left] of tuples(anchors, 2)) {
+        const c = box(n.ticks[k], width)
+        place(c, left, c.natural)
+        children.push(c)
       }
-    } else if (n.row) {
-      let free = width - Math.max(0, children.length - 1) * gap
-      let flex = 0, left = px
-      for (const c of children) c.flex ? flex++ : free -= c.natural
-      for (const c of children) {
-        let span = c.natural
-        if (c.flex) {
-          span = Math.max(0, Math.floor(free / flex--))
-          free -= span
-        } else if (free < 0 && c.letters) {
-          const shrink = Math.min(-free, Math.max(0, span - 16))
-          span -= shrink
-          free += shrink
-        }
-        place(c, left, py, span)
-        h = Math.max(h, c.h)
-        left += span + gap
-      }
-    } else {
-      for (const c of children) {
-        place(c, px, py + h, +c.wide || width)
-        h += c.h + gap
-      }
-      if (children.length) h -= gap
     }
-    n.content = h
     const minimum = n.viewport === 'sticky' ? view.visibleHeight ?? view.height : n.viewport && view.height
-    n.h = Math.max(+n.high || 0, minimum || 0, h + 2 * py)
+    const sizes = layout(4, [horizontal, columns, n.py, gap, n.high, minimum, content, n.icon !== undefined,
+      children.length, ...children.map(c => c.h)], 2 + 2 * children.length)
+    n.content = sizes.at(-2)
+    n.h = sizes.at(-1)
+    children.forEach((c,i) => { c.y = sizes[2*i]; c.h = sizes[2*i+1] })
   }
 
   const root = box(model.root, view.width)
-  place(root, 0, 0, view.width)
+  place(root, 0, view.width)
   const width = view.width, height = Math.max(1, root.h)
   if (!(width > 0 && width <= 8184 && height <= 8184)) throw Error('Layout capacity')
   const output = compose(view.density)
   const targets = [], runs = [], regions = []
-  function text(n) {
-    return n.letters ? n.letters.map(c => cp(c.charCodeAt(0) % 128)).join('')
-      : n.children.map(c => c.label || text(c)).filter(Boolean).join(', ')
-  }
   function paint(n, left, top) {
     const x = n.x + left, y = n.y + top
-    const { w, h, key, parameter: r } = n
-    function surface(ink, pad = 0, offset = 0) {
-      if (ink) output.surface(ink, Math.max(0, r - pad), x+pad, y+pad+offset, w-2*pad, h-2*pad)
+    const { w, h, key, children } = n
+    output.paint(n, x, y, root.ink, key && key === focus ? root.swatch : 0)
+    if (key) {
+      const area = layout(19, [key.charCodeAt(0), left, top, n.x, n.y, w, h], 5)
+      if (area.length) targets.push({ ...output.hit(...area), label:n.label || text(n) })
     }
-    surface(n.shadow, 0, 2)
-    if (key && key === focus) surface(root.swatch, -2)
-    surface(n.outline)
-    surface(n.ink || (n.outline && root.ink), n.outline ? 1 : 0)
-    if (key) targets.push({ x, y, w, h, key, label:n.label || text(n) })
-    if (n.icon !== undefined) output.glyph(cp(0xe4c0 + +n.icon), x + n.px, y + Math.floor((h - 16) / 2))
     if (n.series) plot(output, n, x, y)
     if (n.lines) {
       runs.push({ text:text(n), x, y, w, h })
-      n.lines.forEach((line, i) => output.line(line, x, y + n.baseline + n.leading * i))
+      for (const [i,j,dy] of n.lines) output.line(n.letters.slice(i,j), x, y + dy)
     }
-    let shift = 0
-    for (const c of n.children) {
-      if (n.row) {
-        if (c.stretch) c.h = h - 2 * n.py
-        else c.y = Math.floor((h - c.h) / 2)
-      } else if (c.flex) {
-        const extra = h - 2 * n.py - n.content - shift
-        c.h += extra
-        shift += extra
-      } else c.y += shift
+    const aligned = layout(5, [n.horizontal, n.py, h, n.content, children.length,
+      ...children.flatMap(c => [c.y, c.h, c.stretch, c.flex])], 3 * children.length)
+    for (const [i,c] of children.entries()) {
+      const [dy, size, limit] = aligned.slice(i*3, i*3+3)
+      c.y = dy
+      c.h = size
       if (c.viewport === 'sticky') {
         const first = targets.length, line = runs.length
         const range = output.record(() => paint(c, x, y))
-        regions.push({
-          range, y: y + c.y, height: c.h, limit: h - n.py - c.y - c.h, offset: 0,
-          items: [...targets.slice(first), ...runs.slice(line)]
-        })
+        regions.push({ range, y: y + c.y, height: c.h, limit, offset: 0,
+          items: [...targets.slice(first), ...runs.slice(line)] })
       } else paint(c, x, y)
     }
   }

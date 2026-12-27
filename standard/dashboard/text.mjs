@@ -1,30 +1,10 @@
-import { advance, measure } from './port.mjs'
+import { advance, layout, tuples } from './port.mjs'
 
 const cp = String.fromCodePoint
-const edges = new Map()
-
-// A pair of independently rasterized edges can leave a partly covered
-// pixel. Lap only opaque pieces, stopping exactly at the outside edge.
-function split(span, place, max, anchored = false) {
-  if (!Number.isInteger(span) || span > 8192) throw Error('Invalid tile extent')
-  for (let at = 0; at < span; ) {
-    const remaining = span - at
-    // Even an exact power of two needs a near and a far origin if it
-    // borders independently positioned corners. Each lap needs 2+ units.
-    const limit = anchored && !at && span > 2 ? span - 1 : remaining
-    const power = Math.min(max, Math.floor(Math.log2(limit)))
-    const far = anchored && at > 0 && 2 ** power === remaining
-    place(far ? span : at, power, far)
-    at += 2 ** power
-    if (at < span) at--
-  }
-}
+const address = (page, index) => cp(page * 256 + index)
 
 export function compose(density = 1) {
-  // GPU text rasterization can draw oversized colour glyphs after
-  // atlas glyphs in the same run. Keep even the page background in
-  // small pieces so it never covers later text, icons or chart strokes.
-  const power = density > 3 ? 4 : 6
+  const scale = Math.round(density * 1024)
   let text = '', recording
   function glyph(g, left, top) {
     if (recording) recording.push([g, left, top])
@@ -63,64 +43,45 @@ export function compose(density = 1) {
       x += advance(letter)
     }
   }
-  function solid(base, x, y, w, h) {
-    split(w, (dx, j, right) => {
-      split(h, (dy, k, bottom) => {
-        const anchor = (right ? 1 : 0) + (bottom ? 2 : 0)
-        glyph(cp(base + 0x3000 * anchor + j * 11 + k), x + dx, y + dy)
-      }, power, y + h < 8184)
-    }, power, x + w < 8184)
+  // The face returns two address displacements and a repeat vector per
+  // axis. The host only relocates these records at their parent origin.
+  function axis(span, dimension, end) {
+    return tuples(layout(10, [span, dimension, scale, end < 8184], 20, 1024), 5)
+      .flatMap(([at, page, slot, count, step]) =>
+        Array.from({length:count}, (_,i) => [at + i * step, page, slot]))
   }
-  function surface(ink, radius, x, y, w, h) {
-    radius = Math.min(radius, Math.floor(Math.min(w, h) / 2))
-    const selector = cp(0xe580 + radius, 0xe700 + ink)
-    if (!edges.has(selector))
-      edges.set(selector, measure('\ue800' + selector + '\ue801' + '\ue813'.repeat(256), 74))
-    const fields = edges.get(selector)
-    const edge = (v, span) => (v < 64 ? v : span - (v - 64))
-    for (let i = 0; i < fields.length; i += 8) {
-      const l = edge(fields[i], w),
-        t = edge(fields[i + 1], h)
-      const r = edge(fields[i + 2], w),
-        b = edge(fields[i + 3], h)
-      if (l >= r || t >= b) continue
-      const base = fields[i + 4] * 16384 + fields[i + 5] * 128 + fields[i + 6]
-      const corner = fields[i + 7]
-      if (corner) glyph(cp(base), x + (corner & 2 ? r : l), y + (corner & 4 ? b : t))
-      else solid(base, x + l, y + t, r - l, b - t)
+  function solid(x, y, w, h, page, slot) {
+    if (!w && !h) return glyph(address(page, slot), x, y)
+    const rows = axis(h, 1, y + h)
+    for (const [dx, p, a] of axis(w, 0, x + w))
+      for (const [dy, q, b] of rows)
+        glyph(address(page + p + q, slot + a + b), x + dx, y + dy)
+  }
+  function paint(n, x, y, paper, focus) {
+    if (!(n.ink || n.shadow || n.outline || focus || n.icon !== undefined)) return
+    const layers = layout(8, [n.w,n.h,n.parameter,n.shadow,focus,n.outline,n.ink,paper,n.icon ?? -1,n.px], 24)
+    for (const [dx,dy,w,h,r,ink] of tuples(layers, 6)) {
+      if (!w && !h) glyph(address(ink,r), x+dx, y+dy)
+      else for (const [i,j,...piece] of tuples(layout(9, [w,h,r,ink], 42), 6))
+        solid(x+dx+i, y+dy+j, ...piece)
     }
   }
-  function bar(g, x, y, h) {
-    const base = 0xf6000 + 16 * (g.codePointAt(0) - 0xe900)
-    split(h, (dy, k) => glyph(cp(base + k), x, y + dy), power)
+  function bar(x, y, h, page, slot) {
+    for (const [dy,p,b] of axis(h, 2, y))
+      glyph(address(page+p, slot+b), x, y+dy)
   }
-  // Lapping a translucent wash would change the colour. At each join
-  // pick a width that reaches the next snapped origin with minimal error.
-  // Leave the last edge free, so the band still fits the requested span.
-  function band(g, x, y, w) {
-    const base = 0xfe000 + 64 * (g.codePointAt(0) - 0xe920)
-    const limit = 2 ** power
-    while (w > 0) {
-      const left = Math.round(x * density)
-      let width = w
-      if (w > limit) {
-        let best = Infinity
-        for (let k = limit; k >= limit / 4; k--) {
-          const error = Math.abs(Math.round((x + k) * density) - left - k * density)
-          if (error < best) {
-            best = error
-            width = k
-          }
-          if (!best) break
-        }
-      }
-      glyph(width === 64 ? g : cp(base + width), left / density, y)
-      x += width
-      w -= width
-    }
+  function wash(x, y, w, h) {
+    const pieces = tuples(layout(12, [w, ...layout(11, [scale], 2, 4096)], 12), 6)
+    for (const [dy, shade] of tuples(layout(18, [h], 96, 4096), 2))
+      for (const [dx, page, slot, stride, count, step] of pieces)
+        for (let i=0; i<count; i++)
+          glyph(address(page, slot + stride*shade), Math.round((x+dx+i*step)*density)/density, y+dy)
   }
-  function rule(g, x, y, w) {
-    solid(0xf4000 + 256 * ((g.codePointAt(0) - 0xe480) / 5), x, y, w, 1)
+  // Zero-ink delimiters expose the same rectangle to ordinary shapers.
+  function hit(code, x, y, right, bottom) {
+    glyph(cp(0xf9200 + code), x, y)
+    glyph(cp(0xf9200), right, bottom)
+    return { key:cp(code), x, y, w:right-x, h:bottom-y }
   }
-  return { glyph, line, surface, bar, band, rule, record, finish: () => text }
+  return { glyph, line, hit, solid, bar, wash, paint, record, finish: () => text }
 }

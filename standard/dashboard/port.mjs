@@ -33,7 +33,7 @@ function width(i, j) {
 // per output byte instead of trying to split ligatures with a DOM Range.
 // Keep Latin and private-use probes in the script run of their payload.
 function* read(input, count, incremental) {
-  const control = input.startsWith('\ue800')
+  const control = input.startsWith('\ue800') || input.codePointAt(0) >= 0xf9100
   const cell = control ? '\ue811' : '\u01b2'
   count ??= control ? 130 : latin ? 64 : 320
   let run = cell.repeat(count) + input
@@ -47,6 +47,10 @@ function* read(input, count, incremental) {
       run = cell.repeat(count) + input
       node.data = run
       if (width(0, 1) !== 129) throw Error('Incomplete extended OpenType record')
+      // Reconfirm the prefix when a variable-length packet grows.
+      if (control)
+        for (let j = 0; j < result.length; j++)
+          if (width(j + 1, j + 2) !== result[j] + 1) throw Error('Changed OpenType prefix')
     }
     const raw = width(i, i + 1)
     const n = Math.round(raw)
@@ -94,11 +98,6 @@ export function advance(run) {
   return widths.get(run)
 }
 
-export function profilePage(selector, index) {
-  const page = String.fromCharCode(selector, 0xf380 + index)
-  return measure('\ue800' + page + '\ue801' + '\ue813'.repeat(256), 66)
-}
-
 const keys = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789'
 const codes = (value, base) =>
   Array.from(value, (k) => {
@@ -136,4 +135,36 @@ export function ratio(width, unit, places = 0) {
   const marks = measure('\ue800' + pairs + '\ue812\ue801')
   if (marks.length !== 4) throw Error('Incomplete ratio')
   return Number(String.fromCharCode(...marks.reverse()))
+}
+
+// Typed layout records. Cache by the entire immutable request, including
+// the selector, measurements and any state the caller passed in.
+const records = new Map()
+export function layout(op, args, size = 8, fuel = 512) {
+  let input = String.fromCodePoint(0xf9100 + op)
+  for (const arg of args) {
+    const n = Number(arg ?? 0)
+    if (!Number.isInteger(n) || n < -8192 || n >= 8192) throw Error('Layout capacity ' + op + ' / ' + n)
+    input += String.fromCodePoint(0xf9000 + (n & 127), 0xf9000 + ((n >> 7) & 127))
+  }
+  if (!records.has(input)) {
+    let bytes
+    try {
+      bytes = measure(input + '\ue813'.repeat(fuel), 2 + 2 * size)
+    } catch (e) {
+      throw Error('Layout ' + op + ' (' + args.slice(0, 12) + ') ' + e.message)
+    }
+    if (bytes.length % 2) throw Error('Truncated layout record')
+    const result = []
+    for (let i = 0; i < bytes.length; i += 2)
+      result.push(((bytes[i] + 128 * bytes[i + 1] + 8192) % 16384) - 8192)
+    if (records.size >= 16384) records.clear()
+    records.set(input, result)
+  }
+  return records.get(input)
+}
+
+export function tuples(words, stride) {
+  if (words.length % stride) throw Error('Invalid record size')
+  return Array.from({ length: words.length / stride }, (_, i) => words.slice(i * stride, (i + 1) * stride))
 }

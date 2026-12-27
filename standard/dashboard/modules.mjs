@@ -1,5 +1,5 @@
 import { decode } from './decode.mjs'
-import { wire, measure, readSource, transition } from './port.mjs'
+import { wire, measure, readSource, transition, layout } from './port.mjs'
 
 // Scalar extensions of the shared flow stream (controls.py). The names
 // are ordinal wire fields. No text from the source is inspected here.
@@ -88,20 +88,24 @@ export async function load(bundle, pause) {
     const signals = new Set(), values = new Map(), route = new Map()
     for (const id of new Set(handlers.values())) {
       const n = shape(id), name = n.channel, prior = state.get(name)
-      const current = n.push !== undefined || n.pop !== undefined ? prior.slice(0, 1) : prior
+      const stack = n.push !== undefined || n.pop !== undefined
+      const [length, back, mode] = layout(7, [stack, prior.length, n.item?.length], 3)
+      const current = prior.slice(0, length)
       if (n.push !== undefined) route.set(name, prior)
       for (const k of current) signals.add(name + k)
-      if ((n.push !== undefined || n.pop !== undefined) && prior.length > 1) signals.add(name + 'Back')
-      signals.add(name + (!prior ? 'Empty' : prior.length === n.item?.length ? 'Full' : 'Mixed'))
+      if (back) signals.add(name + 'Back')
+      signals.add(name + ['Empty', 'Full', 'Mixed'][mode])
       values.set(name, current)
     }
-    const enabled = n => (!n.visible || signals.has(n.visible)) && !signals.has(n.hidden)
+    const binding = n => layout(20, [!!n.visible, signals.has(n.visible), signals.has(n.hidden), signals.has(n.bind)], 2)
+    const enabled = n => binding(n)[0]
     function get(port) {
       if (!slots.has(port)) throw Error('Unknown port ' + port)
       return slots.get(port).filter(({node}) => enabled(node)).map(({node, id, index}) => {
         const def = shape(id)
-        if (!def.bind || !signals.has(def.bind)) return node
-        const active = shape(id, "Y")
+        const event = binding(def)[1]
+        if (!event) return node
+        const active = shape(id, String.fromCharCode(event))
         return index === undefined ? active : active.children[index]
       })
     }

@@ -1,0 +1,163 @@
+"""Replay real page buffers with stock ot and disable only layout activation."""
+
+from collections import Counter
+import json
+from io import BytesIO
+from pathlib import Path
+from struct import unpack_from, pack_into
+import sys
+
+from fontTools.ttLib import TTFont
+from fontTools.ttLib.tables.DefaultTable import DefaultTable
+import uharfbuzz as hb
+from standard import FONT, sha
+from dashboard_positions import positions
+
+dest = Path("test-results/standard-dashboard")
+control = dest / "no-layout.ttf"
+
+
+def disable():
+    # Keep every Lua lookup, the cell reader, and all outlines intact.
+    # Skip only the MultipleSubst mapping entry selectors to layout.run.
+    tt = TTFont(BytesIO(FONT), recalcTimestamp=False)
+    raw = bytearray(tt.reader["GSUB"])
+
+    def word(i):
+        return unpack_from(">H", raw, i)[0]
+
+    features = word(6)
+    lookups = word(8)
+    target = tt.getGlyphID("layout.run")
+    changed = []
+    for i in range(word(features)):
+        record = features + 2 + i * 6
+        if raw[record : record + 4] != b"calt":
+            continue
+        table = features + word(record + 4)
+        for j in range(word(table + 2)):
+            at = table + 4 + j * 2
+            header = lookups + word(lookups + 2 + 2 * word(at))
+            ext = header + word(header + 6)
+            if word(header) != 7 or word(ext + 2) != 2:
+                continue
+            body = ext + unpack_from(">I", raw, ext + 4)[0]
+            seq = body + word(body + 6)
+            if word(seq) and word(seq + 2) == target:
+                changed.append(word(at))
+                pack_into(">H", raw, at, word(at + 2))
+    assert len(changed) == 1, changed
+    tt["GSUB"] = DefaultTable("GSUB")
+    tt["GSUB"].data = bytes(raw)
+    tt.save(control)
+
+
+if "--control" in sys.argv:
+    disable()
+    sys.exit()
+
+font = hb.Font(hb.Face(FONT))
+other = hb.Font(hb.Face(control.read_bytes()))
+
+
+def shape(text, face=font):
+    buf = hb.Buffer()
+    buf.add_str(text)
+    buf.guess_segment_properties()
+    hb.shape(face, buf, shapers=["ot"])
+    return zip(buf.glyph_infos, buf.glyph_positions)
+
+
+def read(text, face=font):
+    return [(g.cluster, p.x_advance / 16) for g, p in shape(text, face) if p.x_advance]
+
+
+def words(values):
+    return [
+        (lo + 128 * hi + 8192) % 16384 - 8192
+        for lo, hi in zip(values[::2], values[1::2], strict=True)
+    ]
+
+
+def query(port, args):
+    text = "\ue811" * 128 + chr(0xF9100 + port)
+    text += "".join(
+        chr(0xF9000 + ((v >> shift) & 127)) for v in args for shift in (0, 7)
+    )
+    text += "\ue813" * 8192
+    values = [int(x) for _, x in read(text)]
+    assert values[0] == 129 and values[-1] == 130
+    return words([x - 1 for x in values[1:-1]])
+
+
+assert query(1, [719, 719, 0, 0, 720, 0, 0, 0, 1])[0] == 0
+assert query(1, [720, 720, 0, 0, 720, 0, 0, 0, 1])[0] == 1
+assert query(13, [305, 76, 1, 39]) == [0, 0]
+assert query(15, [192, 0, 2, 0, 0]) == [0, 0]
+assert query(15, [192, 2046, 2, 1023, 1023]) == [372, 744]
+assert query(16, [86, 93, 536, 358, 672, 232, 1])[:5] == [0, 172, -536, 128, 186]
+assert query(19, [65, 20, 3, 7, 5, 45, 21]) == [65, 27, 8, 72, 29]
+assert query(19, [65, 20, 3, 7, 5, 0, 21]) == []
+
+trace = json.loads((dest / "layout-inputs.json").read_text())
+frames = json.loads((dest / "layout-frames.json").read_text())
+selectors = Counter()
+samples = {}
+hits = set()
+series = set()
+for r in trace["probes"] + trace["queries"]:
+    char, fuel = ("\u01b2", "\u01b0") if "source" in r else ("\ue811", "\ue813")
+    text = char * r["cells"] + r["input"] + fuel * r["fuel"]
+    expected = list(enumerate([129, *(1 + x for x in r["marks"]), 130]))
+    assert read(text) == expected, r["input"][:55]
+    port = ord(r["input"][0]) - 0xF9100
+    if port < 1:
+        if "source" in r and "lua" not in samples:
+            assert read(text, other) == expected
+            samples["lua"] = r["source"]
+        continue
+    selectors[port] += 1
+    args = words([ord(c) - 0xF9000 for c in r["input"][1:]])
+    output = words(r["marks"])
+    if port not in samples:
+        negative = read(text, other)
+        assert not negative, (port, negative)
+        samples[port] = dict(input=args, output=output, disabled=negative)
+    if port == 19:
+        hits.add(tuple(output))
+    if port == 14:
+        series.add(args[1])
+assert set(selectors) == set(range(1, 21)), selectors
+assert {90, 17, 30} <= series
+summary = dict(
+    sha256=sha(FONT),
+    harfbuzz=hb.version_string(),
+    selectors=selectors,
+    series=sorted(series),
+    disabled=len(samples) - 1,
+    frames={},
+)
+for f in frames["frames"]:
+    display = (dest / (f["name"] + ".txt")).read_text()
+    placements = []
+    rectangles = []
+    for g, c, x, y in positions(font, display, shape(display)):
+        placements.append([g.codepoint, x, y])
+        if 0xF9200 < c < 0xF9280:
+            marker = (c - 0xF9200, x, y)
+        if c == 0xF9200:
+            rect = (*marker, x, y)
+            assert rect in hits
+            rectangles.append(rect)
+    assert rectangles == [
+        (ord(t["key"]), t["x"], t["y"], t["x"] + t["w"], t["y"] + t["h"])
+        for t in f["targets"]
+    ]
+    data = json.dumps(placements).encode()
+    (dest / (f["name"] + "-glyphs.json")).write_bytes(data)
+    summary["frames"][f["name"]] = dict(
+        hits=len(rectangles), glyphs=len(placements), sha256=sha(data)
+    )
+for name, data in [("layout-replay", summary), ("layout-controls", samples)]:
+    (dest / (name + ".json")).write_text(json.dumps(data, indent=2))
+print(summary)

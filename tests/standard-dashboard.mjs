@@ -450,6 +450,25 @@ async function exercise(width, dpr) {
     // independent HarfBuzz runs, not merely their final presentation.
     const expected = JSON.parse(readFileSync(dir + 'operations.json'))
     const advances = JSON.parse(readFileSync(dir + 'advances.json'))
+    // The renderer must no longer fetch interpolation coefficients.
+    // Probe the legacy paged port explicitly to retain the transport test.
+    const ports = await page.evaluate(async () => {
+      const keys = [...queries.keys()]
+      if (keys.some(key => key.startsWith('\ue800\uf302'))) throw Error('Legacy profile requested')
+      const url = performance.getEntriesByType('resource').find(e => e.name.includes('/port.mjs?')).name
+      const { measure, node } = await import(url)
+      const frame = node.data
+      try {
+        for (let j = 0; j < 64; j++) {
+          const s = '\ue800\uf302' + String.fromCharCode(0xf380 + j) + '\ue801' + '\ue813'.repeat(256)
+          if (measure(s, 66).length < 64) break
+        }
+      } finally {
+        node.data = frame
+      }
+      return [...new Set(keys.map(k => k.codePointAt(0) - 0xf9100).filter(i => i > 0))]
+    })
+    for (let i = 1; i <= 20; i++) assert.ok(ports.includes(i), 'missing layout port ' + i)
     const data = await page.evaluate(() => ({
       queries: Object.fromEntries(queries),
       widths: Object.fromEntries(widths)
