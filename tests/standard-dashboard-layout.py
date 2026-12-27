@@ -154,6 +154,11 @@ assert query(6, [144, 220, 5600, 22, 18] + [727] * 220, 512)[-1] > 22
 
 trace = json.loads((dest / "layout-inputs.json").read_text())
 frames = json.loads((dest / "layout-frames.json").read_text())
+if "--tracks" in sys.argv:
+    extra = json.loads((dest / "tracks/inputs.json").read_text())
+    for kind in ("probes", "queries"):
+        trace[kind].extend(extra[kind])
+    frames["frames"].extend(json.loads((dest / "tracks/frames.json").read_text())["frames"])
 selectors = Counter()
 samples = {}
 hits = set()

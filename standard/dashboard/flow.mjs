@@ -13,6 +13,45 @@ export async function flow(model, view, focus, pause = () => {}) {
     return layout(1, [view.width, width, n.minWidth, n.maxWidth, n.above, n.below,
       n.wide, n.px ?? n.pad, n.horizontal, demand, n.grow], 4)
   }
+  // A candidate can be hidden at the exact width of its assigned track.
+  // Probe the whole plan before opening subtrees. Each repeat removes at
+  // least one source, then asks the same Lua view to plan the survivors.
+  async function fitTracks(group, width, demand) {
+    let items = await model.get(group.item)
+    for (;;) {
+      const count = +group.grid
+      if (!Number.isInteger(count) || count < 1 || count > 128) throw Error('Invalid track count')
+      const [, basis] = scope(group, width, demand)
+      const ruler = layout(3, [basis, group.px ?? group.pad, 0, group.gap, count, count, ...Array(8*count).fill(0)],
+        2 + 3*count, 2048)
+      const edges = tuples(ruler.slice(2), 3)
+      const lanes = group.children.map(ref => {
+        const index = +ref.column - 1
+        const edge = edges[+ref.inset - 1]
+        if (!items[index] || !edge || edge[2] < 0) throw Error('Invalid track')
+        return edge
+      })
+      const hidden = new Set(), children = [], tracks = []
+      for (const ref of group.children) {
+        const index = +ref.column - 1, slot = items[index]
+        // A hidden item consumes no lane. Fixed plans use the declared
+        // lane sequence too, even when they have no measurement binding.
+        const [,x,w] = lanes[children.length]
+        const child = await mount(slot, group.record, scope(slot, w)[0], w)
+        if (child === undefined || Array.isArray(child)) throw Error('Expected one track child')
+        if (child === null) hidden.add(index)
+        else {
+          tracks.push([children.length, x, w])
+          children.push(child)
+        }
+      }
+      if (!hidden.size || !group.binding) return { ...group, children, tracks }
+      items = items.filter((_, i) => !hidden.has(i))
+      const port = group.item
+      group = await mount(group.binding, group.record, true, width, { port, items })
+      if (group?.active !== 'tracks' || group.item !== port) throw Error('Invalid track binding')
+    }
+  }
   // An offered width and a demand for an intrinsic measurement are
   // separate. The font may defer a subtree until its final allocation.
   async function open(source, width, demand = -1, depth = 0, fresh = false) {
@@ -27,7 +66,9 @@ export async function flow(model, view, focus, pause = () => {}) {
       return { ...saved.box, saved }
     }
     const start = reads.length
-    const n = { ...source, sourceNode:source, basis:width }
+    const fitted = source.active === 'tracks' && scope(source, width, demand)[3] >= 0
+      ? await fitTracks(source, width, demand) : source
+    const n = { ...fitted, sourceNode:source, basis:width }
     const [, basis, inner, request] = scope(n, width, demand)
     n.px ??= n.pad
     n.py ??= n.pad
@@ -41,24 +82,9 @@ export async function flow(model, view, focus, pause = () => {}) {
         for (const child of ref) await expand(child, c.record || parent, level + 1)
       } else if (ref) entries.push(await open(ref, inner, request, depth + 1))
     }
-    // Ask the font for a single ruler, irrespective of how many rows
-    // use it. Lua maps each child to a track before responsive expansion.
-    if (n.active === 'tracks') {
-      const items = await model.get(n.item), count = +n.grid
-      if (!Number.isInteger(count) || count < 1 || count > 128) throw Error('Invalid track count')
-      const ruler = layout(3, [basis, n.px, 0, n.gap, count, count, ...Array(8*count).fill(0)],
-        2 + 3*count, 2048)
-      const edges = tuples(ruler.slice(2), 3)
-      n.tracks = []
-      for (const ref of n.children) {
-        const slot = items[+ref.column - 1], edge = edges[+ref.inset - 1]
-        if (!slot || !edge || edge[2] < 0) throw Error('Invalid track')
-        const [,x,w] = edge
-        const child = await mount(slot, n.record, scope(slot, w)[0], w)
-        if (!child || Array.isArray(child)) throw Error('Expected one track child')
-        entries.push(await open(child, w, request, depth + 1))
-        n.tracks.push([entries.length - 1, x, w])
-      }
+    if (n.tracks) {
+      for (const [i,,w] of n.tracks)
+        entries.push(await open(n.children[i], w, request, depth + 1))
     } else for (const c of n.children) await expand(c, n.record, 0)
     n.children = entries
     if (n.letters !== undefined) measureText(n)

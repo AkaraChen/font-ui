@@ -40,7 +40,7 @@ async function collect(items, invoke) {
 }
 
 export function prepare(model, view, pause) {
-  async function resolve(node, width, record, depth = 0) {
+  async function resolve(node, width, record, depth = 0, subset) {
     if (!node.invoke) return node
     // A component may request another independent argument frame.
     // Forward its bindings unchanged and only mount the final result.
@@ -50,7 +50,9 @@ export function prepare(model, view, pause) {
       const args = await collect(node.children, async arg => {
         if (arg.channel) return model.read('\0'+arg.channel) ?? ''
         if (arg.source) {
-          const data = await rows(arg.source, depth+1)
+          // A second measurement is local to this invocation. The original
+          // relation is still needed by other views and future resizes.
+          const data = arg.source === subset?.port ? subset.items : await rows(arg.source, depth+1)
           if (arg.dataKey) return data.map(r => r.dataKey).join('')
           return String(span(data, arg.column))
         }
@@ -64,7 +66,12 @@ export function prepare(model, view, pause) {
       const id = JSON.stringify(args)
       if (seen.has(id) || seen.size >= 128) throw Error('Circular component')
       seen.add(id)
+      const request = node
       node = invoke(args)
+      // Only replay the last request, including its original literals.
+      // Earlier layout decisions, such as the column count, stay fixed.
+      if (node.active === 'tracks' && request.children.some(arg => arg.source === node.item))
+        return { ...node, binding:{ ...request, invoke } }
       if (node.active !== 'call') return node
     }
   }
@@ -118,8 +125,8 @@ export function prepare(model, view, pause) {
     const digits = Array.from(String(amount), (c) => cp(0xf200 + Number(c))).join('')
     return cp(...project(verb(n.summary) + digits))
   }
-  return async function mount(node, parent, visible, width) {
-    if (visible) node = await resolve(node, width, node.record || parent)
+  return async function mount(input, parent, visible, width, subset) {
+    const node = visible ? await resolve(input, width, input.record || parent, 0, subset) : input
     const record = node.record || parent
     const show = visible && model.enabled(node) &&
       (!node.selectBy || indices(node, [record], span).length)
@@ -127,7 +134,7 @@ export function prepare(model, view, pause) {
     const [target, ink, data, dest, field] = layout(21, [show, !!node.slot, !!record, column,
       node.rowFill, node.ink, record?.ink, node.labelFrom, !!node.series, !!node.axis,
       !!node.summary, !!node.source], 5)
-    if (!target) return
+    if (!target) return null
     if (target === 1) return model.get(node.slot)
     if (target === 2) return record.children[ink]
     const template = !data && (node.template || (node.port && node))

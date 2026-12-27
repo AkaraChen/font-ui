@@ -217,3 +217,16 @@ export async function legacyToggle(page) {
   return 'legacy\x1flocal id=""\nAction("Z", function() id="Z" end)\n' +
     'return function() return Row {channel="extra", listen="Z", toggle=id} end'
 }
+
+// Paste the same fifth component with and without a condition on its root.
+export const extra = `new\x1flocal caption = "Incoming"
+Action("Y", function() caption = "Archived" end)
+return function()
+  return Column { port="cards", bind="extraZ", onClick="Z", padding=12, fill="shade",
+    Row { gap=9, Text(caption,"title"), Text("48","large") },
+    Column { below="720", Text("Compact") },
+    Column { above="720", Text("Expanded") } }
+end`
+export const handler = `switch\x1flocal id = ""
+Action("Z", function() id = "Z" end)
+return function() return Row { channel="extra", listen="Z", toggle=id } end`

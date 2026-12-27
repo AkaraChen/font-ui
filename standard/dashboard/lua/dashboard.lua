@@ -4,7 +4,8 @@ local function Metrics(width, count, tracks)
     return Tracks("metrics", "cards", tonumber(count), tonumber(tracks), style.gap)
   end
   local cols = Columns(width, tonumber(count), tonumber(style.grid), style.gap)
-  return Row { active="call", Text("assign"), Text(count), Text(tostring(cols)) }
+  -- Keep the chosen columns. Re-measure only the candidates that fit.
+  return Row { active="call", Text("assign"), Measure("cards",0), Text(tostring(cols)) }
 end
 
 local function Page()

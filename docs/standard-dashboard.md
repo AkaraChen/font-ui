@@ -56,12 +56,20 @@ review/page: framework/view ../examples/review/page
 
 | 修改点 | bee18f3 中的调用 | 现在的选择与可见效果 |
 |---|---|---|
-| [Tracks](../standard/dashboard/lua/framework/tracks.lua) | 由脚本依次打开 cards，用 3 号端口分配每个子项，再按需要展开 | Lua 分开指定来源和轨道。`inset=slot` 改为 `inset=cols+1-slot` 可左右镜像。按镜像位置点 A 仍切换 A。宿主只取一次字体给的列坐标，按 Lua 引用在最终宽度下打开子项 |
+| [Tracks](../standard/dashboard/lua/framework/tracks.lua) | 由脚本依次打开 cards，用 3 号端口分配每个子项，再按需要展开 | Lua 分开指定来源和轨道。`inset=slot` 改为 `inset=cols+1-slot` 可左右镜像。按镜像位置点 A 仍切换 A。宿主按每份计划取字体给的列坐标，按 Lua 引用在最终宽度下打开子项 |
 | [Range 和 Selected](../standard/dashboard/lua/framework/ranges.lua) | series 为每行编码尾序和所有选中键对，交给固定选择规则 | Lua 取得源键串及当前选择，返回一组从 1 开始、两端都包含的引用。遇到跳号或逆序就结束上一区间。例如传入 `cieadbghjk` 和 `jhgbdaeic` 只生成一个 1 到 9 的引用。逐条生成的版本在语言线 `457a901` 的浏览器组合试验中第九次勾选时未返回起始格。将遍历改成 `for pos = 1, #keys do local i = #keys + 1 - pos`，选中前两行后 Review 先显示目录，再显示封面，合计仍为 20 和 27。不要在同一个选择器里引用自己 |
 | [Samples](../standard/dashboard/lua/graph/window.lua) | Lua 给出天数，脚本装配 tail 请求 | Lua 直接返回首尾。将最后一个区间替换为 `Range(stop-days+2,stop), Range(stop-days+1,stop-days+1)`，13 天窗口的首尾由 Dec 19、Dec 31 变成 Dec 20、Dec 19。这一改法要求至少两条样本 |
 | [Trace](../standard/dashboard/lua/framework/layers.lua) | 在首次着色时按调色板序号隐式生成同号路径 | Lua 分开发出建路径与使用路径的命令。交换两条 Trace 的第二个参数即可交换数据来源，保持文字、量程和绘制顺序。图层继续通过 initial 给出下一批工作，`cap` 控制每批的行数，行数乘以序列数不能超过 12 |
 
 宿主仍通过 `get → resolve → rows → mount` 递归解引用、读取度量并把独立实参交还给 Lua。列索引由端口 23 转换。朝向、内边距、字形度量、滑动邻点、插值、轮廓和命中矩形继续走原有通用 OpenType 原语。尝试过让 Lua 对每张卡做两次像素整除。在 1143 宽、四卡的实验里独立 ot 能结束，Chromium 对逐项算边界的版本读不到完整首格。在 1450 宽收起侧栏后，将计列和分配合并在一次调用中仍可能没有起始格。现在 Metrics 先返回带有新实参的 active="call" 记录，下一次用 assign、数量和列数调用同一函数，分配源和轨道。同一列数可跨宽度复用。相同输入的循环会被拒绝。没有增加按页面识别的字体规则。
+
+### 让组件按视口或列宽隐藏
+
+给 [Metric](../standard/dashboard/lua/cards/metric.lua) 返回的根节点加 `minWidth="1400"`，有效视口宽度达到 1400 时显示。只想让某一张卡受限，可以在打包后的 `app.txt` 中只替换第一处 `port="cards", bind=` 为 `port="cards", minWidth="1400", bind=`，断网粘贴。要按实际分给组件的宽度决定，则改用 `above="720"`。两种下限都包含等号。
+
+[Metrics](../standard/dashboard/lua/dashboard.lua) 先用全体候选数选择列数。第二次调用通过 `Measure("cards",0)` 读取当前候选数，列数仍用第一步的值。宿主先检查每个来源和列引用，再按 Lua 给的列序试放。字体端口 1、20、21 允许根节点返回空。被隐藏的组件不占列，下一项在这个空位的实际宽度下测试。若有隐藏项，仅在本次调用里缩小候选集，将新数量交回同一个 Lua 函数。每次重试至少移走一个来源。其他视图、换宽和收放侧栏仍从完整来源开始。固定引用列表没有测量实参时沿用原列序。无效引用、未取到的单元格及多节点结果仍中止提交，保留上一帧。
+
+例如有效宽 1300、侧栏展开时，四张卡先选两列。隐藏第一张后 Lua 收到 `assign,3,2`，依次将 B、C、D 分配到第 1、2、1 列。新宽度、文字和命中矩形一起提交。按下时可见的卡片若在松开前消失，旧代次的事件不能触发同位置的另一张卡。重新出现的组件有新的命中代次，原业务状态保留。[断网测试](../tests/standard-dashboard-tracks.mjs) 将完整 Lua、真实输入及显示串保存到 `test-results/standard-dashboard/tracks/`，与上面的路由和图表变体一起交给 HarfBuzz 重放。
 
 ## 执行和显示
 
@@ -194,6 +202,7 @@ node tests/standard-dashboard-direct.mjs
 node tests/standard-dashboard-film.mjs
 node tests/standard-dashboard-reuse.mjs
 node tests/standard-dashboard-layout.mjs
+node tests/standard-dashboard-tracks.mjs
 node tests/standard-dashboard-composition.mjs
 node tests/standard-dashboard-feedback.mjs
 node tests/standard-dashboard-columns.mjs
@@ -204,7 +213,7 @@ node tests/standard-dashboard-columns.mjs
 ```sh
 python3 tests/standard-dashboard-native.py
 python3 tests/standard-dashboard-direct.py
-python3 tests/standard-dashboard-layout.py
+python3 tests/standard-dashboard-layout.py --tracks
 python3 tests/standard-dashboard-disable.py
 node tests/standard-dashboard-cost.mjs
 node tests/standard-dashboard-profile.mjs

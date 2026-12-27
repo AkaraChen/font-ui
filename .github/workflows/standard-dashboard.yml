@@ -34,7 +34,8 @@ jobs:
           node tests/standard-dashboard-direct.mjs
           python tests/standard-dashboard-direct.py
           node tests/standard-dashboard-layout.mjs
-          python tests/standard-dashboard-layout.py
+          node tests/standard-dashboard-tracks.mjs
+          python tests/standard-dashboard-layout.py --tracks
           python tests/standard-dashboard-disable.py
           node tests/standard-dashboard-composition.mjs
           node tests/standard-dashboard-feedback.mjs
