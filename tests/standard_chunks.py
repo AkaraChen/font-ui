@@ -10315,6 +10315,128 @@ def cases_by_name():
         status=FAILED,
     )
 
+    # Iterator identity and the underlying thread survive a transfer to wrap.
+    check(
+        "caller-boundary-1",
+        'local f=string.gmatch("x y","%a") local co=coroutine.wrap(f) assert(co()=="x" and f()=="y")',
+        1,
+    )
+    check(
+        "caller-boundary-2",
+        'local f=string.gmatch("one two","%a+") assert(f()=="one") local co=coroutine.create(f) local ok,v=coroutine.resume(co) assert(ok and v=="two" and coroutine.status(co)=="dead")',
+        2,
+    )
+    check(
+        "caller-boundary-3",
+        'local f=string.gmatch("Q42","(%u)(%d+)") local a,b=coroutine.wrap(f)() assert(a=="Q" and b=="42")',
+        1,
+    )
+    check(
+        "caller-boundary-4",
+        'local f=string.gmatch("a b c","%a") local a,b=coroutine.wrap(f),coroutine.wrap(f) assert(a()=="a" and b()=="b" and f()=="c")',
+        1,
+    )
+    check(
+        "caller-boundary-5",
+        'local f=string.gmatch("","%a") local co=coroutine.wrap(f) assert(select("#",co())==0)',
+        1,
+    )
+    check("caller-boundary-6", "assert(not pcall(coroutine.create,{}))", 1)
+    check("caller-boundary-7", "assert(not pcall(coroutine.wrap,{}))", 1)
+    check(
+        "caller-boundary-8",
+        'local f=string.gmatch("AB","%a") assert(f()=="A") assert(coroutine.wrap(f)()=="A")',
+        1,
+        status=FAILED,
+    )
+    # A protected caller can have a local or field alias, including on unwind.
+    check(
+        "caller-boundary-9",
+        'local function g() local a=debug.getinfo(2) return a.name,a.namewhat,a.func,a.what end local ok,n,w,f,k=pcall(g) assert(ok and n=="pcall" and w=="global" and f==pcall and k=="C")',
+        1,
+        fuel=8192,
+    )
+    check(
+        "caller-boundary-10",
+        'local test=pcall local function g() return debug.getinfo(2,"n").name end local ok,name=test(g) assert(ok and name=="test")',
+        1,
+        fuel=8192,
+    )
+    check(
+        "caller-boundary-11",
+        'local t={go=pcall} local function g() return debug.getinfo(2,"n").name end local ok,name=t.go(g) assert(ok and name=="go")',
+        1,
+        fuel=8192,
+    )
+    check(
+        "caller-boundary-12",
+        'local t={go=xpcall} local function g() return debug.getinfo(2,"nf") end local ok,i=t.go(g,print) assert(ok and i.func==xpcall and i.namewhat=="field" and i.name=="go")',
+        1,
+        fuel=8192,
+    )
+    check(
+        "caller-boundary-13",
+        'local function g() local t=debug.getinfo(2,"S") assert(t.name==nil and t.what=="C" and t.func==nil) end assert(pcall(g))',
+        2,
+        fuel=8192,
+    )
+    check(
+        "caller-boundary-14",
+        'local function g() local t=debug.getinfo(2,"n") assert(t.name=="pcall" and t.what==nil and t.func==nil) end assert(pcall(g))',
+        2,
+        fuel=8192,
+    )
+    check(
+        "caller-boundary-15",
+        'local function g() local t=debug.getinfo(2) return t.name end local ok,n=xpcall(g,print) assert(ok and n=="xpcall")',
+        1,
+        fuel=8192,
+    )
+    check(
+        "caller-boundary-16",
+        'local n local function f() local a <close> = setmetatable({},{__close=function() n=debug.getinfo(2).name end}) error(4) end local ok,e=pcall(f) assert(not ok and e==4 and n=="pcall")',
+        1,
+        fuel=8192,
+    )
+    check(
+        "caller-boundary-17",
+        'local n local try=pcall local function f() local a <close> = setmetatable({},{__close=function() n=debug.getinfo(2,"n").name end}) error(4) end local ok,e=try(f) assert(not ok and e==4 and n=="try")',
+        1,
+        fuel=8192,
+    )
+    check(
+        "caller-boundary-18",
+        'local i local t={go=pcall} local function f() local a <close> = setmetatable({},{__close=function() i=debug.getinfo(2,"nS") end}) error(4) end local ok,e=t.go(f) assert(i.name=="go" and i.namewhat=="field" and i.what=="C" and not i.func)',
+        1,
+        fuel=8192,
+    )
+    check(
+        "caller-boundary-19",
+        'local t=debug.getinfo(pcall) assert(t.name==nil and t.namewhat=="" and t.what=="C")',
+        1,
+        fuel=8192,
+    )
+    check(
+        "caller-boundary-20",
+        'local n local function g() n=debug.getinfo(2,"n").name end local try=pcall try(g) assert(n=="pcall")',
+        0,
+        status=FAILED,
+        fuel=8192,
+    )
+    check(
+        "caller-boundary-21",
+        'local n local function g() n=debug.getinfo(2,"n").name end local try=pcall try(g) assert(n=="try")',
+        1,
+        fuel=8192,
+    )
+    check(
+        "caller-boundary-22",
+        'local t=debug.getinfo(pcall) assert(t.name=="pcall")',
+        0,
+        status=FAILED,
+        fuel=8192,
+    )
+
     # The unmodified cases are deliberately independent of the file driver.
     for category, file, first, last, passed, branches in [
         *(("language", "strings", n, n, 1, []) for n in range(21, 38)),

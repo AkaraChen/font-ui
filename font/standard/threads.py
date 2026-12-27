@@ -32,7 +32,10 @@ def threads(
     functions = [*PTR, *BUILTINS]
     function_bus, fetch_function = register("target", functions)
     r(["call", RESULTS[1], PTR, "coroutine.create"], ["read", 3, "canStart", 3])
-    r(["canStart", ["closure", "wrappedThread"], DATA, DATA, PTR], ["makeThread", 5])
+    r(
+        ["canStart", ["closure", "wrappedThread", "iterFirst", "iterNext"], DATA, DATA, PTR],
+        ["makeThread", 5],
+    )
     r(["canStart", DATA, DATA, DATA, PTR], ["raise", "handlerExpected"])
     r(["call", RESULTS[1], BUILTINS, "coroutine.create"], ["makeThread", 3])
     r(["call", RESULTS[1], VAL, "coroutine.create"], ["raise", "handlerExpected"])
@@ -49,6 +52,7 @@ def threads(
         ["call", RESULTS[1], VAL, "coroutine.wrap"],
         ["call", RESULTS[1], 3, "coroutine.create", "wrapThread"],
     )
+    r(["raise", VAL, "wrapThread"], ["raise", 2])
     r(["got", PTR, "wrapThread"], ["new", "wrappedThread", 2, "nil", "got"])
     r(["classOf", "wrappedThread", PTR, "nil"], ["got", "kind.function"])
     r(["asText", "wrappedThread", PTR, "nil", PTR], ["objectText", "kind.function", 5])

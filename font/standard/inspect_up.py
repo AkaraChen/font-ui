@@ -341,10 +341,15 @@ def inspect_names(m, register, take, push, pop, remove, look, copy, drop, promot
     native_frames = {"protected": "pcall", "xprotected": "xpcall", "handling": "xpcall"}
     frames = list(native_frames)
     lift = a.change({k: [k, "bus." + v] for k, v in native_frames.items()})
+    # A closing callback unwinds one more Lua activation than a
+    # directly protected call. Retain the identity and the cursor depth
+    # separately so an alias is reported under its actual spelling.
+    unwound = {"pcall": "true", "xpcall": "false"}
+    close_lift = a.change({k: [k, "bus." + unwound[v]] for k, v in native_frames.items()})
     nearest = proj(
         [
             (["H", "got", frames], [(2, lift)]),
-            (["H", "got", "afterClose", "raise", "got", frames], [(5, lift)]),
+            (["H", "got", "afterClose", "raise", "got", frames], [(5, close_lift)]),
         ],
         visible=["coFinish", "main"],
     )
@@ -355,20 +360,28 @@ def inspect_names(m, register, take, push, pop, remove, look, copy, drop, promot
             after=[nearest, copy, drop],
         )
     protected = list(dict.fromkeys(native_frames.values()))
-    r(["frameCaller", protected, COUNT[1]], ["defaultInfo", 2, U[0]])
-    move(["frameCaller", protected, COUNT[2], [*STRING, *PTR]], ["explicitInfo", 4, 2, U[0]])
+    for origins, root, entry in [
+        ({k: k for k in protected}, "nameRoot", mark),
+        ({v: k for k, v in unwound.items()}, "priorRoot", previous),
+    ]:
+        r(["frameCaller", list(origins), COUNT[1]], ["defaultInfo", (2, origins), U[0], root])
+        move(
+            ["frameCaller", list(origins), COUNT[2], [*STRING, *PTR]],
+            ["explicitInfo", 4, (2, origins), U[0], root],
+        )
+        r(["lookupCaller", root], ["nameFirst", root, "withCaller"], after=[entry, push, start])
     for args in [[COUNT[1]], [COUNT[2], option]]:
-        r(["frameCaller", "?", *args], ["outerLevel", "?"], after=[outer_depth, copy, drop])
+        r(["frameCaller", "?", *args], ["priorLevel", "?"], after=[outer_depth, copy, drop])
     r(["frameCaller", "?", COUNT[2]], ["unsupported.debugLevel"])
-    r(["outerLevel", "nil"], ["got", "nil"])
-    r(["outerLevel", "false"], ["nameUnknown"])
+    r(["priorLevel", "nil"], ["got", "nil"])
+    r(["priorLevel", "false"], ["nameUnknown"])
     # On a failed Lua call the return boundary is still the live cursor.
     # Inspect the same balanced token stream as debug.getinfo, after all
     # arguments have run. Never re-evaluate them to discover the name.
     here = proj([(["H", PC], [(1, a.change({PC: [fence, PC]}))])])
     bad = ["callNumber", "callNil"]
     r(["badCall", bad], ["nameFirst", "errorRoot", 2], after=[here, push, start])
-    r(["outerLevel", "true"], ["nameFirst", "outerRoot"], after=[previous, push, start])
+    r(["priorLevel", "true"], ["nameFirst", "priorRoot"], after=[previous, push, start])
     r(["infoLevel", "false"], ["nameUnknown"])
     r(["infoLevel", "true"], ["nameFirst", "nameRoot"], after=[mark, push, start])
     look(["nameFirst"], ["walkName"])
@@ -393,14 +406,14 @@ def inspect_names(m, register, take, push, pop, remove, look, copy, drop, promot
     # Inspect the caller of the caller without retaining its environment
     # on the execution stack or changing either activation's bindings.
     saved, read_saved = register("target", ENV)
-    r(["nameSaved", NAMES, "directName", "outerRoot"], ["outerScope", "?", 2], after=recall)
-    r(["outerScope", ENV, NAMES], ["bothScopes", "?", 2, 3], after=recall)
+    r(["nameSaved", NAMES, "directName", "priorRoot"], ["priorScope", "?", 2], after=recall)
+    r(["priorScope", ENV, NAMES], ["bothScopes", "?", 2, 3], after=recall)
     r(
         ["bothScopes", ENV, ENV, NAMES],
         [(2, caller), (2, saved), (3, caller), "nameScope", "?", 4],
         after=read_saved,
     )
-    r(["nameSaved", labels, kinds, "outerRoot"], ["nameSaved", 2, 3, "nameRoot"])
+    r(["nameSaved", labels, kinds, "priorRoot"], ["nameSaved", 2, 3, "nameRoot"])
     r(["nameSaved", NAMES, "directName", "nameRoot"], ["scopeCaller", "?", 2], after=recall)
     r(["scopeCaller", ENV, NAMES], [(2, caller), "nameScope", 2, 3])
     r(["nameScope", PTR, NAMES], ["read", 2, "infoScope", 3])
@@ -428,6 +441,15 @@ def inspect_names(m, register, take, push, pop, remove, look, copy, drop, promot
     r(["badCallEndMsg", PTR], ["raise", 2])
     r(["nameSaved", MEMBER_NAMES, kinds, "nameRoot"], ["nameResult", 2, 3])
     r(["nameSaved", "nil", kinds, "nameRoot"], ["nameUnknown"])
+    r(
+        ["nameUnknown", "withCaller", ENV],
+        ["new", "emptyString", SPELL["namewhat"], 3, "nativeOptions"],
+    )
+    move(
+        ["nameResult", MEMBER_NAMES, list(prefixes), "withCaller", ENV],
+        ["new", (2, KEY_STRINGS), SPELL["name"], 5, "callerKind", 3],
+    )
+    move(["callerKind", PTR, VAL], ["new", 3, SPELL["namewhat"], 2, "nativeOptions"])
     r(["nameUnknown"], ["new", "emptyString", SPELL["namewhat"], "nil", "infoHead"])
     r(
         ["nameResult", MEMBER_NAMES, ["globalKind", "localKind", "methodKind", "fieldKind"]],
@@ -505,6 +527,14 @@ def inspect_builtin(m, register, promote):
         ["print", 2, text["close"], "nativeOptions", "nil", 3, 4],
     )
     r(["nativeOptions", ENV, subjects, U], ["nativeNext", "?", 2, 3, 4], after=read)
+    roots = ["nameRoot", "priorRoot"]
+    protected = ["pcall", "xpcall"]
+    for root in roots:
+        r(
+            ["nativeNext", BYTES[ord("n")], ENV, protected, zero, root],
+            ["lookupCaller", root, 3, 4, 5, 6],
+        )
+    r(["nativeNext", "close", ENV, protected, zero, roots], ["new", "table", 3, zero, "got"])
     r(["nativeNext", "close", ENV, subjects, U], ["new", "table", 3, zero, "got"])
     r(["nativeNext", BYTES[ord("L")]], ["nativeOptions"])
 
@@ -553,6 +583,7 @@ def inspect_builtin(m, register, promote):
     r(["nativeNext", BYTES, ENV, subjects, U], ["nativeInvalid"])
     r(["nativeInvalid"], ["nativeSkip", "?"], after=read)
     r(["nativeSkip", BYTES], ["nativeInvalid"])
+    r(["nativeSkip", "close", roots], ["raise", "invalidOptionError"])
     r(["nativeSkip", "close"], ["raise", "invalidOptionError"])
 
 

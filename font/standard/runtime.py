@@ -1118,6 +1118,8 @@ def runtime(m):
         "newIterator",
         "nativeField",
         "scriptField",
+        "callerKind",
+        "nativeOptions",
         "infoNameTag",
         "infoCount",
         "infoVararg",
