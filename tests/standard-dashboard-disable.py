@@ -77,7 +77,7 @@ for q in inputs["queries"]:
         probes.setdefault(port, q["prefix"] + q["input"] + "\ue813" * q["fuel"])
 assert set(probes) == set(range(1, 28))
 families = {}
-for name in ("unseen", "variant", "redirected"):
+for name in ("unseen", "variant", "redirected", "columns"):
     display = (dest / (name + ".txt")).read_text()
     for i, c in enumerate(display):
         if ord(c) >= 0x100000:

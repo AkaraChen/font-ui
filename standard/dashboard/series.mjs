@@ -1,8 +1,8 @@
 import { advance, measure, ratio, layout, tuples } from './port.mjs'
 
 // A relation is a list of row references. The only indices mounted by the
-// layout are those returned by the font (records.py). Column zero is the
-// unit advance. Other digits address cells numbered from one in Lua.
+// layout are those returned by the font (records.py). A cell reference
+// is one integer. Only measures use digit lists, with zero as a unit.
 const cp = String.fromCharCode
 const text = n => n.letters.join('')
 const columns = s => layout(23, [s.length, ...s], s.length)
@@ -29,7 +29,7 @@ function indices(n, records, state, span) {
     .map((r, i) => {
       let line = op + cp(0xee80 + i)
       if (n.tag !== undefined) {
-        const field = n.column ? text(r.children[columns(n.column)[0]]) : r.tag
+        const field = n.column ? text(r.children[columns([n.column])[0]]) : r.tag
         for (let j = 0; j < Math.max(field.length, n.tag.length); j++)
           line += cp(0xef00 + (field.charCodeAt(j) || 0), 0xef80 + (n.tag.charCodeAt(j) || 0))
       } else if (n.column) {
@@ -107,7 +107,10 @@ export function prepare(model) {
   function mount(node, parent, visible) {
     const record = node.record || parent
     const show = visible && model.enabled(node) && (!node.selectBy || matches(node, record))
-    const [target, op, k, ink] = layout(21, [show, !!node.slot, !!record, node.column?.length === 1 ? node.column : 0, node.rowFill,
+    // Cells and axis labels take one whole column number. Source measures
+    // go separately to port 23 and may exceed the scalar wire capacity.
+    const column = node.source && !node.axis ? 0 : node.column
+    const [target, op, k, ink] = layout(21, [show, !!node.slot, !!record, column, node.rowFill,
       node.ink, record?.ink, node.labelFrom, !!node.series, !!node.axis, !!node.summary, !!node.source], 4)
     if (!target) return []
     if (target === 1) return model.get(node.slot).map(child => ({child, record}))

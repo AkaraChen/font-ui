@@ -120,7 +120,8 @@ HTML 自带一个可读的文本节点。网络请求开始前就能显示状态
 [Lua 数据源](../standard/dashboard/lua/docs/sources.lua)通过 `source` 引用上一个片段，`selectBy` 指定操作。宿主按列号绑定字体已经输出的字段。通用[记录规则](../font/standard/records.py)用 GSUB 把操作名、行号及操作数变成要挂载的行号序列。排版器只按返回的顺序装配行。
 
 - `tail` 比较末端序号与 Lua 的 `cap`。`first`、`last` 取首尾。`equal`、`except` 比较逐字节配对的文本。`member` 判断键是否属于回填的频道。筛选、状态徽标、分组、选中汇总均使用这一协议。
-- `column` 的每个数字引用一个列，0 表示单位推进量。合计取对应度量字形串的排版宽度。[访问量片段](../standard/dashboard/lua/graph/reductions.lua)指定 `column="23"`，即测量第 2、3 列的堆叠。`highest` 按 12 个二进制位从高到低淘汰较小者，再取首个并列项。峰值数字、日期和坐标轴共用同一个返回行。
+- 单元格、坐标轴标签和文本筛选的 `column` 是完整列号，从 1 开始。[窄版文档](../standard/dashboard/lua/docs/narrow.lua)的 `column=10` 交给端口 21，返回单元格引用 `2, 9`。文本筛选把整列号作为一个操作数传给端口 23。
+- 度量的 `column` 按数字逐列引用，0 表示单位推进量。合计取对应度量字形串的排版宽度。[访问量片段](../standard/dashboard/lua/graph/reductions.lua)指定 `column="23"`，即测量第 2、3 列的堆叠。`highest` 按 12 个二进制位从高到低淘汰较小者，再取首个并列项。峰值数字、日期和坐标轴共用同一个返回行。
 - `divisor` 选择分母的度量列。`shift` 指定分子十进制移位。商来自字体内的[十进制标尺](../font/standard/ruler.py)。`summary` 指定 `number` 或 `percent`，千位分隔与百分号由字体输出。
 - [图表 Lua](../standard/dashboard/lua/graph/area.lua)选择高度、层、调色板、曲线和网格数。[通用轮廓](../font/standard/plots.py)只提供字库。排版时由 GSUB 累加各层，按实测峰值缩放到四分之一像素。曲线 1 在累计高度上取相邻同号差值中绝对值较小者为切线，异号处取零，用三次 Hermite 二分插值。曲线 2 使用割线。短区间最多细分五次，长区间返回子段。每条弦按连接点量化。相比旧版逐层浮点插值，曲线拐点和个别边缘像素会有变化。没有路径绘制、像素写入、叠加控件或旧引擎回退。
 
@@ -137,6 +138,7 @@ node tests/standard-dashboard.mjs
 node tests/standard-dashboard-scroll.mjs
 node tests/standard-dashboard-layout.mjs
 node tests/standard-dashboard-composition.mjs
+node tests/standard-dashboard-columns.mjs
 ```
 
 浏览器命令也可追加一个以斜杠结尾的实页 URL。最后再执行以下命令，把记录的真实输入交给普通 HarfBuzz 的 `ot` shaper，逐簇核对每项读数和全部 GPOS 坐标。

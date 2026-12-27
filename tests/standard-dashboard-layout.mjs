@@ -55,11 +55,12 @@ try {
     .replace('Text("Dec 30"), Text("232"), Text("179")', 'Text("Dec 30"), Text("0"), Text("0")')
     .replace('Text("Dec 31"), Text("355"), Text("261")', 'Text("Dec 31"), Text("1023"), Text("1023")')
     .replace('span = "w"', 'span = "t"')
-  await page.evaluate((value) => {
+  const paste = source => page.evaluate((value) => {
     const clipboardData = new DataTransfer()
     clipboardData.setData('text/plain', value)
     dispatchEvent(new ClipboardEvent('paste', { clipboardData }))
-  }, program)
+  }, source)
+  await paste(program)
   const variant = await check('variant')
   assert.ok(key(initial, 'C').y > key(initial, 'A').y)
   assert.equal(key(variant, 'C').y, key(variant, 'A').y)
@@ -72,6 +73,29 @@ try {
   await page.mouse.click(w.x + 8, w.y + 8)
   const redirected = await check('redirected')
   assert.ok(redirected.runs.some((r) => r.text.includes('Dec 2')))
+  // The same column field can be an index or a sequence of measures.
+  // The final measure deliberately exceeds the scalar wire capacity.
+  const record = (name, a, b, color, label) => `${name}\x1freturn function()
+    return Row {port="data", Text("${name}"), Text("${a}"), Text("${b}"),
+      Text("d"), Text("e"), Text("f"), Text("g"), Text("h"), Text("i"),
+      Text("${color}"), Text("${label}") }
+  end`
+  await paste([
+    `root\x1freturn function()
+      return Column {
+        Column {source="data", Row {column=11}, Row {column=10}},
+        Row {source="match", Row {column=1}},
+        Row {source="data", column=11, axis=76, Text("","small")},
+        Row {source="data", summary="number", column="23", Text("")},
+        Row {source="data", summary="number", column="23232", Text("")} }
+    end`,
+    record('first', 4, 7, 'red', 'North'),
+    record('second', 3, 5, 'blue', 'South'),
+    'pick\x1freturn function() return Row {port="match", source="data", selectBy="equal", column=10, tag="blue"} end'
+  ].join('\x1e'))
+  const columns = await check('columns')
+  assert.deepEqual(columns.runs.map(r => r.text),
+    ['North', 'red', 'South', 'blue', 'second', 'North', 'South', '19', '45'])
   assert.equal(log.requests.length, requests)
   log.audit = await audit(page)
   const trace = await page.evaluate(() => ({
