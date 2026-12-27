@@ -33,6 +33,8 @@ async function act(name, action) {
   const count = await page.evaluate(() => seen.length)
   await action()
   await page.waitForFunction(n => seen.length > n, count, { timeout: 10000 })
+  const error = await page.evaluate(n => seen[n].error, count)
+  assert.ok(!error, name + ' failed: ' + error)
   await settle()
   const f = await frame()
   log.actions.push({ name, route: f.route, scroll: await at(), focus: f.focus })
@@ -154,6 +156,7 @@ try {
     }
     await go(0)
     await tap('s')
+    assert.equal(target(await frame(), '2').x, mode === 'open' ? 6 : 9)
   }
   // The browser dispatches a click on the same main even if the pointer
   // left the pressed control. Neither end of the drag should activate.

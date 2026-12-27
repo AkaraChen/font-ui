@@ -1,5 +1,9 @@
 const cp = String.fromCharCode
 let pad = '\u01b0'.repeat(2048)
+// Calls with runtime arguments can exhaust the ordinary Action budget
+// even on a short source. Keep space for the source and cell prefix in
+// a 32K browser run. No partial record is ever returned to the caller.
+const argumentPad = '\u01b0'.repeat(27 * 1024)
 // After the short transport probe, ask this face for its Lua run budget.
 export function readBudget() {
   const units = advance('\ue815')
@@ -20,17 +24,15 @@ export function wire(source, events = '') {
     if (c < ' ' || c > '~') throw Error('Unsupported source character')
     return latin ? cp(c.charCodeAt(0) + 512) : c
   })
-  // Direct calls include arithmetic on runtime data. Even a very short
-  // argument can need the entire shaping budget on the Latin cmap.
-  const fuel = latin && !Array.isArray(events) ? pad.slice(0, 256) : pad
-  if (!Array.isArray(events)) return body.join('') + '\u0100' + events + fuel
+  if (!Array.isArray(events))
+    return body.join('') + '\u0100' + events + (latin ? pad.slice(0, 256) : pad)
   if (events.length > 8) throw Error('Too many arguments')
   let args = '\u01b4'
   for (const arg of events) {
     args += '\u01b5'
     for (const b of new TextEncoder().encode(arg)) args += cp(0x1e00+b)
   }
-  return body.join('') + args + '\u01b6' + fuel
+  return body.join('') + args + '\u01b6' + argumentPad
 }
 
 export const mount = document.querySelector('main')
