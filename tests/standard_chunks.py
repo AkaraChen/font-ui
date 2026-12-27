@@ -2296,6 +2296,616 @@ def matrix(workers=1):
         2,
         fuel=8192,
     )
+    check(
+        "dynamic-recursion-1",
+        'local f=load("local function f(n) if n==0 then return 1 end return n*f(n-1) end return f(4)") assert(f()==24)',
+        1,
+        fuel=8192,
+    )
+    check(
+        "dynamic-recursion-2",
+        'local f=load("local function f()return f end return f")() assert(f()==f)',
+        1,
+    )
+    check(
+        "dynamic-recursion-3",
+        'local f=load("local function f() return function() return f end end return f")() assert(f()()==f)',
+        1,
+    )
+    check(
+        "dynamic-recursion-4",
+        'local f=load("local f=function()return f end return f")() assert(f()==nil)',
+        1,
+    )
+    check(
+        "dynamic-recursion-5",
+        'local f=load("local f=3 local function f() return f end return f")() assert(f()==f)',
+        1,
+    )
+    check(
+        "dynamic-recursion-6",
+        'local f=load("local function f() return f end return f")() local g=load("local function f() return f end return f")() assert(f()~=g() and f()==f and g()==g)',
+        1,
+        fuel=8192,
+    )
+    check(
+        "dynamic-recursion-7",
+        'local f=load("global function f()return f end return f")() assert(f()==f)',
+        1,
+    )
+    check(
+        "dynamic-recursion-8",
+        'local f=load("local function f()return f end return f")() assert(f()==nil)',
+        0,
+        status=FAILED,
+    )
+    check(
+        "dynamic-recursion-9",
+        'local f=load("function f()return 5 end return f()") assert(f()==5 and f()==5)',
+        1,
+        fuel=8192,
+    )
+    check(
+        "dynamic-recursion-10",
+        'local f=load("local t={} function t.x(n) return n+1 end return t.x(4)") assert(f()==5)',
+        1,
+        fuel=8192,
+    )
+    check(
+        "dynamic-recursion-11",
+        'local f=load("local t={k=4} function t:x(n) return self.k+n end return t:x(4)") assert(f()==8)',
+        1,
+        fuel=8192,
+    )
+    check("close-local-1", "do local a <close> = nil assert(a==nil) end", 1)
+    check("close-local-2", "do local <close> a = false assert(not a) end", 1)
+    check("close-local-3", 'local f=load("local a<close> = nil") assert(f and f()==nil)', 1)
+    check(
+        "close-local-4",
+        'local f,e=load("local a <close>, b<close> = nil,nil") assert(not f and string.find(e,"multiple"))',
+        1,
+    )
+    check(
+        "close-local-5",
+        'local f,e=load("local <close> a,b = nil,nil") assert(not f and string.find(e,"multiple"))',
+        1,
+    )
+    check(
+        "close-local-6",
+        'local f,e=load("local a <close> = false; if false then a = true end") assert(not f and string.find(e,"\'a\'"))',
+        1,
+        fuel=8192,
+    )
+    check("close-local-7", "local ok=pcall(function() local a<close> = true end) assert(not ok)", 1)
+    check(
+        "close-local-8",
+        "local ok,why=pcall(function() local bad<close> = {} end) assert(not ok and string.find(why,\"'bad' got a non%-closable value\"))",
+        1,
+        fuel=8192,
+    )
+    check(
+        "close-local-9",
+        "local n=0 do local x<close> = setmetatable({}, {__close=function() n=n+1 end}) assert(n==0) end assert(n==1)",
+        2,
+    )
+    check(
+        "close-local-10",
+        "local n=0 do local x<close> = setmetatable({n=24}, {__close=function(t,e) assert(e==nil); n=t.n end}) end assert(n==24)",
+        2,
+    )
+    check(
+        "close-local-11",
+        'local n="" local function mk(s) return setmetatable({}, {__close=function() n=n..s end}) end do local x<close> = mk("a") local y<close> = mk("b") do local z<close> = mk("c") end n=n.."x" end assert(n=="cxba")',
+        1,
+        fuel=8192,
+    )
+    check(
+        "close-local-12",
+        "local n=0 local function f() local a<close> = setmetatable({}, {__close=function() n=5 end}) return 7 end assert(f()==7 and n==5)",
+        1,
+    )
+    check(
+        "close-local-13",
+        "local n=0 local function f() local a<close> = setmetatable({}, {__close=function() n=5 end}) return 7,9,nil,13 end local a,b,c,d=f() assert(a==7 and b==9 and c==nil and d==13 and n==5)",
+        1,
+    )
+    check(
+        "close-local-14",
+        "local n=0 local function f() local a<close> = setmetatable({}, {__close=function() n=5 end}) end f() assert(n==5)",
+        1,
+    )
+    check(
+        "close-local-15",
+        "local msg local ok,e=pcall(function() local x<close> = setmetatable({}, {__close=function(_,err) msg=err end}) error(7) end) assert(not ok and e==7 and msg==7)",
+        1,
+    )
+    check(
+        "close-local-16",
+        "local ok,e=pcall(function() local x<close> = setmetatable({}, {__close=function() error(8) end}) error(7) end) assert(not ok and e==8)",
+        1,
+    )
+    check(
+        "close-local-17",
+        "local ok,e=pcall(function() local x<close> = setmetatable({}, {__close=function() error(9) end}) return 7 end) assert(not ok and e==9)",
+        1,
+    )
+    check(
+        "close-local-18",
+        "local n=0 for i=1,3 do local x<close> = setmetatable({}, {__close=function() n=n+1 end}) end assert(n==3)",
+        1,
+        fuel=8192,
+    )
+    check(
+        "close-local-19",
+        "local n=0 while true do local x<close> = setmetatable({}, {__close=function() n=n+1 end}) break end assert(n==1)",
+        1,
+    )
+    check(
+        "close-local-20",
+        "local n=0 if true then local x<close> = setmetatable({}, {__close=function() n=7 end}) else n=8 end assert(n==7)",
+        1,
+    )
+    check(
+        "close-local-21",
+        "local n=0 local x=setmetatable({}, {__close=function() n=1 end}) do local v<close> = x getmetatable(x).__close=function() n=3 end end assert(n==3)",
+        1,
+    )
+    check(
+        "close-local-22",
+        "local n=0 local v=setmetatable({}, {__close=function() n=9 end}) do local a,b<close>,c=1,v,2 assert(a==1 and b==v and c==2) end assert(n==9)",
+        2,
+    )
+    check(
+        "close-local-23",
+        "local n=0 local v=setmetatable({}, {__close=function() n=9 end}) do local a<close>,b,c=v,3,7 assert(a==v and b==3 and c==7) end assert(n==9)",
+        2,
+    )
+    check(
+        "close-local-24",
+        "local n=0 local v=setmetatable({}, {__close=function() n=9 end}) do local a,b,c<close> = 1,2,v assert(a==1 and b==2 and c==v) end assert(n==9)",
+        2,
+    )
+    check(
+        "close-local-25",
+        "local n=0 do local x <close> = setmetatable({}, {__close=function() n=n+1 end}) end assert(n==0)",
+        0,
+        status=FAILED,
+    )
+    check(
+        "close-local-26",
+        'local f,e=load("local a<close>,b<close> = nil,nil") assert(f)',
+        0,
+        status=FAILED,
+    )
+    check(
+        "close-local-27",
+        "local n=0 if false then local x<close> = setmetatable({}, {__close=function() n=n+1 end}) end assert(n==0)",
+        1,
+    )
+    check(
+        "close-local-28",
+        "local n=0 do local x<close> = setmetatable({}, {__close=function() n=n+1 end}) collectgarbage() end assert(n==1)",
+        1,
+    )
+    check(
+        "close-local-29",
+        "local n=0 local function foo() local a <close> = setmetatable({}, {__close=function() n=1 end}) return n end local v=foo() assert(v==0 and n==1)",
+        1,
+    )
+    check(
+        "close-local-30",
+        "local n=0 local x=setmetatable({}, {__close=function() n=n+1 end}) repeat local v <close> = x until true assert(n==1)",
+        1,
+    )
+    check(
+        "close-local-31",
+        "local n=0 local x=setmetatable({}, {__close=function() n=n+1 end}) local function f() do local v <close> = x return 9 end end assert(f()==9 and n==1)",
+        1,
+    )
+    check(
+        "close-local-32",
+        'local f=load("local a<close> = false; return not a") assert(f and f())',
+        1,
+    )
+    check(
+        "close-block-1",
+        'local n do local a<close> = setmetatable({}, {__close=function(...) n=select("#",...) end}) end assert(n==1)',
+        1,
+    )
+    check(
+        "close-block-2",
+        'local n local ok,e=pcall(function() local a<close> = setmetatable({}, {__close=function(...) n=select("#",...) end}) error("bb") end) assert(not ok and n==2)',
+        1,
+    )
+    check(
+        "close-block-3",
+        "local n=0 local a={} repeat local x <close> = setmetatable({i=n}, {__close=function(v) a[#a+1]=v.i end}) n=n+1 until x.i==2 assert(n==3 and a[1]==0 and a[3]==2)",
+        1,
+        fuel=8192,
+    )
+    check(
+        "close-block-4",
+        "local n=0 do local a<close> = setmetatable({}, {__close=function() n=5 end}) local b<close> = false end assert(n==5)",
+        1,
+    )
+    check(
+        "close-block-5",
+        "local n=0 local function f() do local a<close> = setmetatable({}, {__close=function() n=5 end}) return nil,3,nil end end local a,b,c=f() assert(a==nil and b==3 and c==nil and n==5)",
+        1,
+    )
+    check(
+        "close-block-6",
+        "local ok,e=pcall(function() local bad<close> = 1 end) assert(not ok and string.find(e,\"'bad'\"))",
+        1,
+        fuel=8192,
+    )
+    check(
+        "close-block-7",
+        "local n=0 do local a<close> = setmetatable({}, {__close=function() n=1 end}) end assert(n==2)",
+        0,
+        status=FAILED,
+    )
+    check(
+        "close-block-8",
+        'local f=load("local a<close> = false; if false then a=4 end") assert(f)',
+        0,
+        status=FAILED,
+    )
+    check(
+        "close-block-9",
+        "local n=0 repeat local a<close> = setmetatable({}, {__close=function() n=n+1 end}) break until false assert(n==1)",
+        1,
+    )
+    check(
+        "close-block-10",
+        "local x=false do local v <close> = setmetatable({}, {__close=function() x=true end}) end assert(x)",
+        1,
+    )
+    check(
+        "close-iterator-1",
+        "local n=0 local function factory()return function()return nil end,nil,nil,setmetatable({},{__close=function()n=n+1 end}) end for k in factory() do n=900 end assert(n==1)",
+        1,
+        fuel=8192,
+    )
+    check(
+        "close-iterator-2",
+        "local n=0 local function iter(t,i) if i<t then return i+1, 3*i end end local function a()return iter,3,0 end for i,x in a() do n=n+i+x end assert(n==15)",
+        1,
+        fuel=8192,
+    )
+    check(
+        "close-iterator-3",
+        "local n=0 local function iter(t,i) if i<t then return i+1 end end local function a()return iter,3,0,setmetatable({},{__close=function()n=n+10 end}) end for i in a() do n=n+i break end assert(n==11)",
+        1,
+        fuel=8192,
+    )
+    check(
+        "close-iterator-4",
+        "local n=0 local function iter(t,i) if i<t then return i+1 end end local function a()return iter,3,0,setmetatable({},{__close=function()n=n+10 end}) end local function f() for i in a() do n=n+i return 16 end end assert(f()==16 and n==11)",
+        1,
+        fuel=8192,
+    )
+    check(
+        "close-iterator-5",
+        "local a=0 local function f()return nil end for k in f do a=a+1 end assert(a==0)",
+        1,
+        fuel=8192,
+    )
+    check(
+        "close-iterator-6",
+        "local n=0 local function it()return function()return nil end,nil,nil,true end local ok=pcall(function()for i in it()do n=5 end end) assert(not ok and n==0)",
+        1,
+        fuel=8192,
+    )
+    check(
+        "close-iterator-7",
+        'local n local function factory()return function()return 1 end,nil,nil,setmetatable({},{__close=function(_,v)n=v end}) end local ok=pcall(function()for i in factory()do error("xx") end end) assert(not ok and n=="xx")',
+        1,
+        fuel=8192,
+    )
+    check(
+        "outer-caller-1",
+        'local function probe() return debug.getinfo(2,"n").name end local function test() local k=probe() return k end assert(test()=="test")',
+        1,
+        fuel=8192,
+    )
+    check(
+        "outer-caller-2",
+        'local function probe() return debug.getinfo(2).name end local function outer() local k=probe() return k end assert(outer()=="outer")',
+        1,
+        fuel=8192,
+    )
+    check(
+        "outer-caller-3",
+        'local function f()return debug.getinfo(2).namewhat end local t={a=function() local k=f() return k end} assert(t.a()=="field")',
+        1,
+        fuel=8192,
+    )
+    check(
+        "outer-caller-4",
+        'local function f()return debug.getinfo(2,"n").name end local t={a=function() local k=f() return k end} assert(t:a()=="a")',
+        1,
+        fuel=8192,
+    )
+    check(
+        "outer-caller-5",
+        'local function f()return debug.getinfo(2,"n").name end local function f2()local k=f() return k end assert(f2()=="f")',
+        0,
+        status=FAILED,
+        fuel=8192,
+    )
+    check("outer-caller-6", "assert(debug.getinfo(2)==nil)", 1, fuel=8192)
+    check(
+        "outer-caller-7",
+        'local f=function()return debug.getinfo(2,"n").name end assert(f()==nil)',
+        1,
+        fuel=8192,
+    )
+    check(
+        "long-results-1",
+        "local function f()return 1,2,3,4,5,6,7,8,9 end local t={f()} assert(#t==9 and t[9]==9 and t[1]==1)",
+        1,
+        fuel=8192,
+    )
+    check(
+        "long-results-2",
+        "local function f()return 1,2,3,4,5,6,7,8,9,10 end local t={f()} assert(#t==10 and t[10]==10 and t[1]==1)",
+        1,
+        fuel=8192,
+    )
+    check(
+        "long-results-3",
+        "local function f()return 1,2,3,4,5,6,7,8,9,nil,nil end local t=table.pack(f()) assert(t.n==11 and t[9]==9 and t[10]==nil)",
+        1,
+        fuel=8192,
+    )
+    check(
+        "long-results-4",
+        "local function f()return false,2,3,4,5,6,7,8,9,10,nil end assert(select('#',f())==11)",
+        1,
+        fuel=8192,
+    )
+    check(
+        "long-results-5",
+        "local function g()return \"ok\",false,nil end local function f()return 1,2,3,4,5,6,7,8,9,g() end local t=table.pack(f()) assert(t.n==12 and t[10]=='ok' and t[11]==false)",
+        1,
+        fuel=8192,
+    )
+    check(
+        "long-results-6",
+        "local function f()return 1,2,3,4,5,6,7,8,9,10 end assert(f()==1)",
+        1,
+        fuel=8192,
+    )
+    check(
+        "long-results-7",
+        'local f=assert(load("return 10"..string.rep(",10",19))) local t={f()} assert(#t==20 and t[20]==10)',
+        2,
+        fuel=8192,
+    )
+    check(
+        "long-results-8",
+        'local f,err=load("return 0"..string.rep(",1",254)) assert(not f and string.find(err,"too many returns"))',
+        1,
+        fuel=8192,
+    )
+    check(
+        "long-results-9",
+        'local f,err=load("if false then return 0"..string.rep(",1",254).." end") assert(not f and string.find(err,"too many returns"))',
+        1,
+        fuel=8192,
+    )
+    check(
+        "long-results-10",
+        'local f=assert(load("return 10"..string.rep(",10",253))) local t={f()} assert(#t==254 and t[254]==10)',
+        2,
+        fuel=65536,
+    )
+    check(
+        "list-boundary-1",
+        "local n=0 local function hit(v) n=n+1 return v,n end local function g() return hit(1),hit(2),hit(3),hit(4),hit(5),hit(6),hit(7),hit(8),hit(9),hit(10) end local r=table.pack(g()) assert(r[1]==1 and r[9]==9 and r[10]==10 and r.n==11 and n==10 and r[11]==10)",
+        1,
+        fuel=8192,
+    )
+    check(
+        "list-boundary-2",
+        "local function f()return 1,2,3,4,5,6,7,8,9,10 end local t={f()} assert(#t==9)",
+        0,
+        status=FAILED,
+    )
+    check(
+        "list-boundary-3",
+        'local f=load("return 3"..string.rep(",false",8)..",nil,42") local r=table.pack(f()) assert(r[1]==3 and r[9]==false and r[10]==nil and r[11]==42 and r.n==11)',
+        1,
+        fuel=8192,
+    )
+    check(
+        "list-boundary-4",
+        'local f=assert(load("return 8"..string.rep(",2",252)..",math.max(7,3,2)")) local t={f()} assert(t[254]==7 and #t==254)',
+        2,
+        fuel=32768,
+    )
+    check(
+        "list-boundary-5",
+        'local f=load("return nil"..string.rep(",5",254)) assert(f)',
+        0,
+        status=FAILED,
+        fuel=8192,
+    )
+    check(
+        "list-boundary-6",
+        'local f=load("return 2"..string.rep(",0",253)) assert(not f)',
+        0,
+        status=FAILED,
+        fuel=8192,
+    )
+    check(
+        "list-boundary-7",
+        "local function f()return 1,2,3,4,5,6,7,8,9,10,nil end local t={f()} assert(t.n==nil and t[10]==10)",
+        1,
+    )
+    check(
+        "list-boundary-8",
+        "local function f()return 1,2,3,4,5,6,7,8,9,10,nil end local n=select('#',f()) assert(n==11)",
+        1,
+    )
+    check(
+        "list-boundary-9",
+        "local function f()return 1,2,3,4,5,6,7,8,9,10,nil end local a,b,c=f() assert(a==1 and b==2 and c==3)",
+        1,
+        fuel=8192,
+    )
+    check(
+        "list-boundary-10",
+        "local function f()return 1,2,3,4,5,6,7,8,9,10,nil end local r=table.pack(pcall(f)) assert(r.n==12 and r[1] and r[11]==10)",
+        1,
+        fuel=8192,
+    )
+    check(
+        "list-boundary-11",
+        "local n=0 local function f()local x<close> = setmetatable({},{__close=function()n=n+1 end}) return 1,2,3,4,5,6,7,8,9,10 end local a={f()} assert(#a==10 and n==1)",
+        1,
+    )
+    check(
+        "list-boundary-12",
+        "local n=0 local x=setmetatable({},{__close=function()n=n+1 end}) for k,v in next,{3},nil,x do n=n+v break end assert(n==4)",
+        1,
+    )
+    check(
+        "list-boundary-13",
+        "local n=0 local function iter(t,i) return nil,10 end local function f()return iter,1,2 end for a,b in f() do n=1 end assert(n==0)",
+        1,
+    )
+    check(
+        "list-boundary-14",
+        "local function f()return 1,2,3,4,5,6,7,8,nil,nil end local r={f()} assert(r[8]==8 and r[9]==nil)",
+        1,
+    )
+    check(
+        "list-boundary-15",
+        'local f=load("return 3"..string.rep(",5",254)) assert(not f)',
+        1,
+        fuel=8192,
+    )
+    check("list-boundary-16", 'assert(string.format("%+012a",1)=="+0x000001p+0")', 1)
+    check("list-boundary-17", 'assert(string.format("%010A",3)=="0X001.8P+1")', 1)
+    check("list-boundary-18", 'assert(string.format("%.0a",1/3)=="0x1p-2")', 1)
+    check(
+        "list-boundary-19",
+        'assert(string.format("%a",-45/247)=="-0x1.751e0e829751ep-3")',
+        1,
+        fuel=8192,
+    )
+    check(
+        "list-boundary-20",
+        'assert(string.format("%a",1/3)=="0x5.5555555555551p-2")',
+        0,
+        status=FAILED,
+        fuel=8192,
+    )
+    check(
+        "list-boundary-21", 'assert(string.format("%a",0.1)=="0x1.999999999999ap-4")', 1, fuel=8192
+    )
+    check(
+        "list-boundary-24",
+        "local function f()return "
+        + ",".join(["1"] * 254)
+        + " end local t={f()} assert(#t==254 and t[254]==1)",
+        1,
+        fuel=8192,
+    )
+    check(
+        "list-boundary-25",
+        "if false then return " + ",".join(["1"] * 255) + " end",
+        0,
+        "syntax.error.returnLimit",
+        REJECTED,
+    )
+    check("hex-float-1", 'assert(string.format("%a",0)=="0x0p+0")', 1, fuel=8192)
+    check("hex-float-2", 'assert(string.format("%a",1)=="0x1p+0")', 1, fuel=8192)
+    check("hex-float-3", 'assert(string.format("%a",3)=="0x1.8p+1")', 1, fuel=8192)
+    check("hex-float-4", 'assert(string.format("%+.2A",12)=="+0X1.80P+3")', 1, fuel=8192)
+    check("hex-float-5", 'assert(string.format("%.4A",-12)=="-0X1.8000P+3")', 1, fuel=8192)
+    check("hex-float-6", 'assert(string.format("%a",0.0)=="0x0p+0")', 1, fuel=8192)
+    check("hex-float-7", 'assert(string.format("%a",-0.0)=="-0x0p+0")', 1, fuel=8192)
+    check("hex-float-8", 'assert(string.format("%A",1/0)=="INF")', 1, fuel=8192)
+    check("hex-float-9", 'assert(string.format("%a",-1/0)=="-inf")', 1, fuel=8192)
+    check("hex-float-10", 'assert(string.format("%a",0/0)=="nan")', 1, fuel=8192)
+    check("hex-float-11", 'assert(string.format("%a",0.1)=="0x1.999999999999ap-4")', 1, fuel=8192)
+    check("hex-float-12", 'assert(string.format("%a",0.125)=="0x1p-3")', 1, fuel=8192)
+    check("hex-float-13", 'assert(string.format("%A",-12.375)=="-0X1.8CP+3")', 1, fuel=8192)
+    check("hex-float-14", 'assert(string.format("%.0a",1.5)=="0x2p+0")', 1, fuel=8192)
+    check("hex-float-15", 'assert(string.format("%#.0a",1.25)=="0x1.p+0")', 1, fuel=8192)
+    check("hex-float-16", 'assert(string.format("%.2a",1.999)=="0x2.00p+0")', 1, fuel=8192)
+    check("hex-float-17", 'assert(string.format("%a",1)=="0x1p-1")', 0, status=FAILED, fuel=8192)
+    check("hex-float-18", 'assert(string.format("%a",-0.0)=="0x0p+0")', 0, status=FAILED, fuel=8192)
+    check("hex-float-19", 'assert(string.format("%a",0.5)=="0x1p-1")', 1, fuel=8192)
+    check(
+        "hex-float-20", 'assert(-0.0==0.0 and -0.0==0 and math.type(-0.0)=="float")', 1, fuel=8192
+    )
+    check("hex-float-21", 'assert(string.format("%a",-(-0.0))=="0x0p+0")', 1, fuel=8192)
+    check("hex-float-22", 'assert(string.format("%a",1.1)=="0x1.199999999999ap+0")', 1, fuel=8192)
+    check("hex-float-23", 'assert(string.format("%a",1024)=="0x1p+10")', 1, fuel=8192)
+    check("hex-float-24", 'assert(string.format("%a",1/3)=="0x1.5555555555555p-2")', 1, fuel=8192)
+    check("hex-float-25", 'assert(string.format("%a","4")=="0x1p+2")', 1, fuel=8192)
+    check("hex-float-26", 'assert(not pcall(string.format,"%a","oops"))', 1, fuel=8192)
+    check(
+        "close-wide-1",
+        "local m={} local n=0 setmetatable(m,{__index={__close=function()n=n+1 end}}) local ok=pcall(function()local a<close> = setmetatable({},m) end) assert(not ok and n==0)",
+        1,
+    )
+    check(
+        "close-wide-2",
+        "local n=0 do local a<close> = setmetatable({},{__close=function()n=n+1 end}) goto out end ::out:: assert(n==1)",
+        1,
+    )
+    check(
+        "close-wide-3",
+        "local n=0 local function f()local a<close> = setmetatable({},{__close=function(...)n=select('#',...) end}) error(nil)end local st,e=pcall(f) assert(not st and e==\"<no error object>\" and n==2)",
+        1,
+    )
+    check(
+        "close-wide-4",
+        "local n=0 local function f()local a<close> = setmetatable({},{__close=function(...)n=select('#',...) end}) error(false)end local st,e=pcall(f) assert(not st and e==false and n==2)",
+        1,
+    )
+    check(
+        "close-wide-5",
+        "local n=0 do local a<close> = setmetatable({},{__close=function()n=n+1 end}) repeat local b<close> = setmetatable({},{__close=function()n=n+1 end}) until n>0 end assert(n==3)",
+        1,
+    )
+    check(
+        "close-wide-6",
+        "local n=0 local function f() local a<close> = setmetatable({},{__close=function() n=n+1 end}) return nil,nil,nil,nil,nil,nil,nil,nil,nil,nil,nil,nil,nil end local t=table.pack(f()) assert(n==1 and t.n==13 and t[13]==nil)",
+        1,
+    )
+    check(
+        "close-wide-7",
+        'local f=load("local a <close> = nil return function() a=false end") assert(not f)',
+        1,
+    )
+    check(
+        "close-wide-8",
+        "local t={} local function f() local x <close> = setmetatable({}, {__close=function() t[1]=7 end}) return t end assert(f()[1]==7)",
+        1,
+    )
+    check(
+        "close-wide-9",
+        "local n=0 local function f() local x<close> = setmetatable({}, {__close=function() n=n+1 end}) return 1,2,3,4,5,6,7,8,9,10 end assert(n==0 and f()==1 and n==1)",
+        1,
+    )
+    check(
+        "close-wide-10",
+        "local function f() return 1,2,3,4,5,6,7,8,9,10 end local t={0,f()} assert(#t==11 and t[1]==0 and t[10]==9)",
+        1,
+        fuel=8192,
+    )
+    check(
+        "close-wide-11",
+        "local function f() return 1,2,3,4,5,6,7,8,9,10 end local function g()return 11,12,f() end local t=table.pack(g()) assert(t.n==12 and t[12]==10)",
+        1,
+        fuel=8192,
+    )
     # The identifier const is contextual. Both malformed and successfully
     # loaded declarations must preserve earlier closures and their labels.
     check(

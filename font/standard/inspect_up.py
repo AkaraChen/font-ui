@@ -207,12 +207,19 @@ def inspect_names(m, register, take, push, pop, remove, look, copy, drop, promot
     proj = m.projection
     boundary = "inspectionBoundary"
     fence = "src." + boundary
-    mark = proj(
-        [
-            (["H", depth], [(0, proj([(["H", ret], [(1, a.change({ret: [fence, ret]}))])]))])
-            for depth, ret in zip(DEPTH[1:], RET)
-        ]
-    )
+
+    # Select a saved return site by stack depth before pushing our
+    # inspection cursor. A closing function keeps its caller active.
+    def mark_at(level):
+        return proj(
+            [
+                (["H", depth], [(0, proj([(["H", ret], [(1, a.change({ret: [fence, ret]}))])]))])
+                for depth, ret in zip(DEPTH[level:], RET)
+            ]
+        )
+
+    mark = mark_at(1)
+    previous = mark_at(2)
     depth = proj(
         [
             (
@@ -283,6 +290,33 @@ def inspect_names(m, register, take, push, pop, remove, look, copy, drop, promot
         ["infoLevel", "?"],
         after=[depth, copy, drop],
     )
+    outer_depth = proj(
+        [
+            (
+                ["H", DEPTH],
+                [
+                    (
+                        1,
+                        a.change(
+                            {
+                                v: [v, "bus." + ("true" if i >= 2 else "false" if i else "nil")]
+                                for i, v in enumerate(DEPTH)
+                            }
+                        ),
+                    )
+                ],
+            )
+        ]
+    )
+    for args in [[COUNT[1]], [COUNT[2], option]]:
+        r(
+            ["call", *args, U[2], "debug.getinfo"],
+            ["outerLevel", "?"],
+            after=[outer_depth, copy, drop],
+        )
+    r(["outerLevel", "nil"], ["got", "nil"])
+    r(["outerLevel", "false"], ["nameUnknown"])
+    r(["outerLevel", "true"], ["nameFirst", "outerRoot"], after=[previous, push, start])
     r(["infoLevel", "false"], ["nameUnknown"])
     r(["infoLevel", "true"], ["nameFirst", "nameRoot"], after=[mark, push, start])
     look(["nameFirst"], ["walkName"])
@@ -304,6 +338,17 @@ def inspect_names(m, register, take, push, pop, remove, look, copy, drop, promot
     r(["walkName", boundary], ["unsupported.callsite"])
     look(["walkName", TOKENS], ["walkName"], [take])
     r(["nameSaved", labels, kinds, labels, kinds], ["nameSaved", 2, 3])
+    # Inspect the caller of the caller without retaining its environment
+    # on the execution stack or changing either activation's bindings.
+    saved, read_saved = register("target", ENV)
+    r(["nameSaved", NAMES, "directName", "outerRoot"], ["outerScope", "?", 2], after=recall)
+    r(["outerScope", ENV, NAMES], ["bothScopes", "?", 2, 3], after=recall)
+    r(
+        ["bothScopes", ENV, ENV, NAMES],
+        [(2, caller), (2, saved), (3, caller), "nameScope", "?", 4],
+        after=read_saved,
+    )
+    r(["nameSaved", labels, kinds, "outerRoot"], ["nameSaved", 2, 3, "nameRoot"])
     r(["nameSaved", NAMES, "directName", "nameRoot"], ["scopeCaller", "?", 2], after=recall)
     r(["scopeCaller", ENV, NAMES], [(2, caller), "nameScope", 2, 3])
     r(["nameScope", PTR, NAMES], ["read", 2, "infoScope", 3])

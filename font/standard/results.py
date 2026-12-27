@@ -542,6 +542,39 @@ def variadic(m, look, take, args, getarg, getenv, copy):
         ],
         after=copy,
     )
+    # Spill an explicit return list when the compact argument vector
+    # fills up. Only evaluated operands enter the private linked list.
+    # Record the arity separately, even for an all-nil suffix.
+    close = ["semi", *END, *ELSE, *FI, *NEXT, *UNTIL, "endDo", "eof"]
+    full = ["returnMore", COUNT[-1], *[VAL] * (len(COUNT) - 1)]
+    for stop, cont, actions in [("comma", "moreReturn", [take]), (close, "endReturn", [])]:
+        r(
+            ["post", stop, VAL, *full],
+            [
+                "collectList",
+                (3, args),
+                *[(j, args) for j in range(6, len(COUNT) + 5)],
+                "nil",
+                nums[0],
+                cont,
+            ],
+            actions,
+        )
+        r(
+            ["post", stop, VAL, "longReturn", ENV, nums],
+            ["collectList", (3, args), 5, 6, cont],
+            actions,
+        )
+    for i, c in enumerate(RESULTS):
+        tail = [VAL] * i
+        look(["received", c, *tail, "longReturn"], ["returnSuffix", c, *range(3, i + 3)])
+        r(
+            ["returnSuffix", close, c, *tail, ENV, nums],
+            ["collectList", *[(j, args) for j in range(4, 4 + i)], 4 + i, 5 + i, "endReturn"],
+        )
+        r(["returnSuffix", TOKENS, c, *tail], ["post", 2, 3 + i if i else "nil", "longReturn"])
+    r(["listValue", "?", ENV, nums, "moreReturn"], ["expr", "longReturn", 3, 4])
+    r(["listValue", "?", ENV, nums, "endReturn"], ["new", "table", 3, 4, "returnTable", 4])
     r(["listValue", "?", ENV, nums], ["new", "table", 3, 4, "got"])
 
 
@@ -681,6 +714,23 @@ def sparse_results(m, look, take, env, getenv, getcaller, register, remove, pop,
     r(["restPrepend", closing, *block], ["prepend", 3, 4, "wideExit"])
     r(["restTail", TOKENS, *block], ["indexed", U[1], 4, "ret"])
     r(["restPrepend", TOKENS, *block], ["indexed", U[1], 4, "returnMore"])
+    # A fresh explicit return list has no aliases and no "n" field.
+    # A constructor containing only that list can take ownership of
+    # the complete table. For an open argument list, include the count
+    # before passing it on, even if its final positions are nil.
+    r(["returnTable", PTR, U, "block", ENV], ["returnTable", 2, 3])
+    r(["returnTable", PTR, U, "got"], ["freshDiscard", "?", 2, 3], after=[remove, pop, *getenv])
+    r(["freshDiscard", ENV], ["freshRestore", "?"], after=getcaller)
+    r(["freshRestore", ENV], [(2, env), "freshList"])
+    look(["freshList", PTR, U, "field", "child", "nil", "table", U[0]], ["freshConstructor", 2, 3])
+    r(["freshConstructor", "rb", PTR, U], ["got", 3], [take])
+    r(
+        ["freshConstructor", TOKENS, PTR, U],
+        ["freshArgs", 3, 4, "field", "child", "nil", "table", U[0]],
+    )
+    r(["freshList", PTR, U], ["freshArgs", 2, 3])
+    move(["freshArgs", PTR, U], ["writeIndex", 3, "n", 2, "spread", 3, 2])
+    move(["returnTable", PTR, U], ["wideExit", 3, 2])
     r(["wideExit", *block, "block", ENV], ["wideExit", 2, 3])
     r(["wideExit", *block, "got"], ["wideDiscard", "?", 2, 3], after=[remove, pop, *getenv])
     r(["wideDiscard", ENV], ["wideRestore", "?"], after=getcaller)
@@ -690,8 +740,18 @@ def sparse_results(m, look, take, env, getenv, getcaller, register, remove, pop,
     look(["wideField", ["comma", "semi"], *block, ENV, U], ["wideSep", 3, 4, 5, 6], [take])
     for step in ["wideField", "wideSep"]:
         r([step, "rb", *block, ENV, U], ["wideList", 3, 4, 5, 6], [take])
+    # next() may yield a dense suffix in descending order. Reserve
+    # the complete index range before copying. The ordinary length
+    # operator still searches back over any trailing nil positions.
+    move(["wideList", U, PTR, ENV, U], ["add", 2, 5, "arrayHint", 2, 3, 4, 5])
     move(
-        ["wideList", *block, ENV, U],
+        ["got", U[:-1], "arrayHint", U, PTR, ENV, U],
+        ["new", "table", 6, 2, "got", "wideStart", 4, 5, 7, "arrayWide"],
+    )
+    move(["got", n, "arrayHint", U, PTR, ENV, U], ["sparseList", 4, 5, 6, 7])
+    r(["wideList", *block, ENV, U], ["sparseList", 2, 3, 4, 5])
+    move(
+        ["sparseList", *block, ENV, U],
         ["new", "table", 4, 5, "got", "wideStart", 2, 3, 5, "arrayWide"],
     )
     r(["wideField", TOKENS, *block, ENV, U], ["indexed", U[1], 4, "field", "child", 5, "table", 6])

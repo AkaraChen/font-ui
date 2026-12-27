@@ -272,6 +272,8 @@ def numbers(m, take, register, look, promote):
         ],
         ["read", 3, "negNumber"],
     )
+    r(["negNumber", "decimalValue", ZERO, ZERO], ["new", "negativeZero", ZERO, ZERO, "got"])
+    r(["negNumber", "negativeZero", ZERO, ZERO], ["new", "decimalValue", ZERO, ZERO, "got"])
     r(
         ["negNumber", "decimalValue", SIGNED, SIGNED],
         ["new", "decimalValue", (3, inverse), (4, inverse), "got"],

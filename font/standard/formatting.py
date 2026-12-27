@@ -18,7 +18,7 @@ def formatting(m, register, promote):
 
     pct = ch("%")
     radices = [ch(c) for c in "oxXu"]
-    convert = [ch(c) for c in "sdicoxXupqfeEgG"]
+    convert = [ch(c) for c in "sdicoxXupqfeEgGaA"]
     state = [U, text, text]
     for n, c in enumerate(COUNT[:-1]):
         call = ["call", COUNT[n + 1], *([VAL] * n), text, "string.format"]
@@ -171,6 +171,9 @@ def formatting(m, register, promote):
     )
     r(["got", text, "fmtString"], ["fmtPart", 2])
     r(["raise", VAL, "fmtString"], ["fmtError", 2])
+    from hexformat import hex_format
+
+    hex_format(m, register, move, ch, opts, text)
     # Position and pad the converted value without reinterpreting output
     # bytes as format characters. Values may be arbitrary immutable strings.
     r(["fmtPart", text, "fmtRender", convert, *default], ["fmtPart", 2])

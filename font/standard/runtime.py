@@ -172,6 +172,7 @@ DATA = [
     "uniform",
     "delimited",
     "decimalValue",
+    "negativeZero",
     "floatPower",
     "scientific",
     "wideNumber",
@@ -386,6 +387,7 @@ def runtime(m):
                     {
                         "packedByte": 8,
                         "arg": ARG_SLOTS,
+                        "sigNibble": 14,
                         "caller": len(DEPTH),
                         "active": len(DEPTH),
                     }.get(prefix, 1),
@@ -558,6 +560,7 @@ def runtime(m):
         "rndSecond",
         "wideRep",
         "fmtFixedKind",
+        "hexValue",
         "boundHigh",
         "entry",
         "pairHead",
@@ -641,6 +644,21 @@ def runtime(m):
         "rxSkipAt",
         "rxLetter",
     ]
+    # Preserve the sign through storage and unary negation. Consumers
+    # without signed-zero behavior read the ordinary numeric zero.
+    normalize = proj(
+        [
+            (
+                [
+                    "H",
+                    [q for q in reads if q not in ("negNumber", "hexValue", "unaryReceiver")],
+                    "negativeZero",
+                ],
+                [(2, a.change({"negativeZero": "decimalValue"}))],
+            )
+        ],
+        DATA,
+    )
     # Transfer the last marked field and restore it in a single visit.
     # Work backwards so the next field always faces the open stack slot.
     drain = [proj([(["H", *[bus] * i], [(i, reverse), (i, back)])]) for i in (3, 2, 1)]
@@ -648,7 +666,7 @@ def runtime(m):
         ["read", PTR, reads],
         [3, "?3", "?2", "?"],
         [indirect, triple],
-        [drain[0], promote("?2"), drain[1], promote("?3"), drain[2]],
+        [drain[0], promote("?2"), drain[1], promote("?3"), drain[2], normalize],
     )
     # Commit a new record before resuming the continuation. Hidden data is
     # always appended before the live stack, so traversal order is stable.
@@ -824,6 +842,7 @@ def runtime(m):
         "packFields",
         "packedString",
         "collectList",
+        "returnTable",
         "converted",
         "foldText",
         "moreChars",
@@ -844,6 +863,8 @@ def runtime(m):
         "globalList",
         "baseField",
         "globalMessage",
+        "badClosing",
+        "closeFailure",
         "constMessage",
         "constError",
         "globalError",
@@ -901,8 +922,10 @@ def runtime(m):
 
     # Statements and binding. A definition captures the current environment
     # pointer. The call site supplies independent parameter/local cells.
+    from closing import closing
     from tables import assignment_continuations
 
+    closing(m, look, take, register, promote)
     assignment_continuations(m, COUNT, look, register, promote)
     r(["stmt", "moreGlobals"], ["globalResults"])
     look(["stmt"], ["statement"])

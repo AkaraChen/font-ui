@@ -177,6 +177,8 @@ SPELL = {
         "mininteger",
         "none",
         "const",
+        "close",
+        "__close",
         "charpattern",
         "collect",
         "stop",
@@ -761,7 +763,6 @@ def lex(a):
         | {("numericE", "period", raw[c]): ("scaleUp" if c == "+" else "scaleDown") for c in "+-"}
     )
     change({fractions[n]: ["scaleUp", INTEGERS[n]] for n in range(309)})
-    a.join({(raw["<"], *symbol("close"), raw[">"]): "attrClose"})
     a.join({word(s): s for s in WORDS} | {word(s): g for s, g in SPELL.items() if s not in BASE})
     change({g: ["name", t] for g, t in zip(first, tail)})
     a.join(
@@ -913,6 +914,7 @@ def lex(a):
         SPELL["debug"],
         "load",
         SPELL["load"],
+        SPELL["close"],
         "_ENV",
         "_G",
         "require",

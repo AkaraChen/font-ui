@@ -4,6 +4,8 @@ The syntax cursor never reads a value or performs a call. Unsupported
 productions leave an unchecked mark instead of a syntax verdict.
 """
 
+import itertools
+
 from lex import (
     BODY,
     BUILTINS,
@@ -121,7 +123,11 @@ def syntax(m, look, take, remove, ops):
     # A rejected subchunk must remove all of its open productions and
     # lexical markers before returning to the caller. Never cross the
     # main/checkLoaded delimiter. Keep the error class as the result.
+    pending.extend(INTEGERS[1:255])
     for reason in (
+        "returnLimit",
+        "multipleClose",
+        "globalClose",
         "paren",
         "operand",
         "statement",
@@ -196,15 +202,25 @@ def syntax(m, look, take, remove, ops):
     r(["checkStmt", "break"], ["syntax.error.break"], [take], [in_loop])
     look(["checkStmt", "global"], ["globalPolicy"], [take])
     look(["globalPolicy", "mul"], ["checkStmt", "anyGlobals"], [take])
-    r(["globalPolicy", "attrClose"], ["syntax.error.attribute"])
+    look(["globalPolicy", "lt"], ["globalPrefixAttr"], [take])
+    look(["globalPrefixAttr", SPELL["const"]], ["prefixClose"], [take])
+    r(["globalPrefixAttr", TOKENS], ["syntax.error.attribute"])
     look(["globalPolicy", SPELL["none"]], ["checkStmt", "noGlobals"], [take])
     look(["globalPolicy", names], ["globalAnnotation", 2], [take])
-    r(["globalAnnotation", "attrClose"], ["syntax.error.attribute"])
+    look(["globalAnnotation", "lt", names], ["globalAttr", (3, fixed)], [take])
+    look(["globalAttr", SPELL["const"]], ["constClose"], [take])
+    r(["globalAttr", TOKENS], ["syntax.error.attribute"])
     r(["globalAnnotation", TOKENS, names], ["optionalInit", 2, (3, mutable)])
     r(["globalPolicy", TOKENS], ["checkLocal", 2])
     look(["constName", "mul"], ["checkStmt", "readOnlyGlobals"], [take])
     look(["checkStmt", "local"], ["checkLocal"], [take])
+    # Global attributes accept const, but never close.
     look(["checkLocal", "lt"], ["prefixAttr"], [take])
+    look(["prefixAttr", SPELL["close"]], ["prefixClosing"], [take])
+    look(["prefixClosing", "gt"], ["singleClosing"], [take])
+    look(["singleClosing", names], ["prefixSingle", (2, fixed)], [take])
+    r(["prefixSingle", "comma"], ["syntax.error.multipleClose"])
+    r(["prefixSingle", TOKENS], ["optionalInit", 2])
     look(["prefixAttr", SPELL["const"]], ["prefixClose"], [take])
     look(["prefixClose", "gt"], ["constName"], [take])
     look(["constName", names], ["fixedInit", (2, fixed)], [take])
@@ -216,7 +232,18 @@ def syntax(m, look, take, remove, ops):
     look(["checkLocal", names], ["optionalInit", (2, mutable)], [take])
     freeze = {mutable[n]: fixed[n] for n in names}
     look(["optionalInit", "lt", list(freeze)], ["localAttr", (3, freeze)], [take])
-    look(["optionalInit", "attrClose", list(freeze)], ["optionalInit", (3, freeze)], [take])
+    # The entire declaration shares one closing slot, including later
+    # mutable or const names in the same list.
+    look(["localAttr", SPELL["close"]], ["closingGT"], [take])
+    look(["closingGT", "gt"], ["hasClosing"], [take])
+    look(["hasClosing", "comma"], ["nextClosing"], [take])
+    r(["hasClosing", TOKENS], ["optionalInit", 2])
+    look(["nextClosing", names], ["nextClosingAttr", (2, mutable)], [take])
+    look(["nextClosingAttr", "lt", list(freeze)], ["afterClosing", (3, freeze)], [take])
+    r(["nextClosingAttr", TOKENS], ["hasClosing", 2])
+    r(["afterClosing", SPELL["close"]], ["syntax.error.multipleClose"])
+    look(["afterClosing", SPELL["const"]], ["closingGT"], [take])
+    r(["afterClosing", TOKENS], ["syntax.error.attribute"])
     look(["localAttr", SPELL["const"]], ["constClose"], [take])
     r(["localAttr", TOKENS], ["syntax.error.attribute"])
     look(["constClose", "gt"], ["optionalInit"], [take])
@@ -228,7 +255,7 @@ def syntax(m, look, take, remove, ops):
     look(["checkStmt", "return"], ["returnList"], [take])
     r(["returnList", closing], ["checkStmt", 2])
     look(["returnList", "semi"], ["returnEnd"], [take])
-    r(["returnList", TOKENS], ["operand", 2, "returns"])
+    r(["returnList", TOKENS], ["operand", 2, "returns", INTEGERS[1]])
     look(["returnEnd", "semi"], ["returnFinal"], [take])
     r(["returnFinal", closing], ["checkStmt", 2])
     r(["returnFinal", TOKENS], ["syntax.error.return"])
@@ -434,8 +461,16 @@ def syntax(m, look, take, remove, ops):
         ["checkStmt", "inLoop"],
         [take],
     )
-    for state in ("returns", "initializer"):
-        look(["tailLiteral", "comma", state], ["operand", state], [take])
+    # Only commas belonging to this return production count. Calls,
+    # constructors and nested functions retain their own grammar frames.
+    look(["tailLiteral", "comma", "initializer"], ["operand", "initializer"], [take])
+    step = dict(itertools.pairwise(INTEGERS[1:255]))
+    look(
+        ["tailLiteral", "comma", "returns", INTEGERS[1:254]],
+        ["operand", "returns", (4, step)],
+        [take],
+    )
+    r(["tailLiteral", "comma", "returns", INTEGERS[254]], ["syntax.error.returnLimit"])
     # A parenthesis following a prefix expression was already handled as
     # a call suffix by tailExpr. After a literal (including a constructor)
     # it opens the next statement. Preserve this distinction in the code
@@ -448,7 +483,7 @@ def syntax(m, look, take, remove, ops):
         ["checkStmt", "lp"],
         after=[boundary],
     )
-    r(["tailLiteral", TOKENS, "returns"], ["returnEnd", 2])
+    r(["tailLiteral", TOKENS, "returns", INTEGERS[1:255]], ["returnEnd", 2])
     r(["tailLiteral", TOKENS, "untilCond"], ["checkStmt", 2])
     r(["tailLiteral", TOKENS, "skipUntil"], ["finishBreak"])
     r(["tailLiteral", TOKENS, "initializer"], ["checkStmt", 2])

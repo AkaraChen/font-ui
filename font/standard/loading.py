@@ -214,20 +214,35 @@ def loader(
     from runtime import NAMES
 
     named = ["src." + n for n in NAMES]
-    # Normalize only a simple declaration beginning in this chunk.
+    # Bind local functions before constructing the closure, so the
+    # body can refer to its own lexical cell. Plain "local f = function"
+    # retains the usual initializer scope. A colon declaration gains
+    # a self parameter, including the empty parameter-list case.
+    # Normalize only declarations beginning in this chunk.
     # A previous load (or an outer closure) may use the same spelling.
     normalize = []
     for f in functions:
         fn = "src." + f
-        bind = a.context(
-            [
-                (
-                    [fn, named, "src.lp"],
-                    [(1, a.change({n: [n, "src.eq", fn] for n in named})), (0, a.change({fn: []}))],
-                )
-            ],
-            visible=SOURCE,
-        )
+        omit = (0, a.change({fn: []}))
+        declaration = a.change({n: [n, "src.semi", n, "src.eq", fn] for n in named})
+        simple = a.change({n: [n, "src.eq", fn] for n in named})
+        rules = [
+            ([fn, named, "src.lp"], [(1, declaration), omit], [["src.local", "src.global"]], []),
+            ([fn, named, "src.lp"], [(1, simple), omit]),
+        ]
+        for depth in range(5):
+            for sep, ahead, extra in [
+                ("src.dot", [], []),
+                ("src.colon", ["src.rp"], ["src.self"]),
+                ("src.colon", [], ["src.self", "src.comma"]),
+            ]:
+                left = [fn, named, *(["src.dot", named] * depth), sep, named, "src.lp"]
+                append = a.change({"src.lp": ["src.eq", fn, "src.lp", *extra]})
+                ops = [(len(left) - 1, append)]
+                if sep == "src.colon":
+                    ops.append((len(left) - 3, a.change({sep: "src.dot"})))
+                rules.append((left, [*ops, omit], [], ahead))
+        bind = a.context(rules, visible=SOURCE)
         normalize.append(
             a.context([([pending, fn], [(1, bind)])], visible=[pending, fn, "sourceBoundary"])
         )
@@ -737,7 +752,10 @@ def loader(
         ("syntax.error.paren", "badGroup"),
         ("syntax.error.for", "badOperand"),
         ("syntax.error.vararg", "badOperand"),
+        ("syntax.error.returnLimit", "returnLimit"),
         ("syntax.error.local", "badIdentifier"),
+        ("syntax.error.multipleClose", "manyClose"),
+        ("syntax.error.globalClose", "globalCloseError"),
         ("syntax.error.attribute", "badAttribute"),
         ("syntax.error.break", "badBreak"),
         ("syntax.error.params", "badIdentifier"),

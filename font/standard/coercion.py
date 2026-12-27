@@ -96,14 +96,15 @@ def conversions(m, register):
                 ["baseByte", "?", base, *[Z] * 11, (15, step)],
                 after=fetch,
             )
-            # The thirteenth significant nibble occupies limb 8.
+            # Limb 8 starts at bit 48. A leading 1 leaves room for
+            # a fourteenth nibble within the 53-bit significand.
             # Discard trailing zeroes but stop on a lossy nonzero digit.
             r(
-                ["baseByte", digits[0], base, *prefix[:8], D[1:16], Z, Z, places],
+                ["baseByte", digits[0], base, *prefix[:8], D[2:32], Z, Z, places],
                 ["baseByte", "?", base, *range(4, 16)],
                 after=fetch,
             )
-            r(["baseByte", valid, base, *prefix[:8], D[1:16], Z, Z, places], ["binaryPrecision"])
+            r(["baseByte", valid, base, *prefix[:8], D[2:32], Z, Z, places], ["binaryPrecision"])
             r(["baseByte", valid, base, *full, places[-1]], ["binaryPrecision"])
             r(
                 ["baseByte", valid, base, *full, places[:-1]],

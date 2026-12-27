@@ -38,6 +38,13 @@ QUANT = ["rxOnce", "rxMaybe", "rxMany", "rxFew", "rxFence"]
 SPECIAL = ["rxAny", "rxEnd", *TESTS]
 CAPTURES = ["rxOpen", "rxClose", "rxPosition"]
 ERRORS = {
+    "callNumber": "attempt to call a number value",
+    "returnLimit": "too many returns",
+    "manyClose": "multiple to-be-closed variables in local list",
+    "globalCloseError": "global variables cannot be to-be-closed",
+    "missingClose": "missing metamethod 'close'",
+    "closePrefix": "variable '",
+    "notClosable": "' got a non-closable value",
     "badIdentifier": "<name> expected",
     "badAttribute": "unknown attribute",
     "badBreak": "break outside loop",
@@ -65,6 +72,10 @@ ERRORS = {
     "randomArity": "wrong number of arguments",
     "nullAddress": "(null)",
     "formatZero": "string contains zeros",
+    "hexInf": "inf",
+    "hexINF": "INF",
+    "hexNan": "nan",
+    "hexNAN": "NAN",
     "smallHex": "0x",
     "largeHex": "0X",
     "quotedModifier": "specifier '%q' cannot have modifiers",
