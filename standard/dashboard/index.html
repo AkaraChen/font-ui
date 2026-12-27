@@ -5,7 +5,8 @@
 <title>Opening Dashboard</title>
 <link rel="icon" href="data:,">
 <style>
-body { margin: 0 }
+/* Temporary compositor offsets must not extend the native scroll range. */
+body { margin: 0; contain: paint }
 main {
   font: 64px/64px Standard;
   white-space: pre;

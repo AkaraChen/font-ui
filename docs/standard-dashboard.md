@@ -39,6 +39,16 @@ HTML 自带一个可读的文本节点。网络请求开始前就能显示状态
 4. [通用布局](../standard/dashboard/flow.mjs)接收视口及字体输出的边界条件、布局记录、图标号、事件键与标签。JS 按约束分配尺寸、网格、换行和命中矩形。坐标在宿主侧与已显示的矩形比较。事件按输入顺序处理，提交时检查目标代次。中途消失的键即使再次出现，也不会接收旧点击。切换路由时同步把文字和滚动位置切到新页。
 5. 侧栏会压缩可用宽度，滚动条还可能占用额外空间。[标题栏](../standard/dashboard/lua/header.lua)在可用宽度小于 275 时省略分隔线。[图例](../standard/dashboard/lua/graph/legend.lua)在内宽小于 240 时上下排列标签与数值。两个判断均使用通用排版约束。
 
+### 滚动与焦点
+
+[展开菜单](../standard/dashboard/lua/nav/menu.lua)和[折叠菜单](../standard/dashboard/lua/nav/mini.lua)声明 `viewport="sticky"`。它们的最小高度取可视视口的高度。原有的 `viewport=1` 仍只规定布局视口的最小高度。右侧的标题栏随正文滚动。空间不足时，菜单先随页面滚动，直到账号完整出现，再沿下缘移动。向上滚到页首可以重新看到品牌。没有内层滚动区。
+
+布局器记录吸附子树在显示串中的范围，以及这段文字的字形、标签和命中矩形。设子树顶端为 y，超出视口的高度为 d。纵向偏移取可视视口的页面坐标减去 y 和 d，最小为 0，最大为子树底部到父容器内底边的距离。位置按 GPOS 的 1/4 px 精度量化。各吸附区可以并列，不支持嵌套。普通滚动用同一 Text 的 `replaceData` 更新区间，前后用零宽的 U+2060 分隔。无需重新执行 Lua、查询 Range 或重排图表数据。
+
+浏览器合成线程可能先移动旧画面，再通知主线程。支持 `ScrollTimeline` 时，整段文字在两次提交之间补偿这个差值。合成时加上实时滚动量，提交时减去已采样滚动量，两者同步时净位移为零。原生滚动条、滚轮和触摸手势仍由浏览器处理。按下时按已呈现的位置记录目标及代次，松开时由原有队列校验。Tab 只在焦点离开可视区域时滚动，切页仍回到页首。
+
+为避免浏览器缩小超长动画图层后再放大，合成范围裁到本次提交的视口。完整显示串及文档高度保留。取证请在各滚动位置截取真实视口，浏览器的整页截图可能留白。缺少 `ScrollTimeline` 的浏览器仍会更新定位码，但无法补偿两个线程之间的帧差。
+
 ### 从原文到显示串
 
 实际输入可在浏览器 DevTools 中给 [port.mjs](../standard/dashboard/port.mjs) 的 `node.data` 赋值处加断点，也可以在验收文件 `native.json` 中检查。用 `document.querySelector('main').firstChild.data` 读取当前提交的文字。以 64 CSS px 排 1024 UPM 的 TTF，1 字体单位等于 1/16 CSS px。
@@ -92,6 +102,7 @@ python3 tests/standard-dashboard.py
 npm ci
 npx playwright install chromium
 node tests/standard-dashboard.mjs
+node tests/standard-dashboard-scroll.mjs
 ```
 
 浏览器命令也可追加一个以斜杠结尾的实页 URL。最后再执行以下命令，把记录的真实输入交给普通 HarfBuzz 的 `ot` shaper，逐簇核对每项读数和全部 GPOS 坐标。
@@ -102,6 +113,7 @@ python3 tests/standard-dashboard-native.py
 
 验收目录为 `test-results/standard-dashboard/`。
 
+- [滚动测试](../tests/standard-dashboard-scroll.mjs)使用 1450×838、DPR 2，断网后以滚轮和触摸连续往返。对 Chrome 实际合成的 PNG 逐帧比较左栏像素，检查正文确实在移动。另测鼠标按下与松开之间的滚动、实际触摸命中、Tab 焦点、切页返回、矮窗口、窄屏和缩放。`scroll/scroll.json` 记录每帧时间、滚动量、侧栏哈希及操作结果。设置 `SAVE_FILM=1` 可保存全部合成帧。
 - `browser.json` 记录 Chromium 版本、响应哈希、CDP 实际字体、输入点、状态、截图文件名和两次动画帧后的延迟。`recovery.json` 包含重排、滚动、切页时的错误粘贴和有效宽 305 px 的实测。
 - `initial.json` 和 `native.json` 保存原文、控制码、探测格数、预算字符数、回读结果与中间记录。`display.txt` 是初次呈交的完整文字。`operations.json`、`glyphs.json` 和 `advances.json` 是独立排版与删除 GSUB 对照。`replay.json`、`clusters.json`、`placements.json` 保存复算结果。
 - `boundaries.json` 复现混用脚本、长表和分页的差别。`controls.json` 记录关字体、去 GSUB、去 GPOS、去 COLR 时的首格宽度与实际字体。去 GSUB 后已排好的显示串仍能显示，此时新输入不再生成合法记录。去 GPOS 后回读仍可用，字形失去二维定位。

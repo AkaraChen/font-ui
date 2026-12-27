@@ -1,9 +1,9 @@
 import { load } from './modules.mjs'
-import { flow } from './flow.mjs'
+import { flow, position } from './flow.mjs'
 import { mount, node, useLatinTransport } from './port.mjs'
 
 let example
-let app, state, view, frame, focus, keyboard
+let app, state, view, frame, focus, keyboard, regions
 let generation = 0,
   revision = 0
 const emit = (detail) => dispatchEvent(new CustomEvent('presentation', { detail }))
@@ -15,24 +15,57 @@ function restore() {
   if (node.data !== content) node.data = content
 }
 
-function present(result, info) {
-  const { content: text, ...meta } = result
-  content = text
-  mount.style.width = meta.width + 'px'
-  mount.style.height = meta.height + 'px'
-  restore()
-  const { reveal } = info
-  if (reveal) {
-    const y = mount.getBoundingClientRect().top + reveal.y
-    if (y < 0 || y + reveal.height > innerHeight) scrollBy(0, y - (innerHeight - reveal.height) / 2)
+// Native scrolling can composite an old text run at a newer scroll offset
+// before the scroll event. Cancel just that difference across the whole
+// node. The timeline contributes +liveY, the last text commit -sampledY.
+// They sum to zero at every matching frame. Neither knows any control.
+const pageTop = () => window.visualViewport?.pageTop ?? scrollY
+let compensation, extent = 0, sampledY = 0
+function syncScroll() {
+  const distance = regions.length ? Math.max(0, frame.height - innerHeight) : 0
+  if (distance === extent || typeof ScrollTimeline !== 'function') return
+  compensation?.cancel()
+  extent = distance
+  compensation = undefined
+  mount.style.translate = ''
+  mount.style.clipPath = ''
+  if (extent) {
+    compensation = mount.animate(
+      [{ transform: 'translateY(0)' }, { transform: 'translateY(' + extent + 'px)' }],
+      { timeline: new ScrollTimeline({ source: document.documentElement }), fill: 'both' }
+    )
   }
-  emit({ ...meta, ...info, length: text.length })
 }
 
-function commit(next, proposed, viewport, key, show, reset = false) {
+function reposition() {
+  if (!regions.length) return false
+  if (compensation) {
+    sampledY = scrollY
+    mount.style.translate = '0 ' + -sampledY + 'px'
+    // Keep the animated raster within the viewport. Oversized surfaces
+    // can be downsampled and filtered across fractional glyph joins.
+    mount.style.clipPath = 'inset(' + sampledY + 'px 0 ' + (extent - sampledY) + 'px 0)'
+  }
+  const top = Math.round(pageTop() * 4) / 4
+  const moved = position(regions, top, view.visibleHeight, (start, length, text) => {
+    node.replaceData(start, length, text)
+  })
+  if (moved) content = node.data
+  return moved
+}
+
+function report(info) {
+  emit({ ...frame, focus, revision: current, length: content.length, ...info })
+}
+
+function onScroll() {
+  if (reposition()) report({ repositioned: true })
+}
+
+function commit(next, proposed, viewport, { key, show, reset, resized } = {}) {
   const model = next.project(proposed)
   const changed = reset || model.route !== frame?.route
-  const result = flow(model, viewport, !changed && show && key)
+  const { content: text, regions: groups, ...result } = flow(model, viewport, !changed && show && key)
   // A queued click may cross several navigations, even a round trip.
   // Keep the capability only while the same target remains visible.
   for (const t of result.targets) {
@@ -44,10 +77,22 @@ function commit(next, proposed, viewport, key, show, reset = false) {
   view = viewport
   state = proposed
   frame = { ...result, route: model.route }
+  regions = groups
   focus = changed ? undefined : target?.key
   keyboard = !!(focus && show)
-  const reveal = changed ? { y: 0, height: 1 } : keyboard && { y: target.y, height: target.h }
-  present(frame, { focus, reveal, revision: current })
+  content = text
+  mount.style.width = frame.width + 'px'
+  mount.style.height = frame.height + 'px'
+  restore()
+  syncScroll()
+  if (changed) scrollTo(0, 0)
+  const reveal = keyboard && !resized && { y: target.y, height: target.h }
+  reposition()
+  if (reveal && (target.y < pageTop() || target.y + target.h > pageTop() + view.visibleHeight)) {
+    scrollTo(0, reveal.y - (view.visibleHeight - target.h) / 2)
+    reposition()
+  }
+  report({ reveal })
 }
 
 let current
@@ -64,24 +109,24 @@ async function process(data) {
         await new Promise((resolve) => setTimeout(resolve, 0))
         last = performance.now()
       })
-      return commit(next, next.initial, view, undefined, false, true)
+      return commit(next, next.initial, view, { reset: true })
     }
     if (!frame) return
     if (data.type === 'resize') {
-      if (view.width === data.width && view.height === data.height && view.density === data.density) return
-      return commit(app, state, data, focus, keyboard)
+      if (sameSize(view, data)) return
+      return commit(app, state, data, { key: focus, show: keyboard, resized: true })
     }
     if (data.type === 'blur' || k === 'Escape') {
       if (focus) return commit(app, state, view)
       return
     }
-    if (k === 'r') return commit(app, app.initial, view, undefined, false, true)
+    if (k === 'r') return commit(app, app.initial, view, { reset: true })
     const { targets } = frame
     if (k === 'Tab' && targets.length) {
       let i = targets.findIndex((t) => t.key === focus)
       if (i < 0 && data.shift) i = 0
       const next = targets[(i + (data.shift ? -1 : 1) + targets.length) % targets.length]
-      return commit(app, state, view, next.key, true)
+      return commit(app, state, view, { key: next.key, show: true })
     }
     const click = data.type === 'click'
     if (!click && !['Enter', ' '].includes(k)) return
@@ -91,7 +136,7 @@ async function process(data) {
       else focus = undefined
       return
     }
-    commit(app, app.step(state, key), view, key, !click)
+    commit(app, app.step(state, key), view, { key, show: !click })
   } catch (e) {
     console.warn(e.message)
     restore()
@@ -111,9 +156,13 @@ function size() {
     available = innerWidth
   }
   available = Math.min(available, document.documentElement.clientWidth || innerWidth)
-  // Pinch zoom changes the raster scale without changing CSS hit geometry.
+  // Keep the layout width on pinch, but fit sticky groups to the visible height.
   const density = devicePixelRatio * (window.visualViewport?.scale || 1)
-  return { width: available, height: innerHeight, density }
+  const visibleHeight = Math.round(window.visualViewport?.height || innerHeight)
+  return { width: available, height: innerHeight, visibleHeight, density }
+}
+function sameSize(a, b) {
+  return a.width === b.width && a.height === b.height && a.density === b.density && a.visibleHeight === b.visibleHeight
 }
 
 // Bind coordinates at event time. Process the resulting capabilities in
@@ -133,25 +182,34 @@ let viewport
 const send = (type, fields) => {
   if (type === 'resize' || type === 'click' || type === 'key') {
     const next = size()
-    if (next.width !== viewport.width || next.height !== viewport.height || next.density !== viewport.density) {
+    if (!sameSize(next, viewport)) {
       viewport = next
       enqueue({ type: 'resize', revision: ++revision, ...viewport })
     }
     if (type === 'resize') return
   }
   if (type === 'apply' || (!fields?.repeat && ['r', 'e'].includes(fields?.key))) revision++
-  if (type === 'click') {
-    fields.hit =
-      view?.width === viewport.width &&
-      view?.height === viewport.height &&
-      frame?.targets.findLast(
-        (t) => fields.x >= t.x && fields.x < t.x + t.w && fields.y >= t.y && fields.y < t.y + t.h
-      )
-  }
   enqueue({ type, revision, ...fields })
 }
+function hit(e) {
+  if (view.width !== viewport.width || view.height !== viewport.height) return
+  const x = e.clientX + scrollX
+  const y = e.clientY + (compensation ? sampledY : scrollY)
+  return frame.targets.findLast(t => x >= t.x && x < t.x + t.w && y >= t.y && y < t.y + t.h)
+}
 function listen() {
-  mount.onclick = (e) => send('click', { x: e.offsetX, y: e.offsetY })
+  // Bind a press to the displayed frame even if the body keeps moving
+  // between pointerdown and click. A cancelled drag never activates it.
+  let press
+  mount.onpointerdown = e => { press = { id: e.pointerId, hit: hit(e) } }
+  mount.onpointercancel = () => { press = undefined }
+  mount.onclick = (e) => {
+    const target = press && press.id === e.pointerId ? press.hit : hit(e)
+    press = undefined
+    send('click', { hit: target })
+  }
+  addEventListener('scroll', onScroll)
+  window.visualViewport?.addEventListener('scroll', onScroll)
   addEventListener('blur', () => send('blur'))
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) send('blur')
@@ -230,7 +288,7 @@ export async function start(program, probe, status) {
   try {
     const next = await load(program, progress)
     viewport = size()
-    commit(next, next.initial, viewport, undefined, false, true)
+    commit(next, next.initial, viewport, { reset: true })
   } catch (e) {
     throw Error('Source or layout failed. ' + e.message)
   }

@@ -25,18 +25,37 @@ export function compose(density = 1) {
   // atlas glyphs in the same run. Keep even the page background in
   // small pieces so it never covers later text, icons or chart strokes.
   const power = density > 3 ? 4 : 6
-  let text = ''
+  let text = '', recording
   function glyph(g, left, top) {
+    if (recording) recording.push([g, left, top])
+    text += encode(g, left, top)
+  }
+  function encode(g, left, top) {
+    let codes = ''
     const x = Math.round((left + 8) * 16),
       y = Math.round((top + 8) * 4)
     if (!(x >= 0 && y >= 0 && x < 8192 * 16 && y < 8192 * 4)) throw Error('Position capacity')
     const block = (x >> 14) + 8 * (y >> 12)
     const fraction = (x & 15) + 16 * (y & 3)
-    if (block) text += cp(0xf800 + block)
-    if (fraction) text += cp(0xf340 + fraction)
-    if (x & 0x3e00) text += cp(0xf440 + ((x >> 9) & 31))
-    if (y & 0xf80) text += cp(0xf640 + ((y >> 7) & 31))
-    text += cp(0xf400 + ((x >> 4) & 31), 0xf600 + ((y >> 2) & 31)) + g
+    if (block) codes += cp(0xf800 + block)
+    if (fraction) codes += cp(0xf340 + fraction)
+    if (x & 0x3e00) codes += cp(0xf440 + ((x >> 9) & 31))
+    if (y & 0xf80) codes += cp(0xf640 + ((y >> 7) & 31))
+    return codes + cp(0xf400 + ((x >> 4) & 31), 0xf600 + ((y >> 2) & 31)) + g
+  }
+  // WORD JOINER gives the shaper a zero-width boundary on either side
+  // of a replaceData edit. Keep the rest of the long run intact.
+  function record(paint) {
+    if (recording) throw Error('Nested sticky regions')
+    const glyphs = []
+    recording = glyphs
+    text += '\u2060'
+    const start = text.length
+    paint()
+    const length = text.length - start
+    text += '\u2060'
+    recording = undefined
+    return { start, length, at: dy => glyphs.map(([g, x, y]) => encode(g, x, y + dy)).join('') }
   }
   function line(run, x, y) {
     for (const letter of run) {
@@ -103,5 +122,5 @@ export function compose(density = 1) {
   function rule(g, x, y, w) {
     solid(0xf4000 + 256 * ((g.codePointAt(0) - 0xe480) / 5), x, y, w, 1)
   }
-  return { glyph, line, surface, bar, band, rule, finish: () => text }
+  return { glyph, line, surface, bar, band, rule, record, finish: () => text }
 }

@@ -73,7 +73,9 @@ block = frac = col = row = 0
 for g, p in run(display):
     assert g.codepoint and not p.x_advance and not p.y_advance
     value = ord(display[g.cluster])
-    if 0xF800 <= value < 0xF900:
+    if value == 0x2060:  # Zero-width shaping boundary around a movable range
+        assert g.codepoint == font.get_nominal_glyph(32) and not p.x_offset and not p.y_offset
+    elif 0xF800 <= value < 0xF900:
         block = value - 0xF800
     elif 0xF340 <= value < 0xF380:
         frac = value - 0xF340
