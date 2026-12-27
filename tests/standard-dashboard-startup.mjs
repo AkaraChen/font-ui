@@ -73,6 +73,7 @@ try {
     ['source', 'app.txt', /source/],
     ['rejected', 'Standard.ttf', /font/],
     ['network', 'Standard.ttf', /font/],
+    ['no-layout', 'Standard.ttf', /Layout 1/],
     ['no-GPOS', 'Standard.ttf', /Missing GPOS/],
     ['no-COLR', 'Standard.ttf', /Missing COLR/],
     ['syntax', 'app.txt', /OpenType/],

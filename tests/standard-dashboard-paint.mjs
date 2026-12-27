@@ -134,6 +134,29 @@ async function exercise(name, type) {
       else await page.mouse.click(x, y)
       await page.waitForFunction((i) => seen.length > i, index)
     }
+    if (!mobile && type === chromium) {
+      // Check the actual GPU glyphs after the text edit as well as the
+      // original top-of-page and collapsed paint cases below.
+      report.scroll = []
+      for (const y of [0, 304, 460]) {
+        await page.evaluate(y => scrollTo(0, y), y)
+        await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+        const file = name + '-rail-' + y + '.png'
+        const png = PNG.sync.read(await page.screenshot({ path: dir + '/' + file }))
+        const counts = [[0, 56], [181, 38], [766, 72]].map(([top, h]) => {
+          let ink = 0
+          for (let j = top * dpr; j < (top + h) * dpr; j++)
+            for (let i = 0; i < 248 * dpr; i++) if (png.data[(j * png.width + i) * 4] < 160) ink++
+          return ink
+        })
+        report.scroll.push({ file, y: await page.evaluate(() => scrollY), counts })
+        assert.equal(report.scroll.at(-1).y, y)
+        assert.ok(counts.every(n => n > 100 * dpr * dpr), file + ' missing sidebar text')
+        assert.deepEqual(counts, report.scroll[0].counts)
+      }
+      await page.evaluate(() => scrollTo(0, 0))
+      await page.waitForFunction(() => displayed.targets[0].y === 0)
+    }
     if (!mobile) await tap('s')
     await capture('ready')
     await tap('A')

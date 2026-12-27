@@ -148,16 +148,21 @@ async function exercise(width, dpr) {
   }
   const clock = () => page.evaluate(() => performance.now())
   async function tap(k, name = k) {
-    const t = find(frame, k)
-    assert.ok(t, 'missing ' + k + ' in ' + keyList(frame))
-    const y = await page.evaluate(
-      (y) => {
-        if (y - scrollY < 1 || y - scrollY >= innerHeight) scrollTo(0, y - innerHeight / 2)
-        return y - scrollY
-      },
-      t.y + t.h / 2
-    )
-    const x = t.x + t.w / 2
+    // A native scroll can reposition a target since the last action.
+    const point = await page.evaluate(async key => {
+      const current = () => displayed.targets.find(t => t.key === key)
+      await new Promise(resolve => requestAnimationFrame(resolve))
+      const t = current()
+      if (!t) return
+      const center = t.y + t.h / 2
+      if (center - scrollY < 1 || center - scrollY >= innerHeight) {
+        scrollTo(0, center - innerHeight / 2)
+        await new Promise(resolve => requestAnimationFrame(resolve))
+      }
+      return [t.x + t.w / 2, current().y + t.h / 2 - scrollY]
+    }, k)
+    assert.ok(point, 'missing ' + k + ' in ' + keyList(frame))
+    const [x, y] = point
     const start = await clock()
     if (mobile) await page.touchscreen.tap(x, y)
     else await page.mouse.click(x, y)
@@ -451,6 +456,25 @@ async function exercise(width, dpr) {
     // independent HarfBuzz runs, not merely their final presentation.
     const expected = JSON.parse(readFileSync(dir + 'operations.json'))
     const advances = JSON.parse(readFileSync(dir + 'advances.json'))
+    // The renderer must no longer fetch interpolation coefficients.
+    // Probe the legacy paged port explicitly to retain the transport test.
+    const ports = await page.evaluate(async () => {
+      const keys = [...queries.keys()]
+      if (keys.some(key => key.startsWith('\ue800\uf302'))) throw Error('Legacy profile requested')
+      const url = performance.getEntriesByType('resource').find(e => e.name.includes('/port.mjs?')).name
+      const { measure, node } = await import(url)
+      const frame = node.data
+      try {
+        for (let j = 0; j < 64; j++) {
+          const s = '\ue800\uf302' + String.fromCharCode(0xf380 + j) + '\ue801' + '\ue813'.repeat(256)
+          if (measure(s, 66).length < 64) break
+        }
+      } finally {
+        node.data = frame
+      }
+      return [...new Set(keys.map(k => k.codePointAt(0) - 0xf9100).filter(i => i > 0))]
+    })
+    for (let i = 1; i <= 20; i++) assert.ok(ports.includes(i), 'missing layout port ' + i)
     const data = await page.evaluate(() => ({
       queries: Object.fromEntries(queries),
       widths: Object.fromEntries(widths)

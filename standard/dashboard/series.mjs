@@ -1,4 +1,4 @@
-import { advance, measure, ratio, profilePage } from './port.mjs'
+import { advance, measure, ratio, layout, tuples } from './port.mjs'
 
 // A relation is a list of row references. The only indices mounted by the
 // layout are those returned by the font (records.py). Column zero is the
@@ -101,128 +101,42 @@ export function prepare(model) {
   return { resolve, matches }
 }
 
-// Snap text anchors to equally spaced data positions, allowing the two
-// outer labels to move inward without colliding with adjacent labels.
-export function ticks(node, width, measure) {
-  const span = node.ticks.length - 1
-  let steps = Math.max(1, Math.min(span, Math.floor(width / node.axis)))
-  while (steps > 1 && Math.floor(span / steps) * width < (node.axis - 2) * span) steps--
-  return Array.from({ length: steps + 1 }, (_, i) => {
-    const k = Math.round((span * i) / steps)
-    const label = measure(node.ticks[k])
-    const x = Math.floor((width * k) / span - label.natural / 2)
-    label.x = Math.max(0, Math.min(width - label.natural, x))
-    return label
-  })
-}
-
-// The face supplies all coefficients, glyphs and attachment offsets. Only
-// these immutable type metrics are shared between instances of a program.
-const profiles = new Map()
-function profile(base, id, read) {
-  const selector = base + Number(id) - 1
-  if (!profiles.has(selector)) {
-    const data = []
-    for (let j = 0; j < 64; j++) {
-      const page = profilePage(selector, j)
-      data.push(...page)
-      if (page.length < 64) break
-    }
-    let i = 0
-    const byte = () => data[i++]
-    const word = () => byte() * 128 + byte()
-    const glyph = () => String.fromCodePoint(byte() * 16384 + word())
-    const value = read(byte, word, glyph)
-    if (i !== data.length) throw Error('Invalid placement profile')
-    profiles.set(selector, value)
-  }
-  return profiles.get(selector)
-}
-
-const basis = (id) =>
-  profile(0xf301, id, (byte, word) => ({
-    pitch: byte(),
-    inset: byte(),
-    anchors: Array.from({ length: word() }, () => Array.from({ length: 5 }, () => (word() - 8192) / 4096))
-  }))
-const surface = (id) =>
-  profile(0xf310, id, (byte, word, glyph) => ({
-    unit: byte(),
-    rule: glyph(),
-    step: byte(),
-    bands: Array.from({ length: byte() }, glyph)
-  }))
-const attachments = (base, id) =>
-  profile(base, id, (byte, word, glyph) => ({
-    unit: byte(),
-    body: glyph(),
-    entries: Array.from({ length: word() }, () => ({ offset: (word() - 8192) / 4, glyph: glyph() }))
-  }))
-
-// Snap to the closest attachment supplied by the face, including at the
-// extremes. Do not extrapolate into unassigned glyph IDs.
-function nearest(entries, offset) {
-  let lo = 0,
-    hi = entries.length - 1
-  while (lo < hi) {
-    const mid = (lo + hi) >> 1
-    if (2 * offset < entries[mid].offset + entries[mid + 1].offset) hi = mid
-    else lo = mid + 1
-  }
-  return lo
-}
-const at = (table, x) => table[Math.round(Math.max(0, Math.min(1, x)) * (table.length - 1))]
-function positions(spans, anchors) {
-  const offsets = spans.map((value, i) => {
-    const l = spans[i - 1],
-      r = spans[i + 1]
-    if (i === 0) return r - value
-    if (i === spans.length - 1) return value - l
-    return l === r ? 0 : (r - l) * at(anchors, (value - l) / (r - l))[4]
-  })
-  return (i, weights) =>
-    weights[0] * spans[i] + weights[1] * spans[i + 1] + weights[2] * offsets[i] + weights[3] * offsets[i + 1]
+// A nonterminal result contains complete inputs for the next shaping
+// pass. Terminal rows give local x/y, depth and paired outline offsets.
+function* contours(packet) {
+  const [more, ...data] = layout(16, packet, 33, 4096)
+  if (more) {
+    for (const child of tuples(data, 7)) yield* contours(child)
+  } else yield* tuples(data, 4)
 }
 
 export function plot(output, n, x, y) {
-  const { h, layers } = n,
-    base = y + h
-  const { pitch, inset, anchors } = basis(n.curve)
-  const { rule, step, bands } = surface(n.swatch)
-  if (!Number.isInteger(+n.guides) || +n.guides > 127 || +n.guides < 0 || !pitch || !step)
-    throw Error('Invalid placement constraints')
-  const width = n.w - (n.w % pitch)
+  const { h, layers } = n
+  if (!Number.isInteger(+n.guides) || +n.guides < 0 || +n.guides > 127) throw Error('Guide capacity')
+  const chart = layout(17, [n.w, h, n.guides, n.swatch, layers.length,
+    ...layers.flatMap(c => [c.swatch, c.stroke])], 16)
+  const [width, rule] = chart
+  for (const dy of chart.slice(2, 2 + Number(n.guides))) output.solid(x, y+dy, width, 1, rule, 0)
+  const offset = 2 + Number(n.guides)
+  const order = chart.slice(offset, offset + layers.length)
+  const banks = tuples(chart.slice(offset + layers.length), 4)
   const count = layers[0].spans.length
-  const scale = (h - inset) / Math.max(1, n.extent)
+  const xs = layout(14, [width, count], count, 4096)
+  const levels = xs.map((_, i) => layout(15, [h, n.extent, layers.length,
+    ...layers.map(c => c.spans[i])], layers.length, 2048))
   const strokes = []
-  for (let k = 0; k < n.guides; k++)
-    output.rule(rule, x, y + (k * h) / Math.max(1, n.guides - 1), width)
-  const levels = layers.map((c) => positions(c.spans, anchors))
-  for (let j = layers.length - 1; j >= 0; j--) {
-    const fill = attachments(0xf320, layers[j].swatch)
-    const stroke = attachments(0xf330, layers[j].stroke)
-    const height = (i, t) => {
-      const weights = at(anchors, t)
-      let span = 0
-      for (let k = 0; k <= j; k++) span += levels[k](i, weights)
-      return Math.min(h, span * scale)
-    }
-    let last = height(0, 0),
-      left = 0
-    for (let i = 0; i < count - 1; i++) {
-      const right = pitch * Math.round((width * (i + 1)) / (count - 1) / pitch)
-      for (let pos = left; pos < right; pos += pitch) {
-        const index = nearest(fill.entries, height(i, (pos + pitch - left) / (right - left)) - last)
-        const { offset, glyph } = fill.entries[index]
-        const depth = Math.floor(Math.min(last, last + offset))
-        if (depth > 0) output.bar(fill.body, x + pos, base - depth, depth)
-        output.glyph(glyph, x + pos, base - last)
-        strokes.push([stroke.entries[index].glyph, x + pos, base - last])
-        last += offset
+  for (const j of order) {
+    const [fill, stroke, page, slot] = banks[j]
+    for (let i = 1; i < count; i++) {
+      const packet = [xs[i-1], xs[i], levels[i-1][j], levels[i][j],
+        levels[i-2]?.[j] ?? levels[i-1][j], levels[i+1]?.[j] ?? levels[i][j], n.curve]
+      for (const [dx,dy,depth,id] of contours(packet)) {
+        output.bar(x+dx, y+h-depth, depth, page, slot)
+        output.glyph(String.fromCodePoint(256*fill+id), x+dx, y+h+dy/4)
+        strokes.push([String.fromCodePoint(256*stroke+id), x+dx, y+h+dy/4])
       }
-      left = right
     }
   }
-  for (let dy = 0; dy < h; dy += step) output.band(at(bands, dy / (h - step)), x, y + dy, width)
+  output.wash(x, y, width, h)
   for (const line of strokes) output.glyph(...line)
 }

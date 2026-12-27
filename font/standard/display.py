@@ -115,6 +115,8 @@ def display(a):
     strip(a, OUT, add)
     from native import native
 
+    from typeset import typeset
+    typeset(a, OUT)
     native(a, OUT, add)
 
 
