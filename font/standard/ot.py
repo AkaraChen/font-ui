@@ -175,7 +175,9 @@ class Assembler:
         # Amortize the extension wrappers without exhausting the shaper's
         # operation budget on expanded class combinations. The separate
         # encoded-size check guards offsets within the subtable itself.
-        budget = 24 * len(rules)
+        # Rows at the anchor also scan past hidden records. Limit
+        # duplicated tests there more strictly than in local groups.
+        budget = (18 if "H" in coverage else 24) * len(rules)
         # Include every rule and its offset before encoding any 16-bit
         # offsets. A small number of long, overlapping rows can exhaust
         # the subtable even when their expansion stays below the row cap.

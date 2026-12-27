@@ -78,30 +78,70 @@ class Machine:
                 self.stack.update(out)
                 mapping[v] = out
             if any(out != [v] for v, out in mapping.items()):
-                # The parent lookup has already tested this input class.
-                # Pack nonconflicting maps into one shared substitution.
-                for j, existing in enumerate(self.maps):
-                    if all(v not in existing or existing[v] == out for v, out in mapping.items()):
-                        existing.update(mapping)
-                        break
-                else:
-                    j = len(self.maps)
-                    self.maps.append(mapping)
-                actions.append((i + 1, -1 - j))
+                actions.append((i + 1, self._substitution(mapping)))
         actions.extend(at_head(after))
         self.rules.append((["H", *lhs], actions))
         self.heads.extend(seq(lhs[0]))
 
+    def _substitution(self, mapping):
+        # The parent tests the input class first. Nonconflicting maps
+        # can share one substitution. Negative indices refer to maps
+        # awaiting compilation, positive ones to existing lookups.
+        for j, existing in enumerate(self.maps):
+            if all(v not in existing or existing[v] == out for v, out in mapping.items()):
+                existing.update(mapping)
+                return -1 - j
+        self.maps.append(mapping)
+        return -len(self.maps)
+
+    def _stack_dispatch(self, groups):
+        """Match large groups at the stack and defer their final H actions.
+
+        A match at H has to cross the hidden heap on each failed test.
+        For rules that finish at H, prepend a marker to the first stack
+        substitution. Retire it and issue the recorded lookups at H
+        within the same tick. The two thresholds limit marker costs.
+        """
+        markers = {}
+        finishing = []
+        for states, rules in groups.items():
+            if len(rules) < 70:
+                continue
+            tails = []
+            for _, ops in rules:
+                tail = tuple(k for i, k in ops if i == 0)
+                if tail and any(i for i, _ in ops[-len(tail) :]):
+                    break  # an H lookup must precede a stack edit
+                tails.append(tail)
+            if len(tails) != len(rules) or not 1 <= len(set(tails) - {()}) <= 18:
+                continue
+            finishing.extend(states)
+            for i, ((inputs, ops), tail) in enumerate(zip(rules, tails, strict=True)):
+                if not tail:
+                    continue
+                mark = markers.setdefault(tail, "finishStack" + str(len(markers)))
+                key = dict(ops).get(1)
+                assert key is None or key < 0
+                changes = self.maps[-1 - key] if key is not None else None
+                mapping = {g: [mark, *(changes[g] if changes is not None else [g])] for g in states}
+                edits = [(slot, k) for slot, k in ops if slot > 1]
+                edits.append((1, self._substitution(mapping)))
+                rules[i] = inputs, edits
+        return markers, finishing
+
     def run(self, passes=192):
         a = self.a
         self.stack.update(self.start)
-        visible = sorted(self.stack - self.hidden | {"stopped"})
-        # Dispatch on the first state before testing its stack patterns.
         groups = {}
-        changes = [a.change(mapping) for mapping in self.maps]
         for inp, act in self.rules:
-            act = [(i, k if k >= 0 else changes[-1 - k]) for i, k in act]
             groups.setdefault(tuple(seq(inp[1])), []).append((inp, act))
+        markers, finishing = self._stack_dispatch(groups)
+        visible = sorted(self.stack - self.hidden | {"stopped", *markers.values()})
+        changes = [a.change(mapping) for mapping in self.maps]
+        for states, rules in groups.items():
+            groups[states] = [
+                (inp, [(i, k if k >= 0 else changes[-1 - k]) for i, k in act]) for inp, act in rules
+            ]
         # For local rewrites, dispatch directly at the state glyph. A rule
         # can fail there without scanning past the entire heap every time.
         local = []
@@ -138,7 +178,19 @@ class Machine:
             choices = branches[start : start + 24]
             keys = [k for (h, group), actions in choices for k in group]
             dispatch.append((["H", keys], [(0, a.context(choices, visible=visible))]))
-        dispatch.insert(0, (["H", pure], [(1, a.context(local, visible=visible))]))
+        match = (1, a.context(local, visible=visible))
+        if markers:
+            retire = a.change({mark: [] for mark in markers.values()})
+            routes = [
+                (["H", mark], [(1, retire), *((0, k) for k in actions)])
+                for actions, mark in markers.items()
+            ]
+            route = a.context(routes, visible=visible)
+            finish = a.context([(["H", list(markers.values())], [(0, route)])], visible=visible)
+            dispatch.insert(0, (["H", finishing], [match, (0, finish)]))
+            deferred = set(finishing)
+            pure = [g for g in pure if g not in deferred]
+        dispatch.insert(0, (["H", pure], [match]))
         tick = a.context(dispatch, visible=visible)
         a.execution = range(len(a.passes), len(a.passes) + passes)
         a.context(

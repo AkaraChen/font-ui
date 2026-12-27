@@ -45,6 +45,14 @@ node tests/standard-dashboard-scroll.mjs
 
 [Dashboard 联调](../tests/standard-dashboard.mjs)在页面断网后，分别粘贴 #1337 原程序、当前条件版和只改条件的版本。每一步同时核对 Range 输入、事件序列、独立 ot 的输出、目标标签与可见文字。桌面点击和移动触摸都要求 isTrusted。ABA 后三份程序分别得到 2 / 5、0 / 5、2 / 5。后两份再按 B 分别得到 0 / 0、2 / 10。
 
+[跨版本框架检查](../tests/standard-framework.mjs)使用 #1359 的 Git 原件。另需本地有 PR #20 的提交历史。它按各版 modules.txt 的原顺序和换行符读取 Lua，不改应用或工作树。Chromium 关闭 WebAssembly，首屏后断网。保留 320 个测量格和 27,648 个补位。首版轨道调用有 86 个输出值。两个逆序选择输入在连续区间合并前有 130、144 个值，合并后有 34、35 个值。[独立回放](../tests/standard-framework.py)核对原件的每个测量格和起止标记，再按 #19 的输出哈希校验整条记录。
+
+```sh
+git fetch origin refs/pull/20/head
+node tests/standard-framework.mjs
+python3 tests/standard-framework.py
+```
+
 [浏览器测试](../tests/standard.mjs)也可传入以斜杠结尾的静态预览 URL。它核对所有响应与本地文件，检查主线程和 Worker 的 WebAssembly 都为 undefined，加载后断网，再触摸、粘贴、旋转式改变宽度，记录测量和原生送字，比较独立字形。TTF 大于 Chromium 默认的单响应调试缓存时也要核对原件。[测试观测器](../tests/standard-font-response.mjs)在 Worker 的独立调试会话增大响应缓存，待会话启用后原样放行首次字体请求。测试从此会话读取浏览器实际收到的二进制响应，没有向 Worker 注入字体或另行下载。结果在 test-results/standard。单节点 Dashboard 在页面会话读取原响应。另在 test-results/standard-dashboard/replay.json 核对浏览器实际使用的字形簇和 GPOS 坐标，去掉 GPOS 后定位偏移应全部为零。CI 中 [Standard OpenType](../.github/workflows/standard.yml) 的通过条件包括复现官方入口的已知中断。
 
 ### 用独立字节串调用返回的闭包
@@ -177,6 +185,7 @@ python3 tests/standard.py --input replay.lua --pad 8192 --events 24r
 - [循环](../font/standard/loops.py)的 repeat 体每轮取得新环境。正常的 until 条件能读取本轮局部变量。break 使用配对目标找到对应的 until，再用[语法检查器](../font/standard/syntax.py)读完条件表达式，恢复外层绑定。条件里的调用不会执行。检查 `break-repeat-checked`、`break-repeat-selected` 和 `break-repeat-wrong` 可分别看到语法拒绝、选中分支和错误期望。空返回及多项返回也能从循环退出。
 - [并行赋值](../font/standard/results.py)遇到非末尾调用只取首值，末尾调用补满剩余位置。超过可保存位置的表达式仍执行。当前最多六个赋值目标，局部声明最多五个名称。先保存字段的表和计算下标，等右侧全部求值后从右向左写入。attrib.lua 第 364–369、443–448、502–542 行覆盖多返回、函数返回的表、下标冲突和闭包。表写入与构造器拒绝 nil 键，rawset 也拒绝 NaN，写入失败前仍求值右侧。表读取另行测试。
 - [词法器](../font/standard/lex.py)将 63 种标识符字符各拆成两个八进制位，额外的结束符区分共同前缀。相同拼写才共用编号，动态表键恢复为原字节。超长或超量时剩下 `src.bad`，不得当作合法语法。测试用 attrib.lua 第 428、450–456 行、末字符不同的 80 字符名称以及 112 个独立绑定。
+- [栈分派](../font/standard/machine.py)将同一状态的多条候选规则放在栈顶匹配，避免每个失败匹配重新跨过整段隐藏的堆。若所有头部操作都发生在栈编辑之后，栈顶替换可以附带一个临时标记，随后在同一轮取走标记并按原顺序完成头部操作。存在前置头部操作的组仍从头部匹配。格式 2 在头部查找中的展开上限较低，避免重复扫描消耗过多单次排版预算。
 - [布局表编码器](../font/standard/ot.py)在链式替换格式 2 中同时编码回看、输入和前看，保留每组首字形内的原规则次序。先检查展开成本和字节长度，再写入 16 位偏移。HarfBuzz 15.0.0 检查 LookupList 时会重复计入共享子表。初次扩容时引用数达到 45,898，实测只得到源字符。构建阶段现检查引用数必须低于 16,384。
 - [整数值浮点数](../font/standard/integral_float.py)使用 64 位分组确定有效位数，结果超过 53 位时按最接近值舍入，中点取偶。另用带符号的指数记录表示超过有符号整数上界的二次幂。math.lua 第 14、16、23–30、201–213 行用原文推导精度并选择比较分支，独立反例验证舍入方向。普通整数比较保留低位。
 - [初等函数](../font/standard/elementary.py)用通用数值字形表响应运行时参数。sin、cos、sqrt 和自然对数的直接参数为小整数，exp 范围为 −7 至 7，指定对数底数支持 2 至 36 的小整数，正宽整数以二为底时用高位归一化。有限结果沿用千分位表示。三角函数的分数参数、一般小数运算、正确舍入和完整 IEEE 754 行为仍待补齐。math.lua 第 668、680、681 行保留原始精度要求，不能用放宽容差替代。
