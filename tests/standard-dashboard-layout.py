@@ -80,7 +80,7 @@ def words(values):
 
 
 def query(port, args):
-    text = "\ue811" * 128 + chr(0xF9100 + port)
+    text = "\ue811" * 256 + chr(0xF9100 + port)
     text += "".join(
         chr(0xF9000 + ((v >> shift) & 127)) for v in args for shift in (0, 7)
     )
@@ -93,9 +93,13 @@ def query(port, args):
 assert query(1, [719, 719, 0, 0, 720, 0, 0, 0, 1])[0] == 0
 assert query(1, [720, 720, 0, 0, 720, 0, 0, 0, 1])[0] == 1
 assert query(13, [305, 76, 1, 39]) == [0, 0]
+assert query(14, [320, 0]) == []
+assert query(14, [320, 1]) == [0]
+assert query(14, [320, 2]) == [0, 160]
 assert query(15, [192, 0, 2, 0, 0]) == [0, 0]
 assert query(15, [192, 2046, 2, 1023, 1023]) == [372, 744]
 assert query(16, [86, 93, 536, 358, 672, 232, 1])[:5] == [0, 172, -536, 128, 186]
+assert query(18, [145])[-2:] == [144, 47]
 assert query(19, [65, 20, 3, 7, 5, 45, 21]) == [65, 27, 8, 72, 29]
 assert query(19, [65, 20, 3, 7, 5, 0, 21]) == []
 

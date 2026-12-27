@@ -505,7 +505,7 @@ PORTS.update({8: layers, 9: surface, 10: tiles, 11: wash, 12: bands, 13: axis})
 def abscissae():
     width, count = inputs()
     last = count - 1
-    if last:
+    if last > 0:
         pitch, rem = divmod(half(width), last)
         carry = half(last)
         x = 0
@@ -518,7 +518,8 @@ def abscissae():
                 carry = carry - last
             count = count - 1
     else:
-        emit(0)
+        if count:
+            emit(0)
 
 
 def scale():
@@ -687,6 +688,10 @@ def gradient():
     value = 0
     error = half(denominator)
     while y < h:
+        # A partial final band can start beyond h - 4. Saturate at
+        # the last wash instead of indexing an unrelated glyph.
+        if value > 47:
+            value = 47
         emit(y, value)
         error = error + 188
         while error >= denominator:
