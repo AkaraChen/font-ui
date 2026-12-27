@@ -181,6 +181,12 @@ DATA = [
     "wideNumber",
     "longBits",
     # Continuations that can cross a suspended call.
+    "pairsResults",
+    "iterValue",
+    "yieldFn",
+    "iterState",
+    "yieldItem",
+    "sequenceFound",
     "protected",
     "xprotected",
     "handling",
@@ -529,6 +535,11 @@ def runtime(m):
 
     # Reading an address passes the three fields to the continuation.
     reads = [
+        "keyStore",
+        "roundedCoefficient",
+        "trailingGroup",
+        "powerPrefix",
+        "keyLiteral",
         "clickValue",
         "bothFactors",
         "floorBoth",
@@ -659,7 +670,11 @@ def runtime(m):
             (
                 [
                     "H",
-                    [q for q in reads if q not in ("negNumber", "hexValue", "unaryReceiver")],
+                    [
+                        q
+                        for q in reads
+                        if q not in ("negNumber", "hexValue", "unaryReceiver", "decimalOp")
+                    ],
                     "negativeZero",
                 ],
                 [(2, a.change({"negativeZero": "decimalValue"}))],
@@ -1206,6 +1221,7 @@ def runtime(m):
     r(["entry", PTR, "baseSlot", PTR, NAMES], ["got", "nil"])
     r(["entry", PTR, "baseSlot", PTR], ["entry", 2, "_G", 4])
     r(["pairCell", PTR, "baseSlot", PTR], ["pairCell", 2, "_G", 4])
+    libraries = [*libraries, SPELL["pi"], SPELL["mininteger"], SPELL["maxinteger"]]
     global_slot_values, read_slot_values = register("target", DATA)
     r(
         ["entry", "libraryField", libraries, ENV, [*VAL, *NAMES, *FIELDS, "metaSlot"]],
@@ -1417,7 +1433,12 @@ def runtime(m):
         ["got", "nil", "lastIndex", INTEGERS[1:], PTR],
         ["tableLength", (4, rename(INTEGERS[1:], INTEGERS[:-1])), 5],
     )
-    r(["got", VAL, "lastIndex", INTEGERS, PTR], ["got", 4])
+    r(["got", "nil", "checkBorder", INTEGERS, PTR], ["got", 4])
+    r(
+        ["got", VAL, "checkBorder", INTEGERS[:-1], PTR],
+        ["borderAbove", (4, rename(INTEGERS[:-1], INTEGERS[1:])), 5],
+    )
+    r(["got", VAL, "lastIndex", INTEGERS, PTR], ["borderAbove", 4, 5])
     callers, getcaller = register("caller", ENV)
     from threads import threads
 

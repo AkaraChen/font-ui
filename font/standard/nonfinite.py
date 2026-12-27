@@ -22,6 +22,18 @@ def nonfinite(m, register):
         "longBits",
     ]
     zero = U[0]
+    # Preserve the sign through the denominator read. Other consumers
+    # of this slot can treat negative zero like ordinary floating zero.
+    for sign, value in [(plus, neg), (minus, pos), (zero, nan)]:
+        r(["decimalOp", "negativeZero", zero, zero, sign, "divide"], ["got", value])
+    r(["decimalOp", "negativeZero", zero, zero], ["decimalOp", "decimalValue", zero, zero])
+    for divisor, positive, negative in [
+        (pos, "decimalValue", "negativeZero"),
+        (neg, "negativeZero", "decimalValue"),
+    ]:
+        r(["divide", divisor, U], ["new", positive, zero, zero, "got"])
+        r(["divide", divisor, minus], ["new", negative, zero, zero, "got"])
+    r(["divide", minus, zero], ["new", "negativeZero", zero, zero, "got"])
     # Integer // and % trap on zero. A floating operand instead
     # follows floating division or produces an unordered remainder.
     r(["decimalLeftOp", "decimalValue", SIGNED, SIGNED, zero, "mod"], ["got", nan])

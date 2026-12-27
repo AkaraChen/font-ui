@@ -45,7 +45,7 @@ class PackedAssembler(Assembler):
 
     def change(self, mapping, **opts):
         index = super().change(mapping, **opts)
-        if not opts and len(mapping) <= 512:
+        if not opts and len(mapping) <= 2048:
             self.candidates[index] = mapping
         return index
 
@@ -81,7 +81,11 @@ class PackedAssembler(Assembler):
         for i in sorted(self.used - self.unsafe - set(self.passes)):
             mapping = self.candidates[i]
             for group, members in groups:
-                if len(group) + len(mapping) <= 1024 and group.keys().isdisjoint(mapping):
+                # The caller already restricts the input alphabet. Overlap
+                # is safe only when both maps give the same substitution.
+                if len(group) + len(mapping) <= 4096 and all(
+                    k not in group or group[k] == v for k, v in mapping.items()
+                ):
                     group.update(mapping)
                     members.append(i)
                     break

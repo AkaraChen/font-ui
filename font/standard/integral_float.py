@@ -83,6 +83,12 @@ def integral_float(m, register):
         r(["decimalHead", "decimalValue", Z, PTR, PTR, numbers, op], [op, 4, 6])
         r(["decimalTail", "decimalValue", Z, PTR, Z, SIGNED, op], [op, 4, 6])
         r(["wordKind", "decimalValue", Z, numbers, "wideLhs", op], ["expandBits", 4, "wideLhs", op])
+    # The other operand may already have reached the limb queue.
+    # Preserve the pending conversion to float across either ordering.
+    r(
+        ["wordKind", "decimalValue", Z, numbers, "longLeft", "mul"],
+        ["expandBits", 4, "longLeft", "mul"],
+    )
     r(["wordKind", "decimalValue", Z, numbers, "wideRhs", PTR, "mul"], ["mul", 4, 6, "asFloat"])
     r(["wordKind", "decimalValue", Z, numbers, "wideRhs", PTR, "sub"], ["sub", 4, 6, "asFloat"])
     r(

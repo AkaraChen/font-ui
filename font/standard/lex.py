@@ -138,6 +138,7 @@ BUILTINS = [
     "next",
     "math.type",
     "math.tointeger",
+    "SequenceStep",
     "UTF8Iterator",
     "UTF8IteratorLax",
 ]
@@ -180,6 +181,7 @@ SPELL = {
         "const",
         "close",
         "__close",
+        "__pairs",
         "charpattern",
         "collect",
         "stop",
@@ -309,7 +311,7 @@ WORDS = (
     ]
     + ["_G", "_ENV", "__metatable", "__tostring", "__index", "__newindex", "self", "n"]
     + CONSTANTS
-    + BUILTINS
+    + [f for f in BUILTINS if f != "SequenceStep"]
     + FIELDS
 )
 SYMS = dict(

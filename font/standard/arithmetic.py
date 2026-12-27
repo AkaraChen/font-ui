@@ -43,10 +43,31 @@ def numbers(m, take, register, look, promote):
     # determine the place value of all following groups.
     look(["decimalTailLiteral", ZERO, PTR], ["zeroTail", 3], [take])
     r(["zeroTail", "decimalPart", PTR], ["new", "longFraction", ZERO, 3, "got"])
-    r(["zeroTail", TOKENS, PTR], ["got", 3, "asFloat"])
+    r(["zeroTail", TOKENS, PTR], ["trimFraction", 3])
     r(["decimalTailLiteral", UINT[:1000], PTR], ["new", "longFraction", 2, 3, "got"], [take])
-    r(["classOf", "longFraction", UINT, PTR], ["got", "kind.number"])
-    r(["numberType", "longFraction", UINT, PTR], ["got", "kind.float"])
+    r(["classOf", "longFraction", SIGNED, PTR], ["got", "kind.number"])
+    r(["numberType", "longFraction", SIGNED, PTR], ["got", "kind.float"])
+    r(["trimFraction", PTR], ["read", 2, "trailingGroup", 2])
+    # For literals spanning several whole-number
+    # groups, the prefix is still an integer. Perform the float cast.
+    r(
+        ["trailingGroup", ["wideNumber", "longBits"], [*SIGNED, *PTR], [*SIGNED, *PTR], PTR],
+        ["got", 5, "asFloat"],
+    )
+    r(["trailingGroup", "longFraction", ZERO, PTR, PTR], ["trimFraction", 4])
+    r(["trailingGroup", ["decimalValue", "longFraction"], SIGNED, [*PTR, *SIGNED], PTR], ["got", 5])
+    # Negation applies to every fractional group including the prefix.
+    carry, recover = register("subject", SIGNED)
+    r(
+        ["negNumber", "longFraction", SIGNED, PTR],
+        ["read", "?", "negNumber", "negatedGroup", (3, inverse), (4, register("target", PTR)[0])],
+        after=register("target", PTR)[1],
+    )
+    r(
+        ["got", PTR, "negatedGroup", SIGNED],
+        ["new", "longFraction", "?", 2, (4, carry), "got"],
+        after=recover,
+    )
     # Read a hexadecimal significand and apply the net binary shift
     # once. Even an exact integral result has Lua float subtype.
     base = [*UINT, *PTR]
@@ -151,6 +172,32 @@ def numbers(m, take, register, look, promote):
     r(["got", integers, "dyadicFlip"], ["expandBits", 2, "invertBits", "dyadicFloor"])
     for order in ("le", "gt"):
         r(["got", integers, "dyadicFloor", SIGNED, order], [order, 2, 4])
+    # Multiplication by a small integer affects the coefficient only.
+    # Up to ten factor bits plus a binary64 significand fit in int64.
+    # Round this product once, then remove trailing zero bits using
+    # the binary literal normalizer (scaling by powers of two is exact).
+    factors = [VALUES[i] for i in range(-1023, 1024)]
+    for state in ("decimalOp", "decimalLeftOp"):
+        r(
+            [state, dyadic, integers, scales, factors, "mul"],
+            ["mul", 3, "?", "asFloat", "scaledCoefficient", 4, (5, transfer)],
+            after=collect,
+        )
+    r(["got", PTR, "scaledCoefficient"], ["read", 2, "roundedCoefficient"])
+    r(
+        ["roundedCoefficient", "decimalValue", ZERO, integers, scales],
+        ["lt", ZERO, 4, "coefficientSign", 4, 5],
+    )
+    r(
+        ["got", "true", "coefficientSign", integers, scales],
+        ["sub", 4, ZERO, "absoluteCoefficient", 5, "negateProduct"],
+    )
+    r(["got", "false", "coefficientSign", integers, scales], ["got", 4, "absoluteCoefficient", 5])
+    r(
+        ["got", base, "absoluteCoefficient", scales],
+        ["got", "?", "binaryScale", 2, (4, sign_bus)],
+        after=get_sign,
+    )
     # Align a small integer with the fractional bits. The largest
     # supported sum fits in exactly 53 significant bits.
     align = scales[:41]
@@ -281,8 +328,8 @@ def numbers(m, take, register, look, promote):
                         ["scale", list(exp), values, ZERO, direction],
                         ["new", "scientific", (2, exp), (3, mant), "got"],
                     )
-    r(["classOf", "scientific", SIGNED, UINT], ["got", "kind.number"])
-    r(["numberType", "scientific", SIGNED, UINT], ["got", "kind.float"])
+    r(["classOf", "scientific", SIGNED, SIGNED], ["got", "kind.number"])
+    r(["numberType", "scientific", SIGNED, SIGNED], ["got", "kind.float"])
     look(["post", "decimalPart", UINT], ["decimalLiteral", 3], [take])
     r(["decimalLiteral", UINT[:1000], UINT], ["new", "decimalValue", 2, 3, "got"], [take])
     r(
@@ -415,6 +462,12 @@ def numbers(m, take, register, look, promote):
         ["shr", (2, dec), (3, {g: UINT[i >> 1] for i, g in enumerate(UINT)})],
     )
     r(["shl", UINT[1:64], list(twice)], ["shl", (2, dec), (3, twice)])
+    from lex import BUILTINS, CONSTANTS
+    from runtime import DATA
+
+    rounding = ["math.ceil", "math.floor"]
+    r(["call", COUNT[1], [*BUILTINS, *CONSTANTS], rounding], ["raise", "roundNumberExpected"])
+    r(["mathDecimal", ["table", "closure"], DATA, DATA, rounding], ["raise", "roundNumberExpected"])
     from elementary import elementary
 
     elementary(m, register)
@@ -508,6 +561,7 @@ def numbers(m, take, register, look, promote):
     from machine import reorder
 
     parts = [*UINT, *PTR]
+    nonzero = [*UINT[1:], *negative]
     product = reorder(m, *register("target", [*SIGNED, *PTR]), promote)
     for state in ("decimalOp", "decimalLeftOp"):
         for fraction, factor, finish in (
@@ -539,16 +593,12 @@ def numbers(m, take, register, look, promote):
     r(["got", PTR, "negateProduct"], ["read", 2, "negNumber"])
     r(["got", PTR, "fixedPositive"], ["got", 2])
     product(
-        ["wordKind", "decimalValue", SIGNED, SIGNED, "wideRhs", PTR, "mul"],
+        ["wordKind", "decimalValue", nonzero, SIGNED, "wideRhs", PTR, "mul"],
         ["read", 6, "bothFactors", 3, 4],
     )
     product(
         ["bothFactors", "decimalValue", ZERO, SIGNED, SIGNED, SIGNED],
         ["decimalOp", "decimalValue", 5, 6, 4, "mul"],
-    )
-    r(
-        ["bothFactors", "decimalValue", SIGNED, SIGNED, ZERO, SIGNED],
-        ["decimalOp", "decimalValue", 3, 4, 6, "mul"],
     )
     for f1, f2, finish in (
         (UINT[1:1000], UINT[1:1000], "fixedPositive"),
@@ -602,7 +652,6 @@ def numbers(m, take, register, look, promote):
     # Integer remainder already has the divisor's sign. When the
     # whole part divides exactly and the fraction points the other
     # way, start from one divisor and borrow a unit to normalize.
-    nonzero = [*UINT[1:], *negative]
     r(
         ["decimalLeftOp", "decimalValue", nonzero, SIGNED, nonzero, "mod"],
         [(3, value), "mod", "?2", 4, "fractionRem", "?", (5, value), 5],
@@ -655,6 +704,10 @@ def numbers(m, take, register, look, promote):
     r(["got", SIGNED, "asFloat"], ["new", "decimalValue", ZERO, 2, "got"])
     r(["call", COUNT[1], SIGNED, "math.abs"], ["got", (3, absolute)])
     r(["call", COUNT[1], SIGNED, ["math.ceil", "math.floor", "math.tointeger"]], ["got", 3])
+    from runtime import RESULTS
+
+    for n, c in enumerate(RESULTS[2:], 2):
+        r(["call", c, *[VAL] * n, ["type", "math.type"]], ["call", COUNT[1], n + 2, n + 3])
     r(["call", COUNT[1], SIGNED, "math.type"], ["got", "kind.integer"])
     r(["call", COUNT[1], PTR, "math.type"], ["read", 3, "numberType"])
     r(["numberType", "decimalValue", SIGNED, SIGNED], ["got", "kind.float"])

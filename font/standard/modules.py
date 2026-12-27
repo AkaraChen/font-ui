@@ -171,7 +171,21 @@ def modules(m, register, promote):
     r(["got", "nil", "bitMethod", VAL, VAL], ["raise", "nil"])
     r(["got", PTR, "initStringMeta"], ["new", 2, "__index", "nil", "moduleList", meta])
 
-    slots = [*names, *basic, preload, loaded, "randomSlot", "stringAddresses"]
+    # Allocate wide immutable values on first observation. Fields still
+    # exist in the normal chain, including during next() and rawget().
+    # The cache uses the same roots as loaded library tables.
+    from arithmetic import VALUES
+
+    constants = {
+        SPELL["pi"]: 0x3243F6A8885A3,
+        SPELL["mininteger"]: -(1 << 63),
+        SPELL["maxinteger"]: (1 << 63) - 1,
+    }
+    for key in constants:
+        r(["moduleList", ENV, "numberField", key], ["new", "libraryField", key, 2, "moduleList"])
+    r(["got", PTR, "limitField", list(constants)], ["moduleReady", 2, 4])
+    r(["got", PTR, "piWord"], ["new", "dyadic", 2, VALUES[-48], "moduleReady", SPELL["pi"]])
+    slots = [*constants, *names, *basic, preload, loaded, "randomSlot", "stringAddresses"]
     stored = {p: "library." + p for p in ENV}
     m.hide(list(stored.values()))
     send = m.a.change({v: [v, ref[p]] for p, v in stored.items()})
@@ -193,7 +207,12 @@ def modules(m, register, promote):
                 ["withMeta", tag, (4, stored), "got", 5],
                 before=[retire],
             )
-        if slot == meta:
+        if slot in constants:
+            value = constants[slot]
+            digits = [NUM[(value >> (6 * i)) & (15 if i == 10 else 63)] for i in range(11)]
+            suffix = ["piWord"] if slot == SPELL["pi"] else ["limitField", slot]
+            r(["cached", "?", slot], ["packLong", *digits, *suffix])
+        elif slot == meta:
             r(["cached", "?", slot], ["library", SPELL["string"], "initStringMeta"])
         elif slot in ["randomSlot", "stringAddresses"]:
             r(["cached", "?", slot], ["moduleList", "nil", slot])
@@ -210,11 +229,11 @@ def modules(m, register, promote):
                     [
                         "positiveInfinity",
                         SPELL["huge"],
-                        "circleConstant",
+                        "numberField",
                         SPELL["pi"],
-                        "minLimit",
+                        "numberField",
                         SPELL["mininteger"],
-                        "maxLimit",
+                        "numberField",
                         SPELL["maxinteger"],
                     ]
                 )
@@ -238,18 +257,4 @@ def modules(m, register, promote):
         ["moduleList", ENV, "positiveInfinity", SPELL["huge"]],
         ["new", "positiveInfinity", SPELL["huge"], 2, "moduleList"],
     )
-    # Store the rounded binary64 value using the same canonical odd
-    # coefficient as the binary numeral parser. It is an ordinary field.
-    from arithmetic import VALUES
-
-    significand = 0x3243F6A8885A3
-    limbs = [NUM[(significand >> (6 * i)) & 63] for i in range(11)]
-    r(["moduleList", ENV, "circleConstant"], ["packLong", *limbs, "piWord", 2])
-    r(["got", PTR, "piWord"], ["new", "dyadic", 2, VALUES[-48], "got", "limitField"])
-    r(["got", PTR, "limitField", ENV, SPELL["pi"]], ["new", 2, SPELL["pi"], 4, "moduleList"])
-    for token, value in [("minLimit", -(1 << 63)), ("maxLimit", (1 << 63) - 1)]:
-        digits = [NUM[(value >> (6 * i)) & (15 if i == 10 else 63)] for i in range(11)]
-        r(["moduleList", ENV, token], ["packLong", *digits, "limitField", 2])
-    for key in [SPELL["mininteger"], SPELL["maxinteger"]]:
-        r(["got", PTR, "limitField", ENV, key], ["new", 2, key, 4, "moduleList"])
     r(["moduleList", ENV, slots], ["new", "table", 2, NUM[0], "moduleReady", 3])

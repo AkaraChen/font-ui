@@ -149,6 +149,30 @@ def loops(m, look, take, jump, remove, env, getenv, register, promote):
     look(["loopIn", "in"], ["iterator"], [take])
     modes = ["ipairs", "pairs"]
     r(["iterator", NAMES], ["readBinding", 2, "loopFunction"], [take])
+    # A previously captured iterator also works with an explicit
+    # state and control, or as the three results of a factory.
+    look(["got", "SequenceStep", "loopFunction"], ["sequenceStep"])
+    r(["sequenceStep", "comma"], ["expr", "stepTable"], [take])
+    r(["post", "comma", PTR, "stepTable"], ["expr", "stepFrom", 3], [take])
+    r(
+        ["post", BODY, INTEGERS[:-1], "stepFrom", PTR],
+        ["fetchIndex", (3, rename(INTEGERS[:-1], INTEGERS[1:])), 5],
+        [take],
+    )
+    look(
+        ["received", COUNT[3], INTEGERS[0], PTR, "SequenceStep", "iterValue"],
+        ["iteratorSource", 4, "ipairs"],
+    )
+    r(
+        ["received", COUNT[4], FALSY, VAL, PTR, ["next", "SequenceStep"], "iterValue"],
+        ["received", COUNT[3], 4, 5, 6, "iterValue"],
+    )
+    look(
+        ["received", COUNT[4], VAL, VAL, PTR, "next", "iterValue"],
+        ["post", 3, "nextClose", 4, 5],
+    )
+    look(["received", COUNT[3], VAL, PTR, "next", "iterValue"], ["returnedNext", 3, 4])
+    r(["returnedNext", BODY, VAL, PTR], ["fetchNext", 3, 4], [take])
     look(["got", modes, "loopFunction"], ["openIterator", 2])
     look(["got", "next", "loopFunction"], ["nextSequence"])
     look(["iterator", modes], ["openIterator", 2], [take])
@@ -261,10 +285,10 @@ def loops(m, look, take, jump, remove, env, getenv, register, promote):
         ["fetchNext", 5, 6, 7, 8, 9, "iterState", "nil", "toClose", 4],
     )
     r(["post", BODY, PTR, "iteratorSource", "pairs"], ["fetchNext", "nil", 3], [take])
-    r(["iteratorSource", BODY, PTR, "pairs"], ["fetchNext", "nil", 3], [take])
+    r(["iteratorSource", BODY, PTR, "pairs"], ["call", COUNT[1], 3, "pairs", "iterValue"])
     r(
         ["fetchIndex", INTEGERS, PTR],
-        ["indexed", 2, (2, save_limit), 3, "yieldItem", "?", 3],
+        ["metaRead", 2, (2, save_limit), 3, "yieldItem", "?", 3],
         after=get_limit,
     )
     r(["fetchNext", VAL, PTR], ["call", COUNT[2], 2, 3, "next", "yieldPair", 3])

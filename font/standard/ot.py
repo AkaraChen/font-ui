@@ -172,7 +172,7 @@ class Assembler:
             ids[self.gid(g)] = classes.setdefault(sig, len(classes) + 1)
         options = {bit: [i for sig, i in classes.items() if sig & bit] for bit in sets.values()}
         groups = {}
-        budget = 14 * len(rules)
+        budget = 22 * len(rules)
         # Include every rule and its offset before encoding any 16-bit
         # offsets. A small number of long, overlapping rows can exhaust
         # the subtable even when their expansion stays below the row cap.

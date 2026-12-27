@@ -5908,6 +5908,553 @@ def matrix(workers=1):
         fuel=8192,
     )
     check("format-precision-44", 'assert(string.format("%.0g",.025)=="0.03")', 1, fuel=8192)
+    check("zero-tail-1", 'assert(math.type(3586.0)=="float" and 3586.0==3586)', 1)
+    check("zero-tail-2", "assert(8193.000000==8193)", 1)
+    check("zero-tail-3", "assert(123456789012345.0==123456789012345)", 1, fuel=8192)
+    check("zero-tail-4", "assert(-0.10000000==-0.1)", 1)
+    check("zero-tail-5", "assert(-18456.0==-18456)", 1, fuel=8192)
+    check("zero-tail-6", 'assert(tonumber("1.000000009000")==1.000000009)', 1)
+    check("zero-tail-7", 'assert(math.type(10000000000.0)=="integer")', 0, status=FAILED, fuel=8192)
+    check("zero-tail-8", "assert(math.maxinteger < math.mininteger * -1.0)", 1, fuel=8192)
+    check(
+        "zero-tail-9",
+        "assert(math.mininteger * -1.0<=math.maxinteger)",
+        0,
+        status=FAILED,
+        fuel=8192,
+    )
+    check(
+        "long-tail-1",
+        "local function f()return 1,2,3,4,5,6,7,8,9,table.unpack({101,102},1,15) end local s=table.pack(f()) assert(s.n==24 and s[10]==101 and s[11]==102 and s[24]==nil)",
+        1,
+        fuel=8192,
+    )
+    check(
+        "long-tail-2",
+        "local function f()return 1,2,3,4,5,6,7,8,9,table.unpack({[14]=2},1,15) end local s=table.pack(f()) assert(s.n==24 and s[23]==2 and s[24]==nil)",
+        1,
+        fuel=8192,
+    )
+    check(
+        "long-tail-3",
+        "local function f()return 1,2,3,4,5,6,7,8,9,10,table.unpack({},1,2000) end assert(select('#',f())==2010)",
+        1,
+        fuel=8192,
+    )
+    check(
+        "long-tail-4",
+        "local function f()return 1,2,3,4,5,6,7,8,9,10,table.unpack({},1,2000) end assert(select('#',f())==10)",
+        0,
+        status=FAILED,
+        fuel=8192,
+    )
+    check(
+        "long-tail-5",
+        "local function f()return 1,2,3,4,5,6,7,8,nil,table.unpack({},1,14) end local a=table.pack(f()) assert(a.n==23 and a[8]==8 and a[9]==nil)",
+        1,
+        fuel=8192,
+    )
+    check(
+        "long-tail-6",
+        "local function g()return 10,11,12,13,14,15,16,17,18 end local function f()return 1,2,3,4,5,6,7,8,9,g(),99 end local a=table.pack(f()) assert(a.n==11 and a[10]==10 and a[11]==99)",
+        1,
+    )
+    check(
+        "long-tail-7",
+        "local function g()return 10,11,12,13,14,15,16,17,18 end local function f()return 1,2,3,4,5,6,7,8,9,(g()) end local a=table.pack(f()) assert(a.n==10 and a[10]==10)",
+        1,
+    )
+    check(
+        "long-tail-8",
+        "local function g()return 10,11,12,13,14,15,16,17,18 end local function f()return 1,2,3,4,5,6,7,8,9,g() end local a=table.pack(f()) assert(a.n==18 and a[10]==10 and a[18]==18)",
+        1,
+        fuel=8192,
+    )
+    check(
+        "long-tail-9",
+        "local function f(...)return 1,2,3,4,5,6,7,8,9,... end local a=table.pack(f(table.unpack({[15]=7},1,16))) assert(a.n==25 and a[24]==7 and a[25]==nil)",
+        1,
+        fuel=8192,
+    )
+    check(
+        "long-tail-10",
+        "local function f()return 1,2,3,4,5,6,7,8,9,table.unpack({[14]=2},1,15) end local s=table.pack(f()) assert(s[14]==2)",
+        0,
+        status=FAILED,
+        fuel=8192,
+    )
+    check("long-tail-11", "assert(2.0^25*3.0==100663296)", 1, fuel=8192)
+    check("long-tail-12", "assert(3.0*2.0^25==100663296)", 1, fuel=8192)
+    check("long-tail-13", "assert(2.0^25*-1.0==-33554432)", 1, fuel=8192)
+    check("long-tail-14", "assert(-1.0*2.0^25==-33554432)", 1, fuel=8192)
+    check("long-tail-15", "assert(2.0^25*0.0==0.0)", 1, fuel=8192)
+    check("long-tail-16", 'assert(math.type(2.0^25*2.0)=="float")', 1)
+    check("long-tail-17", "assert((2.0^25*2.0)~=2.0^26)", 0, status=FAILED)
+    check("long-tail-18", "assert(2.0*1.25==2.5 and 1.25*2.0==2.5)", 1)
+    check("long-tail-19", 'assert(tonumber("1"..string.rep("0",24).."z")==nil)', 1, fuel=8192)
+    check("large-float-1", "assert(2.0^24*2.0==2.0^25)", 1, fuel=8192)
+    check("large-float-2", "assert(2.0*2.0^24==2.0^25)", 1, fuel=8192)
+    check("large-float-3", "assert((2.0^50)*2.0==2.0^51)", 1, fuel=8192)
+    check("large-float-4", "assert(2.0*(2.0^50)==2.0^51)", 1, fuel=8192)
+    check("large-float-5", "assert(2.0^24*2.0==2^24)", 0, status=FAILED)
+    check(
+        "large-float-6",
+        "local p=2.0^24 local n=24 while p<p+1.0 do p=p*2.0 n=n+1 end assert(n==53)",
+        1,
+        fuel=8192,
+    )
+    check(
+        "large-float-8",
+        "local function t()return 1,2,3,4,5,6,7,8,9,10 end assert(select('#',t())==10)",
+        1,
+    )
+    check(
+        "large-float-9",
+        "local function t()return 1,2,3,4,5,6,7,8,9,10,11,12,13,14 end local function a()return 1,2,3,4,5,6,7,8,9,t() end local s=table.pack(a()) assert(s.n==23 and s[10]==1 and s[23]==14)",
+        1,
+        fuel=8192,
+    )
+    check(
+        "pairs-suspend-1",
+        'local t=setmetatable({a=1},{__pairs=function(s) local z=coroutine.yield("begin") return next,{a=z} end}) local co=coroutine.wrap(function()local n=0 for k,v in pairs(t)do n=n+v end return n end) assert(co()=="begin") assert(co(8)==8)',
+        2,
+    )
+    check(
+        "pairs-suspend-2",
+        'local t=setmetatable({a=1},{__pairs=function(s) local z=coroutine.yield("begin") return next,{a=z} end}) local co=coroutine.wrap(function()local n=0 for k,v in pairs(t)do n=n+v end return n end) assert(co()=="begin") assert(co(8)==1)',
+        1,
+        status=FAILED,
+    )
+    check(
+        "pairs-suspend-3",
+        'local t=setmetatable({},{__pairs=function(s) local z=coroutine.yield("begin") return ipairs({z,9}) end}) local co=coroutine.wrap(function()local n=0 for k,v in pairs(t)do n=n+v end return n end) assert(co()=="begin") assert(co(8)==17)',
+        2,
+    )
+    check(
+        "pairs-suspend-4",
+        'local t=setmetatable({},{__pairs=function(s) return function(s,i) if i==0 then return 1,coroutine.yield("one") end end,s,0 end}) local co=coroutine.wrap(function()local n=0 for k,v in pairs(t)do n=n+v end return n end) assert(co()=="one") assert(co(7)==7)',
+        2,
+    )
+    check(
+        "pairs-suspend-5",
+        "local t=setmetatable({},{__pairs=function(s) local z=coroutine.yield(2) local x=coroutine.yield(z) return next,{a=x} end}) local co=coroutine.wrap(function()local n=0 for k,v in pairs(t)do n=n+v end return n end) assert(co()==2) assert(co(4)==4) assert(co(9)==9)",
+        3,
+    )
+    check(
+        "pairs-suspend-6",
+        "local t=setmetatable({},{__pairs=function(s) local v=coroutine.yield(1) return next,{a=v} end}) local co=coroutine.wrap(function()local f,s=pairs(t) return s.a end) assert(co()==1) assert(co(7)==7)",
+        2,
+    )
+    check("iterator-arity-1", 'assert(select("#",pairs({}))==4)', 1)
+    check("iterator-arity-2", 'assert(select("#",ipairs({}))==3)', 1)
+    check(
+        "iterator-arity-3",
+        "local f,t,c,x=pairs({1}) assert(f==next and t[1]==1 and c==nil and x==nil)",
+        1,
+    )
+    check(
+        "iterator-arity-4",
+        "local f,t,c,x=pairs(nil) assert(f==next and t==nil and c==nil and x==nil)",
+        1,
+    )
+    check(
+        "iterator-arity-5",
+        "local f,t,c,x=pairs(false) assert(f==next and t==false and c==nil and x==nil)",
+        1,
+    )
+    check(
+        "iterator-arity-6",
+        "local t=setmetatable({},{__pairs=function()return 1,2,3,4,5 end}) local a,b,c,d,e=pairs(t) assert(a==1 and b==2 and c==3 and d==4 and e==nil)",
+        1,
+    )
+    check(
+        "iterator-arity-7",
+        "local t=setmetatable({},{__pairs=function()return 1,2 end}) local a,b,c,d=pairs(t) assert(a==1 and b==2 and c==nil and d==nil)",
+        1,
+    )
+    check(
+        "iterator-arity-8",
+        "local t=setmetatable({},{__pairs=function()return end}) local a,b,c,d=pairs(t) assert(a==nil and b==nil and c==nil and d==nil)",
+        1,
+    )
+    check(
+        "iterator-arity-9", 'local t={a=1} local f,s,i,d=pairs(t) assert(f(s,i)=="a" and d==nil)', 1
+    )
+    check(
+        "iterator-arity-10",
+        "local t={a=2,b=3} local function iter()return pairs(t)end local n=0 for k,v in iter() do n=n+v end assert(n==5)",
+        1,
+    )
+    check(
+        "iterator-arity-11",
+        "local n=0 local c=setmetatable({},{__close=function()n=n+1 end}) local t=setmetatable({},{__pairs=function()return next,{z=3},nil,c end}) for k,v in pairs(t) do n=n+v end assert(n==4)",
+        1,
+    )
+    check(
+        "iterator-arity-12",
+        "local n=0 local c=setmetatable({},{__close=function()n=n+1 end}) local t=setmetatable({},{__pairs=function()return next,{z=3},nil,c end}) for k,v in pairs(t) do break end assert(n==1)",
+        1,
+    )
+    check(
+        "iterator-arity-13",
+        "local n=0 local c=setmetatable({},{__close=function()n=n+1 end}) local t=setmetatable({},{__pairs=function()return next,{z=3},nil,c end}) local f,s,k,v=pairs(t) assert(v==c and n==0)",
+        1,
+    )
+    check(
+        "decimal-overflow-14",
+        'assert(math.type(tonumber("1"..string.rep("0",30)))=="float")',
+        1,
+        fuel=8192,
+    )
+    check("decimal-overflow-15", 'assert(tonumber("1"..string.rep("0",30))==1e30)', 1, fuel=8192)
+    check("decimal-overflow-16", 'assert(tonumber(" -12300000000000000000000 ")==-1.23e22)', 1)
+    check("decimal-overflow-17", 'assert(tonumber("12000000000000000000000")==1.2e22)', 1)
+    check("decimal-overflow-18", 'assert(tonumber("23000000000000000000000")==23e21)', 1)
+    check("decimal-overflow-19", 'assert(tonumber("12000000000000000000000a")==nil)', 1)
+    check("decimal-overflow-20", "assert(10000000000000000000000.0==1e22)", 1, fuel=8192)
+    check("decimal-overflow-21", "assert(10000000000000000000000==1e22)", 1, fuel=8192)
+    check(
+        "decimal-overflow-22",
+        "assert(10000000000000000000000==10000000000000000000000.0)",
+        1,
+        fuel=8192,
+    )
+    check("decimal-overflow-23", "assert(12300000000000000000000==123e20)", 1, fuel=8192)
+    check("decimal-overflow-24", "assert(-12300000000000000000000==-123e20)", 1, fuel=8192)
+    check("iterator-control-25", 'assert(select("#",pairs({}))==3)', 0, status=FAILED)
+    check("iterator-control-26", 'assert(select("#",ipairs({}))==4)', 0, status=FAILED)
+    check(
+        "decimal-overflow-27",
+        'assert(tonumber("1"..string.rep("0",30))==1e29)',
+        0,
+        status=FAILED,
+        fuel=8192,
+    )
+    check(
+        "decimal-overflow-28", "assert(12000000000000000000000==12e20)", 0, status=FAILED, fuel=8192
+    )
+    check("concat-border-29", 'local t={} t[2]="B" t[1]="A" assert(table.concat(t,",")=="A,B")', 1)
+    check(
+        "concat-border-30", 'local t={} t[2]="B" t[1]="A" t[2]=nil assert(table.concat(t)=="A")', 1
+    )
+    check(
+        "iterator-control-31",
+        'local f=ipairs{} local ok,e=pcall(f,{},false) assert(not ok and e:find("#2"))',
+        1,
+    )
+    check(
+        "iterator-control-32",
+        "local t={1,2} local x=0 for k,v in ipairs(t) do x=x+v end assert(x==3)",
+        1,
+    )
+    check("sequence-key-1", "local t={} t[1.0]=1 assert(t[1]==1 and #t==1)", 1)
+    check("sequence-key-2", 'local t={} t[1.0]=1 assert(math.type(next(t))=="integer")', 1)
+    check("sequence-key-3", "local t={} t[2^0]=1 assert(t[1]==1)", 1)
+    check("sequence-key-4", "local t={} t[2^0]=1 assert(#t==1)", 1)
+    check("sequence-key-5", "local t={} t[2^0]=1 t[2^1]=2 assert(#t==2)", 1)
+    check("sequence-key-6", "local t={} t[2^1]=2 t[2^0]=1 assert(#t==2)", 1)
+    check("sequence-key-7", "local t={[1]=false} assert(#t==1)", 1)
+    check("sequence-key-8", "local t={[1]=false,2} assert(t[1]==2 and #t==1)", 1)
+    check("sequence-key-9", 'local t={[1.0]=false} assert(math.type(next(t))=="integer")', 1)
+    check("sequence-key-10", "local t={[1.0]=false} assert(t[1]==false and #t==1)", 1)
+    check("sequence-key-11", "local t={[1]=true,[2]=true} assert(#t==2)", 1)
+    check("sequence-key-12", "local t={} t[3]=3 t[2]=2 t[1]=1 assert(#t==3)", 1)
+    check("sequence-key-13", "local t={} t[3]=3 t[2]=2 t[1]=1 assert(rawlen(t)==3)", 1)
+    check("sequence-key-14", "local t={[2]=true,[1]=false} assert(#t==2)", 1)
+    check("sequence-key-15", "local t={} t[2]=true t[1.0]=false assert(#t==2)", 1)
+    check("sequence-key-16", "local t={} rawset(t,1.0,12) assert(t[1]==12 and #t==1)", 1)
+    check(
+        "sequence-key-17", 'local t={} t[1.25]="x" assert(t[1.25]=="x" and t[1]==nil and #t==0)', 1
+    )
+    check("sequence-key-18", 'local t={} t[1.25]="x" assert(math.type(next(t))=="float")', 1)
+    check(
+        "sequence-key-19",
+        'local t={} t[-0.0]=true assert(t[0] and math.type(next(t))=="integer")',
+        1,
+    )
+    check("sequence-key-20", "local t={} local k={} t[k]=true assert(t[k] and next(t)==k)", 1)
+    check("sequence-key-21", "local t={} t[1]=5 t[2]=7 t[3]=1 t[3]=nil assert(#t==2)", 1)
+    check("sequence-key-22", "local t={1,2,3} t[1]=nil t[2]=nil t[3]=nil assert(#t==0)", 1)
+    check("sequence-key-23", 'local t={} t[2]="B" t[1]="A" assert(table.concat(t)=="AB")', 1)
+    check(
+        "sequence-key-24",
+        'local t={} t[2]="B" t[1]="A" table.insert(t,"C") assert(t[3]=="C" and t[2]=="B")',
+        1,
+    )
+    check(
+        "sequence-key-25",
+        "local t=setmetatable({[1]=true},{__index=function()return true end}) assert(#t==1)",
+        1,
+    )
+    check(
+        "sequence-key-26", "local t={} t[3]=false t[1]=true t[2]=1 assert(#t==2)", 0, status=FAILED
+    )
+    check("sequence-key-27", "local t={} t[1.5]=true assert(t[1])", 0, status=FAILED)
+    check("library-lookup-1", "assert(math.pi==0x1.921fb54442d18p1)", 1, fuel=8192)
+    check("library-lookup-2", 'local p=math.pi assert(rawget(math,"pi")==p)', 1, fuel=8192)
+    check("library-lookup-3", 'local t=require("math") assert(t.pi==math.pi)', 1, fuel=8192)
+    check(
+        "library-lookup-4", 'local t=require("math") t.pi=3 assert(rawget(t,"pi")==3)', 1, fuel=8192
+    )
+    check("library-lookup-5", 'local t=math rawset(t,"pi",nil) assert(t.pi==nil)', 1)
+    check(
+        "library-lookup-6",
+        "local t=math local p=t.pi t.pi=0 collectgarbage() assert(p==0x1.921fb54442d18p1 and t.pi==0)",
+        1,
+        fuel=8192,
+    )
+    check(
+        "library-lookup-7",
+        "local t=math local p=t.pi collectgarbage() assert(p==math.pi)",
+        1,
+        fuel=8192,
+    )
+    check(
+        "library-lookup-8",
+        'local t=math collectgarbage() assert(rawget(t,"mininteger")==math.mininteger)',
+        1,
+        fuel=8192,
+    )
+    check(
+        "library-lookup-9",
+        "local t=math local p=t.maxinteger collectgarbage() assert(p==t.maxinteger)",
+        1,
+        fuel=8192,
+    )
+    check(
+        "library-lookup-10",
+        'local c=0 for k,v in pairs(math) do if k=="pi" then c=c+1 assert(v==math.pi) end end assert(c==1)',
+        2,
+        fuel=8192,
+    )
+    check(
+        "library-lookup-11",
+        'local c=0 for k,v in pairs(math) do if k=="mininteger" or k=="maxinteger" then c=c+1 assert(math[k]==v) end end assert(c==2)',
+        3,
+        fuel=8192,
+    )
+    check(
+        "library-lookup-12",
+        'local t=math t.pi=1 local c=0 for k,v in pairs(t) do if k=="pi" then c=c+1 assert(v==1) end end assert(c==1)',
+        2,
+        fuel=8192,
+    )
+    check(
+        "library-lookup-13",
+        'local t=math t.pi=nil local c=0 for k,v in pairs(t) do if k=="pi" then c=c+1 end end assert(c==0)',
+        1,
+        fuel=8192,
+    )
+    check(
+        "library-lookup-14",
+        "local a,b,c=math.pi,math.maxinteger,math.mininteger assert(a~=b and b>c and a>3)",
+        1,
+        fuel=8192,
+    )
+    check(
+        "library-lookup-15",
+        "local p=math.pi math.pi=1 assert(math.pi==p)",
+        0,
+        status=FAILED,
+        fuel=8192,
+    )
+    check(
+        "pairs-hook-16",
+        "local t=setmetatable({},{__pairs=function()return next,{a=1},nil end}) local s=0 for k,v in pairs(t) do s=s+v end assert(s==1)",
+        1,
+    )
+    check(
+        "pairs-hook-17",
+        "local t=setmetatable({},{__pairs=function()return next,{a=1},nil end}) local f,s,k=pairs(t) assert(f==next and s.a==1 and k==nil)",
+        1,
+    )
+    check(
+        "pairs-hook-18",
+        'local t=setmetatable({},{__pairs=function()return next,{a=1},nil,42 end}) assert(select("#",pairs(t))==4)',
+        1,
+    )
+    check(
+        "pairs-hook-19",
+        'local t=setmetatable({},{__pairs=function()return next end}) assert(select("#",pairs(t))==4)',
+        1,
+    )
+    check(
+        "pairs-hook-20",
+        'local t=setmetatable({},{__pairs=function()error("bad")end}) local ok,e=pcall(pairs,t) assert(not ok and e=="bad")',
+        1,
+    )
+    check(
+        "pairs-hook-21",
+        "local t=setmetatable({1,2},{__pairs=function()return ipairs({2,3,4})end}) local s=0 for k,v in pairs(t) do s=s+v end assert(s==9)",
+        1,
+    )
+    check(
+        "pairs-hook-22",
+        "local t=setmetatable({1,2},{__pairs=function()return next,{a=1},nil end}) local s=0 for k,v in next,t do s=s+v end assert(s==3)",
+        1,
+    )
+    check(
+        "pairs-hook-23",
+        'local t=setmetatable({},{__pairs=function()return function(_,k) if not k then return "x",4 end end end}) local s=0 for k,v in pairs(t) do s=s+v end assert(s==4)',
+        1,
+    )
+    check(
+        "pairs-hook-24",
+        "local t=setmetatable({},{__pairs=function()return next,{a=1},nil end}) local s=0 for k,v in pairs(t) do s=s+v end assert(s==0)",
+        0,
+        status=FAILED,
+    )
+    check(
+        "iterator-call-1",
+        'local t={true,false,"a"} local f,s,i=ipairs(t) assert(type(f)=="function" and s==t and i==0)',
+        1,
+    )
+    check("iterator-call-2", "local f=ipairs{} local i,v=f({false},0) assert(i==1 and v==false)", 1)
+    check("iterator-call-3", 'local f=ipairs{} assert(select("#",f({},0))==1 and f({},0)==nil)', 1)
+    check(
+        "iterator-call-4", "local f=ipairs{} local i,v=f({[-4]=32},-5) assert(i==-4 and v==32)", 1
+    )
+    check(
+        "iterator-call-5",
+        "local f=ipairs{} local i,v=f({[math.mininteger]=32},math.maxinteger) assert(i==math.mininteger and v==32)",
+        1,
+        fuel=8192,
+    )
+    check(
+        "iterator-call-6",
+        "local f=ipairs{} local i,v=f({[math.maxinteger]=16},math.maxinteger-1) assert(i==math.maxinteger and v==16)",
+        1,
+        fuel=8192,
+    )
+    check(
+        "iterator-call-7",
+        "local f,s=ipairs(setmetatable({},{__index=function(t,n) return n+3 end})) local i,v=f(s,7) assert(i==8 and v==11)",
+        1,
+    )
+    check(
+        "iterator-call-8",
+        'local f,s=ipairs(setmetatable({},{__index=function() error("boom") end})) local ok,msg=pcall(f,s,0) assert(not ok and msg=="boom")',
+        1,
+    )
+    check(
+        "iterator-call-9",
+        "local f=ipairs{} local t={7,false,8} local n=0 for i,v in f,t,0 do n=n+1 end assert(n==3)",
+        1,
+    )
+    check(
+        "iterator-call-10",
+        "local t={1,false,3} local n=0 local function iter()return ipairs(t)end for i,v in iter() do n=n+1 end assert(n==3)",
+        1,
+    )
+    check(
+        "iterator-call-11",
+        'local f,s,k=pairs({x="a"}) local i,v=f(s,k) assert(i=="x" and v=="a")',
+        1,
+    )
+    check("iterator-call-12", "assert(not pcall(pairs) and not pcall(ipairs))", 1)
+    check(
+        "iterator-call-13",
+        'local good,msg=pcall(next,{x=1},7) assert(not good and msg:find("invalid key"))',
+        1,
+    )
+    check(
+        "iterator-call-14",
+        "local n=0 local t=setmetatable({},{__index=function(_,k)if k<4 then return false end end}) for k,v in ipairs(t) do n=k end assert(n==3)",
+        1,
+    )
+    check(
+        "iterator-call-15",
+        "local t=setmetatable({},{__pairs=function()return next,{a=1},nil end}) local s=0 for _,v in pairs(t) do s=s+v end assert(s==1)",
+        1,
+    )
+    check("iterator-call-16", "local f=ipairs{} assert(not pcall(f,{},false))", 1)
+    check("iterator-call-17", "local f,s=ipairs({4}) assert(f(s,0)==2)", 0, status=FAILED)
+    check(
+        "iterator-call-18",
+        'local f,s,k=pairs({m=3}) local i,v=f(s,k) assert(i=="n")',
+        0,
+        status=FAILED,
+    )
+    check("zero-and-rounding-19", "assert(1/(-0.0)==-math.huge)", 1)
+    check("zero-and-rounding-20", "assert(-1/(-0.0)==math.huge)", 1)
+    check("zero-and-rounding-21", "assert(1/(-2/math.huge)==-math.huge)", 1)
+    check("zero-and-rounding-22", "assert(1/(2/-math.huge)==-math.huge)", 1)
+    check("zero-and-rounding-23", "assert(1/(2/math.huge)==math.huge)", 1, fuel=8192)
+    check("zero-and-rounding-24", "assert(1/(0/-1)==-math.huge)", 1)
+    check("zero-and-rounding-25", "assert(-0.0==0 and 1*-0.0==0)", 1)
+    check("zero-and-rounding-26", "assert((-0.0)+1==1)", 1)
+    check("zero-and-rounding-27", "assert(-0.0 < 1 and not (0 < -0.0))", 1)
+    check("zero-and-rounding-28", "assert(math.floor(-0.0)==0 and math.ceil(-0.0)==0)", 1)
+    check("zero-and-rounding-29", "assert(not pcall(math.floor,print))", 1)
+    check("zero-and-rounding-30", "assert(not pcall(math.ceil,{}))", 1)
+    check("zero-and-rounding-31", "assert(1/(-0.0)>0)", 0, status=FAILED)
+    check(
+        "iterator-call-32",
+        'local f=ipairs{} assert(type(SequenceStep)=="nil" and type(f)=="function")',
+        1,
+    )
+    check("decimal-groups-1", "assert(tonumber(' -1.00000000000001 ') == -1.00000000000001)", 1)
+    check("decimal-groups-2", "assert(tonumber(' 1.00000000000001 ') == 1.00000000000001)", 1)
+    check("decimal-groups-3", "assert(tonumber('-0.00005') == -0.00005)", 1)
+    check("decimal-groups-4", "assert(tonumber('-0.00005') ~= 0)", 1)
+    check("decimal-groups-5", "assert(tonumber('-1.00005') < -1)", 1)
+    check("decimal-groups-6", "assert(-1 > tonumber('-1.00005'))", 1)
+    check("decimal-groups-7", "assert(tonumber('1.00005') > 1)", 1)
+    check("decimal-groups-8", "assert(1 < tonumber('1.00005'))", 1)
+    check("decimal-groups-9", "assert(tonumber('0.12301')<0.1231)", 1)
+    check("decimal-groups-10", "assert(-0.12301 > -0.1231)", 1)
+    check("decimal-groups-11", "assert(tonumber('-0.12301') > -0.1231)", 1)
+    check("decimal-groups-12", "assert(tonumber('0.123400')==0.1234)", 1)
+    check("decimal-groups-13", "assert(tonumber('1.000000000000')==1.0)", 1)
+    check("decimal-groups-14", "assert(1.000000000000==1)", 1)
+    check("decimal-groups-15", "assert(tonumber('0.1234000000')==0.1234)", 1)
+    check("decimal-groups-16", "assert(tonumber('1.00000000000001 x')==nil)", 1)
+    check("decimal-groups-17", "assert(tonumber('1.0000e3')==1000)", 1)
+    check("decimal-groups-18", "assert(tonumber('-0.1230000000')==-0.123)", 1)
+    check("decimal-groups-19", "assert(tonumber('1.123456789a')==nil)", 1)
+    check("decimal-groups-20", "assert(tonumber(' .321004')==0.321004)", 1)
+    check("decimal-groups-21", "assert(tonumber(' -0.321004')==-0.321004)", 1)
+    check("decimal-groups-22", "assert(tonumber('0.00000001')==0.00000001)", 1)
+    check("decimal-groups-23", "assert(math.type(tonumber('0.00000001'))=='float')", 1)
+    check("decimal-groups-24", "assert(math.type(-0.00000001)=='float')", 1)
+    check(
+        "decimal-groups-25",
+        "assert(tonumber('-1.00000000000001')==-1.00000000000002)",
+        0,
+        status=FAILED,
+    )
+    check("decimal-groups-26", "assert(-0.00001>=0)", 0, status=FAILED)
+    check("decimal-groups-27", "assert(tonumber('0.1234')==0.123)", 0, status=FAILED)
+    check("decimal-groups-28", "assert(tonumber('-0.00005') < 0)", 1)
+    check("decimal-groups-29", "assert(0 > tonumber('-0.00005'))", 1)
+    check("decimal-groups-30", "assert(tonumber('-1.10005') < -1.10)", 1)
+    check("decimal-groups-31", "assert(-1.10 > tonumber('-1.10005'))", 1)
+    check("decimal-groups-32", "assert(-(-1.00001)==1.00001)", 1)
+    check("decimal-groups-33", "assert(tonumber(' .123456789 ') == .123456789)", 1)
+    check("scaled-binary-1", "assert(math.pi*100==0x1.3a28c59d5433bp+8)", 1, fuel=8192)
+    check("scaled-binary-2", "assert(100*math.pi==0x1.3a28c59d5433bp+8)", 1, fuel=8192)
+    check("scaled-binary-3", "assert(-100*math.pi==-0x1.3a28c59d5433bp+8)", 1, fuel=8192)
+    check("scaled-binary-4", "assert(-math.pi*100==-0x1.3a28c59d5433bp+8)", 1, fuel=8192)
+    check("scaled-binary-5", "assert(-math.pi*-100==0x1.3a28c59d5433bp+8)", 1, fuel=8192)
+    check("scaled-binary-6", "assert(0*math.pi==0.0)", 1, fuel=8192)
+    check("scaled-binary-7", "assert(1*math.pi==math.pi)", 1, fuel=8192)
+    check("scaled-binary-8", "assert(2*math.pi==0x1.921fb54442d18p2)", 1, fuel=8192)
+    check("scaled-binary-9", "assert(math.pi*1023==1023*math.pi)", 1, fuel=8192)
+    check("scaled-binary-10", "assert(3*0x1.fffffffffffffp0==0x1.7ffffffffffffp2)", 1, fuel=8192)
+    check("scaled-binary-11", "assert(4*0x1p-12==0x1p-10)", 1)
+    check("scaled-binary-12", "assert(8*0x1p-12==0x1p-9)", 1)
+    check("scaled-binary-13", "assert(2*0x1p-12==0x1p-11)", 1)
+    check("scaled-binary-14", "assert(8*0x1.0001p0==0x1.0001p3)", 1, fuel=8192)
+    check(
+        "scaled-binary-15", "assert(100*math.pi==0x1.3a28c59d5433ap+8)", 0, status=FAILED, fuel=8192
+    )
+    check(
+        "scaled-binary-16", "assert(2*math.pi==-0x1.921fb54442d18p2)", 0, status=FAILED, fuel=8192
+    )
+    check("scaled-binary-17", "assert(math.type(100*math.pi)=='float')", 1, fuel=8192)
+    check("scaled-binary-18", "assert(math.pi*100>314 and math.pi*100<315)", 1, fuel=8192)
+    check("scaled-binary-19", "assert(math.max(10,math.pi*100)==math.pi*100)", 1, fuel=8192)
+    check("scaled-binary-20", "assert(math.pi*100==math.pi*100)", 1, fuel=8192)
     # The unmodified cases are deliberately independent of the file driver.
     for category, file, first, last, passed, branches in [
         *(("language", "strings", n, n, 1, []) for n in range(21, 38)),

@@ -59,7 +59,11 @@ def runs(m, register, promote):
         ["new", "pair", "?", 2, "delimiterUnit", 5, (6, val)],
         after=fetch,
     )
-    r(["joinHead", DATA, DATA, DATA, U, STRING, PTR], ["concatRange", 5, one, 6, 7])
+    r(
+        ["joinHead", DATA, DATA, DATA, U, STRING, PTR],
+        ["tableLength", 5, "?", "concatSize", one, 6, 7, (7, ptr)],
+        after=get,
+    )
     # Store a separated repetition as a count and a (word, separator)
     # pair. Flatten only when a consumer actually requests its bytes.
     r(

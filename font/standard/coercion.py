@@ -342,7 +342,49 @@ def conversions(m, register):
     r(["textDigit", end, *full, "positive"], ["numberEnd", 2, "packLong", *range(3, 14)])
     r(["textDigit", end, *full, "minus"], ["numberEnd", 2, "bits", *range(3, 14), "negativeBits"])
     r(["textDigit", BYTES, *full, signs], ["badNumeric", 2])
-    r(["decimalDigit3", digits[0]], ["decimalDigit3", "?"], after=fetch)
+    # Keep groups of three decimal places in the same representation
+    # as a numeric literal. Delayed runs of zeros before a nonzero limb
+    # retain their position, whereas trailing groups don't add precision.
+    for i, b in enumerate(digits):
+        r(
+            ["decimalDigit3", b, U, U, signs],
+            ["new", "decimalValue", 3, 4, "got", "moreFraction", U[100 * i], 5],
+        )
+        r(
+            ["tailDigit3", b, U, PTR, signs],
+            ["new", "longFraction", 3, 4, "got", "moreFraction", U[100 * i], 5],
+        )
+        for j, step in [(1, 10), (2, 1)]:
+            parts = U[: 1000 : 10 * step]
+            r(
+                ["tailDigit" + str(j), b, parts],
+                [
+                    "tailDigit" + str(j + 1),
+                    "?",
+                    (3, dict(zip(parts, U[step * i : 1000 : 10 * step]))),
+                ],
+                after=fetch,
+            )
+    saved, restore = register("subject", U)
+    r(
+        ["got", PTR, "moreFraction", U, signs],
+        ["nextFraction", "?", 2, (4, saved), 5],
+        after=restore,
+    )
+    r(["nextFraction"], ["tailDigit1", "?"], after=fetch)
+    r(["tailDigit1", e, zero, PTR, signs], ["trimFraction", 4, "tailPower", 5])
+    r(["tailDigit2", e, zero, PTR, signs], ["trimFraction", 4, "tailPower", 5])
+    r(["tailDigit3", e, zero, PTR, signs], ["trimFraction", 4, "tailPower", 5])
+    r(["got", PTR, "tailPower"], ["read", 2, "powerPrefix"])
+    r(["powerPrefix", "decimalValue", U, U, signs], ["readPower", "?", 3, 4, 5], after=fetch)
+    for j in range(1, 4):
+        marker = "tailDigit" + str(j)
+        r([marker, end, zero, PTR, signs], ["numberEnd", 2, "trimFraction", 4, "baseEnd", 5])
+        r(
+            [marker, end, U, PTR, signs],
+            ["numberEnd", 2, "new", "longFraction", 3, 4, "got", "baseEnd", 5],
+        )
+        r([marker, BYTES, U, PTR, signs], ["badNumeric", 2])
     r(["wholeDigit", dot], ["afterPoint", "?"], after=fetch)
     r(["afterPoint", digits], ["needsFraction", 2])
     r(["afterPoint", [*e, *end]], ["decimalDigit3", 2, zero])
@@ -377,6 +419,11 @@ def conversions(m, register):
         )
     r(["numberEnd", whitespace], ["numberEnd", "?"], after=fetch)
     r(["numberEnd", "close"], [])
+    r(["numberEnd", BYTES, "trimFraction", PTR, "baseEnd", signs], ["badNumeric", 2])
+    r(
+        ["numberEnd", BYTES, "new", "longFraction", U, PTR, "got", "baseEnd", signs],
+        ["badNumeric", 2],
+    )
     r(["numberEnd", BYTES, "new", "floatPower", U, SIGNED, "got"], ["badNumeric", 2])
     r(["numberEnd", BYTES, "packLong", *full, "asFloat"], ["badNumeric", 2])
     for marker, tail in [("readPower", []), ("firstPower", [powers]), ("powerDigit", [U, powers])]:

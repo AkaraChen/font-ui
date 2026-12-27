@@ -90,6 +90,13 @@ def tables(m, look, take, register, get_target, target, promote, argc):
     r(["maybeKey", "eq", NAMES], ["expr", "field", 3], [take])
     r(["maybeKey", TOKENS, NAMES], ["readBinding", 3, "field", "child"])
     r(["fieldStart", "ls"], ["expr", "explicitKey"], [take])
+    # Integral floats have the same table identity as integers and
+    # are yielded as integers by next. Canonicalize both write paths.
+    from lex import SIGNED
+
+    r(["post", "rs", PTR, "explicitKey"], ["read", 3, "keyLiteral", 3], [take])
+    look(["keyLiteral", "decimalValue", INT[0], [*SIGNED, *PTR], PTR], ["fieldEq", 4])
+    look(["keyLiteral", DATA, DATA, DATA, PTR], ["fieldEq", 5])
     look(["post", "rs", VAL, "explicitKey"], ["fieldEq", 3], [take])
     r(["fieldEq", "eq", keys], ["expr", "field", 3], [take])
     r(["fieldStart", TOKENS], ["atom", 2, "field", "child"])
@@ -214,7 +221,16 @@ def tables(m, look, take, register, get_target, target, promote, argc):
     r(["call", argc[1], VAL, "rawlen"], ["raise", "nil"])
     # rawlen does not consult the __len handler.
     r(["sizeOf", "table", ENV, INT, PTR], ["tableLength", 4, 5])
-    r(["tableLength", INT[0], PTR], ["got", INT[0]])
+    # The cached length is a hint, not necessarily a border. A later
+    # out-of-order insertion can connect an existing suffix. Use raw
+    # lookups in both directions, including stored false values.
+    r(["tableLength", INT[0], PTR], ["borderAbove", INT[0], 3])
+    r(
+        ["borderAbove", INT[:-1], PTR],
+        ["indexed", (2, successor), "?", "checkBorder", 2, 3, (3, target)],
+        after=get_target,
+    )
+    r(["borderAbove", INT[-1], PTR], ["got", 2])
     r(
         ["tableLength", INT[1:], PTR],
         ["indexed", 2, "?", "lastIndex", 2, 3, (3, target)],
@@ -268,6 +284,22 @@ def tables(m, look, take, register, get_target, target, promote, argc):
     # A non-nil append at the next consecutive integer extends a sequence.
     # Updating an existing field leaves its length and older entries intact.
 
+    r(
+        ["writeIndex", VAL, PTR, PTR],
+        ["read", "?", "keyStore", 2, 3, (3, target), 4],
+        after=get_target,
+    )
+    r(
+        ["keyStore", "decimalValue", INT[0], [*SIGNED, *PTR], VAL, PTR, PTR],
+        ["storeKey", "?", 4, (5, register("subject", VAL)[0]), 7],
+        after=register("subject", VAL)[1],
+    )
+    r(["keyStore", DATA, DATA, DATA, VAL, PTR, PTR], ["storeKey", 5, 6, 7])
+    r(
+        ["storeKey", VAL, keys, PTR],
+        ["read", "?", "writeHead", 2, 3, 4, (4, target)],
+        after=get_target,
+    )
     r(
         ["writeIndex", VAL, [*keys, "append"], PTR],
         ["read", "?", "writeHead", 2, 3, 4, (4, target)],
@@ -325,7 +357,11 @@ def concatenate(m, register, promote):
             ["read", "?", "concatSize", *rest, (n + 2, ptr)],
             after=[*get_ptr, hooks],
         )
-    r(["concatSize", "table", ENV, INT], ["concatRange", 4])
+    r(
+        ["concatSize", "table", ENV, INT, num, text, PTR],
+        ["tableLength", 4, "?", "concatSize", 5, 6, 7, (7, ptr)],
+        after=get_ptr,
+    )
     r(
         ["concatMeta", "table", ENV, INT, num, text, PTR],
         [
@@ -631,7 +667,52 @@ def enumerate_table(m, register, promote):
 
     r = m.rule
     bus, get = register("subject", [*VAL, *NAMES, *FIELDS])
-    r(["call", COUNT[1], PTR, "pairs"], ["received", COUNT[3], "nil", 3, "next"])
+    from lex import SIGNED
+
+    # Expose an ordinary first-class iterator triple outside a for
+    # header. The initial index is 0 and the iterator object is shared.
+    r(["call", COUNT[0], ["pairs", "ipairs"]], ["raise", "missingIteratorArg"])
+    # Resolve __pairs only when this execution has installed a
+    # metatable. Calling next directly always bypasses the hook.
+    from lex import SPELL
+
+    route = m.projection([(["H", "plainPairs"], [(1, m.a.change({"plainPairs": "customPairs"}))])])
+    enabled = m.projection([(["H", "withMeta"], [(0, route)])])
+    # Lua 5.5 adjusts both ordinary and custom pairs() to four
+    # results. Generic for consumes the last one as its close value.
+    r(["plainPairs", VAL], ["received", COUNT[4], "nil", "nil", 2, "next"])
+    r(["customPairs", PTR], ["indexed", "metaSlot", 2, "pairMeta", 2])
+    r(["got", PTR, "pairMeta", PTR], ["indexed", SPELL["__pairs"], 2, "pairMethod", 4])
+    r(["got", "nil", ["pairMeta", "pairMethod"], PTR], ["plainPairs", 4])
+    r(
+        ["got", VAL, "pairMethod", PTR],
+        ["call", COUNT[1], "?", 2, "pairsResults", (4, bus)],
+        after=get,
+    )
+    r(["got", VAL, "pairsResults"], ["received", COUNT[4], "nil", "nil", "nil", 2])
+    r(["raise", VAL, "pairsResults"], ["raise", 2])
+    for n, c in enumerate(RESULTS):
+        first = max(3, n - 1)
+        r(
+            ["received", c, *[VAL] * n, "pairsResults"],
+            ["received", COUNT[4], *(["nil"] * (4 - n)), *range(first, n + 3)],
+        )
+    for n, c in enumerate(RESULTS[1:], 1):
+        tail = [VAL] * (n - 1)
+        r(["call", c, *tail, VAL, "ipairs"], ["received", COUNT[3], INT[0], n + 2, "SequenceStep"])
+        r(["call", c, *tail, PTR, "pairs"], ["plainPairs", n + 2], after=[enabled])
+        r(["call", c, *tail, VAL, "pairs"], ["plainPairs", n + 2])
+    ix = [*SIGNED, *PTR]
+    r(["call", COUNT[2], ix, PTR, "SequenceStep"], ["add", INT[1], 3, "sequenceLookup", 4])
+    move = reorder(m, *register("target", DATA), promote)
+    move(["got", ix, "sequenceLookup", PTR], ["metaRead", 2, 4, "sequenceFound", 2])
+    r(["got", "nil", "sequenceFound", ix], ["received", COUNT[1], "nil"])
+    r(["got", VAL, "sequenceFound", ix], ["received", COUNT[2], 2, 4])
+    r(["raise", VAL, "sequenceFound", ix], ["raise", 2])
+    r(
+        ["call", COUNT[2], ["false", "true", "nil"], PTR, "SequenceStep"],
+        ["raise", "indexExpected"],
+    )
     # As in a normal fixed-arity Lua call, surplus values from a
     # final expression do not change the first two arguments.
     for i, c in enumerate(RESULTS[3:], 3):
@@ -640,7 +721,7 @@ def enumerate_table(m, register, promote):
     r(["call", COUNT[2], "nil", PTR, "next"], ["read", 4, "pairHead", 4])
     r(["call", COUNT[2], VAL, PTR, "next"], ["indexed", 3, 4, "afterKey", 4])
     r(["sameValue", "matched", VAL, ENV, VAL, "afterKey"], ["scanPair", 4])
-    r(["seekEntry", "nil", VAL, "afterKey", PTR], ["raise", "nil"])
+    r(["seekEntry", "nil", VAL, "afterKey", PTR], ["raise", "invalidNextKey"])
     r(["pairHead", "table", ENV, INT], ["scanPair", 3])
     r(["scanPair", "nil", PTR], ["received", COUNT[1], "nil"])
     r(["scanPair", PTR], ["read", 2, "pairCell"])

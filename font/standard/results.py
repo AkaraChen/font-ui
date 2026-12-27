@@ -709,6 +709,15 @@ def sparse_results(m, look, take, env, getenv, getcaller, register, remove, pop,
     move(["got", PTR, "packedReturn", U], ["prepend", 4, 2, "wideExit"])
     r(["spread", *block, "protected"], ["prepend", 2, 3, "spread", COUNT[1], "true"])
     look(["spread", *block, "ret"], ["restTail", 2, 3])
+    # Once the prefix has spilled, it is still a private chain of
+    # entries. Reuse it as the destination of the shifted tail. Only
+    # the final expression may contribute more than one result.
+    look(["spread", *block, "longReturn"], ["restLong", 2, 3])
+    move(
+        ["restLong", closing, *block, ENV, U],
+        ["new", "table", 5, 6, "got", "wideStart", 3, 4, 6, "wideExit"],
+    )
+    r(["restLong", TOKENS, *block], ["indexed", U[1], 4, "longReturn"])
     look(["spread", *block, "returnMore"], ["restPrepend", 2, 3])
     r(["restTail", closing, *block], ["wideExit", 3, 4])
     r(["restPrepend", closing, *block], ["prepend", 3, 4, "wideExit"])
