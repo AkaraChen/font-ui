@@ -841,6 +841,7 @@ def runtime(m):
         "endPart",
         "globals",
         "globalList",
+        "baseField",
         "globalMessage",
         "globalError",
         "moduleList",
@@ -879,6 +880,13 @@ def runtime(m):
         "rxSetDone",
         "rxList",
     ]
+    # A lazy base record initially points to itself. This lets iteration
+    # expand it in place without redirecting aliases or losing overrides.
+    r(
+        ["allocated", PTR, "nil", "baseSlot", "nil", "globalList"],
+        [(2, refs), (2, address), (2, store), store["baseSlot"], store["nil"], 6, "?"],
+        after=getref,
+    )
     r(
         ["allocated", PTR, DATA, DATA, DATA, cont],
         [(2, refs), (2, address), (3, store), (4, store), (5, store), 6, "?"],
@@ -1076,7 +1084,7 @@ def runtime(m):
     r(["checkGlobal", PTR, defaults], ["globals", 2, "globalRead", 3])
     r(["seekEntry", "nil", defaults, "globalLoaded"], ["defaultValue", 3])
     r(["find", "nil", "readBinding", "_ENV"], ["globals", "?"], after=get_globals)
-    r(["globals", "?"], ["new", "luaVersion", "_VERSION", "nil", "globalList"])
+    r(["globals", "?"], ["new", "nil", "baseSlot", "nil", "globalList"])
     r(["globalList", PTR], ["new", "table", 2, NUM[0], "globals"])
     r(
         ["globals", PTR, "globalRead", NAMES],
@@ -1134,6 +1142,27 @@ def runtime(m):
     r(["startGlobals"], ["plainOuter", "startEnvironment"])
     # Overrides precede this immutable suffix, so an interned key can
     # index it directly. Computed keys and next still walk the real chain.
+    # Dynamic code may be the first reference to _ENV, long after
+    # globals have been assigned. Resolve interned fields immediately.
+    # A computed key or iteration needs the actual linked field list.
+    r(["entry", PTR, "baseSlot", "nil", "_G"], ["globals", "?"], after=get_globals)
+    r(["entry", PTR, "baseSlot", "nil", "_VERSION"], ["got", "luaVersion"])
+    r(["entry", PTR, "baseSlot", "nil", defaults], ["defaultValue", 5])
+    r(["entry", PTR, "baseSlot", "nil", NAMES], ["got", "nil"])
+    for op in ("entry", "pairCell"):
+        r([op, PTR, "baseSlot", "nil"], ["baseField", "nil", NUM[0], 2, op])
+    for i, (value, key) in enumerate(fields[:-1]):
+        r(["baseField", ENV, NUM[i]], ["new", value, key, 2, "baseField", NUM[i + 1]])
+    r(
+        ["baseField", PTR, NUM[len(fields) - 1], PTR],
+        ["attachBase", "?", 2, 4, (4, global_address)],
+        after=read_address,
+    )
+    r(["attachBase", PTR, PTR], ["linkBase", 2, "?", 3], after=get_globals)
+    r(
+        ["linkBase", PTR, PTR, PTR, PTR],
+        ["replace", 2, (3, global_pointer), 3, "baseSlot", 4, "read", 5],
+    )
     r(["entry", PTR, "baseSlot", PTR, "_G"], ["got", 2])
     r(["entry", PTR, "baseSlot", PTR, "_VERSION"], ["got", "luaVersion"])
     r(["entry", PTR, "baseSlot", PTR, defaults], ["defaultValue", 5])

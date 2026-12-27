@@ -2035,6 +2035,267 @@ def matrix(workers=1):
         fuel=32768,
     )
 
+    # A loaded chunk owns its binding. The default table remains shared,
+    # including when only the dynamic source refers to the environment.
+    check("load-root-base-field", 'assert(load("return _ENV.assert")()==assert)', 1)
+    check("load-root-version", 'assert(load("return _ENV._VERSION")()==_VERSION)', 1)
+    check("load-root-identity", 'local f=load("return _ENV") assert(f()==_G)', 1, fuel=8192)
+    check(
+        "load-root-default-table",
+        'local f=load("return _ENV") local g=load("return _ENV") assert(f()==g())',
+        1,
+    )
+    check(
+        "load-root-upvalue-ids",
+        'local f=load("return _ENV") local g=load("return _ENV") assert(debug.upvalueid(f,1)~=debug.upvalueid(g,1))',
+        1,
+        fuel=8192,
+    )
+    check(
+        "load-root-setupvalue",
+        'local f=load("return _ENV") local g=load("return _ENV") local x={} assert(debug.setupvalue(f,1,x)=="_ENV" and f()==x and g()==_G)',
+        1,
+        fuel=8192,
+    )
+    check(
+        "load-root-getupvalue",
+        'local f=load("return _ENV") local k,v=debug.getupvalue(f,1) assert(k=="_ENV" and v==_G)',
+        1,
+        fuel=8192,
+    )
+    check(
+        "load-root-child-cell",
+        'local f=load("return function() return _ENV end") local g=f() assert(debug.upvalueid(f,1)==debug.upvalueid(g,1))',
+        1,
+        fuel=8192,
+    )
+    check(
+        "load-root-child-write",
+        'local f=load("_ENV={} return _ENV") local g=load("return _ENV") assert(f()~=g() and g()==_G)',
+        1,
+        fuel=8192,
+    )
+    check("load-root-nil", 'local f=load("return _ENV",nil,"t",nil) assert(f()==nil)', 1)
+    check("load-root-false", 'local f=load("return _ENV",nil,"t",false) assert(f()==false)', 1)
+    check(
+        "load-root-live-globals",
+        'local f=load("return x") x=2 assert(f()==2) x=3 assert(f()==3)',
+        2,
+    )
+    check(
+        "load-root-child-reads",
+        'local f=load("return function() return _ENV end") local g=f() local x={} debug.setupvalue(f,1,x) assert(g()==x)',
+        1,
+        fuel=8192,
+    )
+    check(
+        "load-root-child-writes",
+        'local f=load("return function() return x end") local g=f() x=3 assert(g()==3) debug.setupvalue(f,1,{x=8}) assert(g()==8 and x==3)',
+        2,
+        fuel=8192,
+    )
+    check(
+        "load-root-gc", 'local f=load("return _ENV") collectgarbage() assert(f()==_G)', 1, fuel=8192
+    )
+    check(
+        "load-root-nondefault",
+        'local f=load("return _ENV",nil,"t",{}) assert(f()~=_G)',
+        1,
+        fuel=8192,
+    )
+    check(
+        "load-root-separate-loaded",
+        'local f=load("local a=2 return a") assert(f()==2) assert(load("local a=2 return a")()==2)',
+        2,
+    )
+    check(
+        "load-root-literal-reused",
+        'local s="return 3+7" for k=1,3 do assert(load(s)()==10 and s=="return 3+7") end',
+        3,
+        fuel=8192,
+    )
+    check(
+        "load-root-captured-source",
+        'local s="return 6" local function a() return load(s) end assert(a()()==6 and a()()==6)',
+        1,
+    )
+    check(
+        "load-root-same-cell-wrong",
+        'local f=load("return _ENV") local g=load("return _ENV") assert(debug.upvalueid(f,1)==debug.upvalueid(g,1))',
+        0,
+        status=FAILED,
+        fuel=8192,
+    )
+    check(
+        "load-root-child-wrong",
+        'local f=load("return function() return _ENV end") local x={} local g=f() debug.setupvalue(f,1,x) assert(g()~=x)',
+        0,
+        status=FAILED,
+        fuel=8192,
+    )
+    check(
+        "load-root-base-members",
+        'local t=load("return _ENV")() assert(t.assert==assert and t.type==type and t.load==load)',
+        1,
+    )
+    check(
+        "load-root-set-global",
+        'local t=load("return _ENV")() assert(t.checked==nil) t.checked=1 assert(checked==1)',
+        2,
+    )
+    check(
+        "load-root-computed-key",
+        'local t=load("return _ENV")() local k="ass".."ert" assert(t[k]==assert and rawget(t,k)==assert)',
+        1,
+        fuel=8192,
+    )
+    check(
+        "load-root-module",
+        'local t=load("return _ENV")() local k="str".."ing" assert(t[k]==string and rawget(t,k).char(65)=="A")',
+        1,
+        fuel=8192,
+    )
+    check(
+        "load-root-iterate",
+        'local t=load("return _ENV")() local n=0 for k,v in pairs(t) do if k=="assert" and v==assert then n=n+1 end end assert(n==1)',
+        1,
+        fuel=8192,
+    )
+    check(
+        "load-root-once",
+        'local t=load("return _ENV")() assert(t._G==t and t._VERSION==_VERSION)',
+        1,
+        fuel=8192,
+    )
+    check(
+        "load-root-override",
+        'local t=load("return _ENV")() local a=assert t.assert=3 a(t.assert==3 and load("return assert")()==3)',
+        1,
+    )
+    check(
+        "load-root-delete",
+        'local t=load("return _ENV")() local a=assert t.assert=nil a(t.assert==nil and rawget(t,"assert")==nil)',
+        1,
+    )
+    check(
+        "load-root-collect-write",
+        'local t=load("return _ENV")() local k="ty".."pe" assert(t[k]==type) collectgarbage() assert(t[k]==type)',
+        2,
+        fuel=8192,
+    )
+    check(
+        "load-root-concat-write",
+        'local f=load("return _ENV") local a=f() local b=f() a["a".."bc"]=5 assert(b.abc==5)',
+        1,
+    )
+    check(
+        "load-root-parameters",
+        'local function f() return load("return _ENV")() end local a=f() local k="assert" assert(a[k]==assert) local x=9 assert(a==f() and f()[k]==assert)',
+        2,
+        fuel=8192,
+    )
+    check(
+        "load-root-wrong-member",
+        'local t=load("return _ENV")() assert(t.assert==type)',
+        0,
+        status=FAILED,
+    )
+    check(
+        "load-root-wrong-missing",
+        'local t=load("return _ENV")() local k="ass".."ert" assert(rawget(t,k)==nil)',
+        0,
+        status=FAILED,
+        fuel=8192,
+    )
+    check(
+        "load-root-ordinary-table",
+        'local a={_VERSION=_VERSION} assert(a.assert==nil and a.load==nil and a["ass".."ert"]==nil)',
+        1,
+    )
+    check(
+        "load-root-explicit-field",
+        'local f=load("return _ENV.assert",nil,"t",{assert=5}) assert(f()==5)',
+        1,
+    )
+    check(
+        "load-root-shadowed-field",
+        'local t=load("return _ENV")() local a=assert t.assert=3 a(t.assert==3 and t["ass".."ert"]==3)',
+        1,
+    )
+    check(
+        "load-root-next",
+        'local t=load("return _ENV")() local k,v=next(t) assert(k and t[k]==v)',
+        1,
+        fuel=8192,
+    )
+    check(
+        "load-root-explicit-empty",
+        'local f=load("return _ENV",nil,"t",{}) local a=f() assert(a.assert==nil and next(a)==nil)',
+        1,
+    )
+    check(
+        "load-root-computed-root", 'local t=load("return _ENV")() assert(t["_G"]==t)', 1, fuel=8192
+    )
+    check("load-root-global", 'assert(load("return _G")()==load("return _ENV")())', 1)
+    check("load-root-dynamic-root", 'assert(load("return _G.assert")()==assert)', 1)
+    check(
+        "load-root-stable-fields",
+        'local t=load("return _ENV")() local k="assert" assert(t[k]==assert and t[k]==assert and t._VERSION==_VERSION)',
+        1,
+        fuel=8192,
+    )
+    check(
+        "load-root-existing-binding",
+        'local t=load("return _ENV")() checked=2 local c=t["checked"] assert(c==2 and t["assert"]==assert)',
+        1,
+        fuel=8192,
+    )
+    check(
+        "load-root-read-after-delete",
+        'local a=assert local t=load("return _ENV")() local k="assert" a(t[k]==a) t.assert=nil a(t[k]==nil)',
+        2,
+        fuel=8192,
+    )
+    check(
+        "load-root-reassign",
+        'local f=load("return _ENV") local env=f() local g=load("_ENV={} return _ENV") local e=g() assert(env==f() and env~=e)',
+        1,
+    )
+    check(
+        "load-root-identity-child",
+        'local t=load("return _ENV")() local f=load("return function() return _ENV end") local g=f() assert(t==g())',
+        1,
+    )
+    check(
+        "load-root-lookup-chain",
+        'local t=load("return _ENV")() local a={} setmetatable(a,{__index=t}) assert(a.assert==assert and a["type"]==type)',
+        1,
+        fuel=8192,
+    )
+    check(
+        "load-root-existing-closure",
+        'local f=load("return _ENV") local a=f() local k="assert" assert(a[k]==assert) local x=9 assert(a==f() and f()[k]==assert)',
+        2,
+        fuel=8192,
+    )
+    check(
+        "load-root-bad-chain",
+        'local t=load("return _ENV")() local a={} setmetatable(a,{__index=t}) assert(a.type==assert)',
+        0,
+        status=FAILED,
+    )
+    check(
+        "load-root-update-by-key",
+        'local t=load("return _ENV")() local k="assert" local a=assert t[k]=7 a(load("return _ENV")()[k]==7)',
+        1,
+        fuel=8192,
+    )
+    check(
+        "load-root-remove-by-key",
+        'local t=load("return _ENV")() local a=assert local k="a".."ssert" a(t[k]==assert) t[k]=nil a(load("return assert")()==nil)',
+        2,
+        fuel=8192,
+    )
     check("load-text-1", 'assert(type(load)=="function")', 1)
     check("load-text-2", 'assert(type(load("return true"))=="function")', 1)
     check("load-text-3", 'local f=load("return true") assert(f() and f()==true)', 1)
