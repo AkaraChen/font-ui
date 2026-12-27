@@ -669,6 +669,8 @@ def trace():
         if right - left > 256:
             limit = half(right - left + 1)
     emit(mode)
+    if mode == 0:
+        emit(left + left)
     pending = 1
     while pending:
         pending = pending - 1
@@ -689,10 +691,11 @@ def trace():
             emit(left, right, a, b, u, v, 0)
         else:
             last = a
-            x = left
             chords()
         if pending:
             left, right, a, b, u, v = inputs()
+    if mode == 0:
+        emit(2)  # regular horizontal stride of the entire packet
 
 
 def chord():
@@ -711,9 +714,8 @@ def chord():
     depth = last
     if rise < 0:
         depth = last + rise
-    emit(x + x, -last, half(half(depth)), index)
+    emit(-last, half(half(depth)), index)
     last = last + rise
-    x = x + 1
 
 
 def chord_schedule():

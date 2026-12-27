@@ -107,7 +107,8 @@ assert query(19, [65, 20, 3, 7, 5, 0, 21]) == []
 # exhausted the Chromium work budget with 1024 padding characters.
 assert query(1, [1367, 1367, 0, 0, 0, 0, 0, 0, 2, 1, 1])[-1] == -1
 assert query(15, [192, 2046, -2, 2, 1023, 1023, 0, 1023]) == [372, 744, 0, 372]
-assert len(query(16, [0, 28, 552, 244, 552, 182, 1])) == 1 + 4 * 28
+run = query(16, [0, 28, 552, 244, 552, 182, 1])
+assert len(run) == 3 + 3 * 28 and run[:2] == [0, 0] and run[-1] == 2
 assert query(16, [0, 32, 500, 300, 490, 250, 1], 300)[0] == 0
 assert query(24, [0, 0, 0, 0, 0, 1, 0, 0, 1]) == [-2, -5]
 assert query(7, [1, 2, 0]) == [1, *b"Back\0Mixed"]

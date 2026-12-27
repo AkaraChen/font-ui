@@ -5,7 +5,8 @@ import { mount, node, readBudget, useLatinTransport } from './port.mjs'
 let example, app, state, view, frame, focus, keyboard, regions
 let generation = 0, revision = 0, current = 0, content = ''
 const emit = detail => dispatchEvent(new CustomEvent('presentation', { detail }))
-const delay = () => new Promise(resolve => setTimeout(resolve, 0))
+const delay = (ms = 0) => new Promise(resolve => setTimeout(resolve, ms))
+const pixelRatio = () => devicePixelRatio * (window.visualViewport?.scale || 1)
 const pageTop = () => window.visualViewport?.pageTop ?? scrollY
 function restore() {
   if (node.data !== content) node.data = content
@@ -20,39 +21,30 @@ function scheduler(progress) {
     if (progress) await progress()
     else {
       restore()
-      mount.setAttribute('aria-busy', 'true')
-      await delay()
+      const busy = mount.hasAttribute('aria-busy')
+      if (!busy) mount.setAttribute('aria-busy', 'true')
+      await delay(busy ? 0 : 34) // let the first feedback frame paint
     }
-    deadline = performance.now() + 165
+    deadline = performance.now() + 190
   }
 }
 
-// Compensate for asynchronous native scrolling between text commits.
-let compensation, extent = 0, sampledY = 0
+// Keep the entire run at its sampled offset until both the sticky
+// range and the body can move together. Native scroll owns the extent.
+let sampledY = 0
 function syncScroll() {
-  const distance = regions.length ? Math.max(0, frame.height - innerHeight) : 0
-  if (distance === extent || typeof ScrollTimeline !== 'function') return
-  compensation?.cancel()
-  extent = distance
-  compensation = undefined
+  document.body.style.height = regions.length ? mount.style.height : ''
+  mount.style.position = regions.length ? 'fixed' : ''
   mount.style.translate = ''
   mount.style.clipPath = ''
-  if (extent) {
-    compensation = mount.animate(
-      [{ transform: 'translateY(0)' }, { transform: 'translateY(' + extent + 'px)' }],
-      { timeline: new ScrollTimeline({ source: document.documentElement }), fill: 'both' }
-    )
-  }
 }
 
 function reposition() {
   if (!regions.length) return false
-  if (compensation) {
-    sampledY = scrollY
-    mount.style.translate = '0 ' + -sampledY + 'px'
-    // Clip the animated raster to preserve fractional joins.
-    mount.style.clipPath = 'inset(' + sampledY + 'px 0 ' + (extent - sampledY) + 'px 0)'
-  }
+  sampledY = scrollY
+  mount.style.translate = '0 ' + -sampledY + 'px'
+  const below = frame.height - innerHeight - sampledY
+  mount.style.clipPath = 'inset(' + sampledY + 'px 0 ' + Math.max(0, below) + 'px 0)'
   const top = Math.round(pageTop() * 4) / 4
   const moved = position(regions, top, view.visibleHeight, (start, length, text) => {
     node.replaceData(start, length, text)
@@ -144,15 +136,20 @@ function size() {
   }
   available = Math.min(available, document.documentElement.clientWidth || innerWidth)
   // Keep the layout width on pinch, but fit sticky groups to the visible height.
-  const density = devicePixelRatio * (window.visualViewport?.scale || 1)
   const visibleHeight = Math.round(window.visualViewport?.height || innerHeight)
-  return { width: available, height: innerHeight, visibleHeight, density }
+  return { width: available, height: innerHeight, visibleHeight, density:pixelRatio() }
 }
 // Snapshot coordinates at dispatch and serialize commits, including
 // source replacement. No program can publish over a later one.
-let viewport, pending = Promise.resolve()
+let viewport, tail, pending = Promise.resolve()
 function enqueue(event) {
-  pending = pending.then(delay).then(() => process(event))
+  // Coalesce only adjacent, unstarted resizes. Input freezes its viewport.
+  if (event.size && tail?.size) return Object.assign(tail, event)
+  tail = event
+  pending = pending.then(delay).then(() => {
+    if (tail === event) tail = undefined
+    return process(event)
+  })
 }
 function send(type, fields) {
   if (type !== 'blur' && type !== 'apply') {
@@ -171,7 +168,7 @@ function contains(t, x, y) {
 }
 function hit(e) {
   if (view.width !== viewport.width || view.height !== viewport.height) return
-  const left = scrollX, top = compensation ? sampledY : scrollY
+  const left = scrollX, top = regions.length ? sampledY : scrollY
   const t = frame.targets.findLast(t => contains(t, e.clientX + left, e.clientY + top))
   // Freeze the displayed client bounds. Scrolling mutates the live targets.
   return t && { ...t, x: t.x - left, y: t.y - top }
@@ -201,21 +198,11 @@ function listen() {
   })
   const resize = () => send('resize')
   addEventListener('resize', resize)
-  // Switch tile limits immediately. Refine band joins once a pinch settles.
-  let settle
-  window.visualViewport?.addEventListener('resize', () => {
-    clearTimeout(settle)
-    const dense = devicePixelRatio * visualViewport.scale > 3
-    if (dense !== (viewport.density > 3)) resize()
-    else settle = setTimeout(resize, 120)
-  })
-  // Density can change without a resize event in Chromium.
-  let density = devicePixelRatio
+  // The font chooses the tile limit. Sample pinch and device scale
+  // together, including changes with no window resize event.
+  window.visualViewport?.addEventListener('resize', resize)
   requestAnimationFrame(function watchDensity() {
-    if (density !== devicePixelRatio) {
-      density = devicePixelRatio
-      resize()
-    }
+    if (pixelRatio() !== viewport.density) resize()
     requestAnimationFrame(watchDensity)
   })
   // A scrollbar can change width without resizing the window.

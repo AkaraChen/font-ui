@@ -161,11 +161,14 @@ export function layout(op, args, size = 8, fuel = 512) {
   }
 }
 
-// A result can contain more requests for the same port, in wire order.
-export function unfold(port, args, request, result) {
-  const small = args[1] - args[0] <= 8
-  const [more, ...data] = layout(port, args, small ? 33 : 129, small ? 1024 : 4096)
-  return more ? tuples(data, request).flatMap(v => unfold(port, v, request, result)) : tuples(data, result)
+// A terminal vector carries a single origin and step for its regular
+// axis. A nonterminal contains more requests in wire order.
+export function unfold(port, args, request, stride) {
+  const count = Math.min(32, args[1] - args[0])
+  const [more, ...data] = layout(port, args, 3 + stride*count, count <= 8 ? 768 : 2048)
+  if (more) return tuples(data, request).flatMap(v => unfold(port, v, request, stride))
+  const step = data.pop(), start = data.shift()
+  return tuples(data, stride).map((v,i) => [start+i*step, ...v])
 }
 
 export function tuples(words, stride) {

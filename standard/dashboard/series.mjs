@@ -130,7 +130,7 @@ export async function plot(output, n, x, y, pause) {
         for (const [length,mode,...refs] of spans) {
           for (let i=0; i<length; i++) {
             const args = refs.map(r => r < 0 ? levels[i + ~r][j] : xs[i+r])
-            points.push(...unfold(16, [...args,mode], 7, 4))
+            points.push(...unfold(16, [...args,mode], 7, 3))
             await pause()
           }
         }
