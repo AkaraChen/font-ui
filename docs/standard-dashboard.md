@@ -66,6 +66,8 @@ review/page: framework/view ../examples/review/page
 
 浏览器合成线程可能先移动旧画面，再通知主线程。旧版用 ScrollTimeline 补偿两次采样的差值。320 宽、有滚动条且展开侧栏时，从页首直接跳到 879 像素，旧版可短暂显示空帧。现在有吸附区的页面由 body 承载原生滚动长度，唯一的 main 使用视口固定定位，整段文字和吸附区一起按本次采样的偏移更新。原生滚动条、滚轮和触摸手势仍由浏览器处理。按下时记录目标、代次和当时的屏幕边界。松手仍在这个范围内时，原有队列校验目标代次。即使正文滚动，原地松手仍作用于按下的控件。拖出范围松手会取消点击，起点和终点都不触发。Tab 只在焦点离开可视区域时滚动，切页仍回到页首。
 
+改变窗口尺寸时，待计算的视口还没有命中记录。用户仍看见上次提交的文字，因此按下时从那一帧读取键、代次和屏幕边界。即使中间发生重排，松手也不会把旧坐标交给新帧重新命中。空隙仍为空，按下后拖出原边界会取消。事件排到队首时，只有键和代次都保留的目标才会收到一次回调。控件消失再出现或换源都会更换代次。若最新一次重排失败，保留上次提交，等下一次实际输入时再尝试测量，避免观察器自行反复重试。
+
 为避免浏览器缩小超长动画图层后再放大，合成范围裁到本次提交的视口。完整显示串及文档高度保留。取证请在各滚动位置截取真实视口，浏览器的整页截图可能留白。`scrollbar-jumps.json` 记录连续六次往返的合成帧和去除滚动条后的深色像素数。
 
 ### 从原文到显示串
@@ -174,6 +176,7 @@ npm ci
 npx playwright install chromium
 node tests/standard-dashboard.mjs
 node tests/standard-dashboard-scroll.mjs
+node tests/standard-dashboard-resize-input.mjs
 node tests/standard-dashboard-direct.mjs
 node tests/standard-dashboard-film.mjs
 node tests/standard-dashboard-reuse.mjs
@@ -207,6 +210,7 @@ node tests/standard-dashboard-profile.mjs
 
 - [滚动测试](../tests/standard-dashboard-scroll.mjs)使用 1450×838、DPR 2，断网后以滚轮和触摸连续往返。对 Chrome 实际合成的 PNG 逐帧比较左栏像素，检查正文确实在移动。另测菜单与复选框拖出取消、控件内轻微移动、按住时滚动、触摸命中、Tab 焦点、切页返回、矮窗口、窄屏和缩放。`scroll/scroll.json` 记录每帧时间、滚动量、侧栏哈希及操作结果。设置 `SAVE_FILM=1` 可保存全部合成帧。
 - 改变视口会触发整页重新排版。`scroll/scroll.json` 的 `resizes` 记录每次变更后的累计读数和提交时间。累计值包括实际读到的 Lua 记录次数、不同排版请求数和不同测宽串数。连续 10 秒没有新增读数或提交即失败，单次等待上限 60 秒。提交后核对实际布局宽度和前两行的选择状态。点击、按键和缩放仍须在 10 秒内提交。
+- [重排中的输入](../tests/standard-dashboard-resize-input.mjs)使用带原生滚动条的 Chromium、1440×820 和 DPR 1。断网选七天和前两行，进入 Analytics、Team 并两次返回。分别切到 1370 和 1315 宽，在重排让出期间按下 Analytics，再按 Tab。检查可信事件与三次提交的顺序，随后覆盖跨帧移动、拖出、空隙、消失、滚动、换源和测量故障恢复。唯一故障注入是让一次 Range 读取抛错，不提供替代宽度。`resize-input/input.json` 和同目录原图可对照按下时的命中、提交后的代次与焦点。
 - `browser.json` 记录 Chromium 版本、响应哈希、CDP 实际字体、输入点、状态、截图文件名和两次动画帧后的延迟。`recovery.json` 包含重排、滚动、切页时的错误粘贴和有效宽 305 px 的实测。
 - `initial.json` 和 `native.json` 保存原文、控制码、探测格数、预算字符数、回读结果与中间记录。`display.txt` 是初次呈交的完整文字。`operations.json`、`glyphs.json` 和 `advances.json` 是独立排版与删除 GSUB 对照。`replay.json`、`clusters.json`、`placements.json` 保存复算结果。
 - `boundaries.json` 复现混用脚本、长表和分页的差别。`controls.json` 记录关字体、去 GSUB、去 GPOS、去 COLR 时的首格宽度与实际字体。去 GSUB 后最终三字符记录不能合字，也不能执行新输入。去 GPOS 后首格仍可读，加权和二维定位失效。

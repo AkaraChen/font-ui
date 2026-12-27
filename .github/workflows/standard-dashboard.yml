@@ -42,6 +42,7 @@ jobs:
       - name: Check compositor frames, scrolling hit targets and keyboard focus
         run: |
           node tests/standard-dashboard-scroll.mjs
+          node tests/standard-dashboard-resize-input.mjs
           node tests/standard-dashboard-film.mjs
           node tests/standard-dashboard-reuse.mjs
       - name: Check boot, failure recovery, slow delivery and reloads

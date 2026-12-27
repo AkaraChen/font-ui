@@ -145,10 +145,14 @@ async function process({type, key:k, hit, shift, revision, program, size}) {
       const key = click ? hit?.key : focus
       if (targets.some(t => t.key === key && (!click || t.generation === hit.generation)))
         return await commit(app, () => app.step(state, key), view, { key, show:!click })
+      if (click && hit) return // A revoked press cannot clear the new frame's focus.
       if (!keyboard) focus = undefined
     } else if (type !== 'blur' && k !== 'Escape') return
     if (focus) await commit(app, state, view)
   } catch (e) {
+    // Keep the last frame interactive. Retry the latest failed size on
+    // real input, without looping on resize observers or density changes.
+    if (size && size === viewport) retryResize = true
     if (mark) {
       content = content.slice(0, content.length-mark.range.length)
       mark = undefined
@@ -178,7 +182,7 @@ function size() {
 }
 // Snapshot coordinates at dispatch and serialize commits, including
 // source replacement. No program can publish over a later one.
-let viewport, tail, pending = Promise.resolve()
+let viewport, tail, retryResize = false, pending = Promise.resolve()
 function enqueue(event) {
   // Coalesce only adjacent, unstarted resizes. Input freezes its viewport.
   if (event.size && tail?.size) return Object.assign(tail, event)
@@ -194,7 +198,8 @@ function send(type, fields) {
   // viewport before replacing the program, even if the new source fails.
   if (type !== 'blur') {
     const next = size()
-    if (Object.keys(next).some(k => next[k] !== viewport[k])) {
+    if ((retryResize && type !== 'resize') || Object.keys(next).some(k => next[k] !== viewport[k])) {
+      retryResize = false
       viewport = next
       enqueue({ size:next, revision:++revision })
     }
@@ -207,11 +212,12 @@ function contains(t, x, y) {
   return x >= t.x && x < t.x + t.w && y >= t.y && y < t.y + t.h
 }
 function hit(e) {
-  if (view.width !== viewport.width || view.height !== viewport.height) return
+  // The pending viewport has no hit map yet. Capture the target the
+  // user can see, then check its generation when the queue reaches it.
   const left = scrollX, top = regions.length ? sampledY : scrollY
   const t = frame.targets.findLast(t => contains(t, e.clientX + left, e.clientY + top))
   // Freeze the displayed client bounds. Scrolling mutates the live targets.
-  return t && { ...t, x: t.x - left, y: t.y - top }
+  return t && { key:t.key, generation:t.generation, x:t.x-left, y:t.y-top, w:t.w, h:t.h }
 }
 function listen() {
   // A release over another control still generates a native click.
@@ -226,9 +232,11 @@ function listen() {
   }
   mount.onclick = (e) => {
     const down = press
+    if (down && e.pointerId != null && down.id !== e.pointerId) return
     press = undefined
     if (down?.cancelled) return
-    send('click', { hit: down && down.id === e.pointerId ? down.hit : hit(e) })
+    // Even an empty press remains empty if layout moves a button under it.
+    send('click', { hit: down ? down.hit : hit(e) })
   }
   addEventListener('scroll', onScroll)
   window.visualViewport?.addEventListener('scroll', onScroll)
