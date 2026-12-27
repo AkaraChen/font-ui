@@ -1,6 +1,6 @@
 // WebKit can spend minutes inside a single module. Check the real startup
 // first, then isolate the unchanged revenue card and action in a small root.
-// This is not a full-page pass. Run ENGINE=webkit in the paint suite for that.
+// The separate standard-dashboard-full.mjs test operates the entire page.
 import assert from 'node:assert/strict'
 import { readFileSync, mkdirSync, writeFileSync } from 'node:fs'
 import { webkit } from 'playwright'

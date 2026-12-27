@@ -60,7 +60,7 @@ jobs:
           retention-days: 7
   linux-webkit:
     runs-on: ubuntu-24.04
-    timeout-minutes: 115
+    timeout-minutes: 270
     steps:
       - uses: actions/checkout@v4
         with:
@@ -79,6 +79,12 @@ jobs:
           npx playwright install --with-deps webkit
           node tests/standard-dashboard-webkit.mjs
           python tests/standard-dashboard-webkit.py
+      - name: Load all 98 Lua modules in WPE and verify offline input, ink and glyphs
+        env:
+          SHOTS: test-results/paint/whole
+        run: |
+          node tests/standard-dashboard-full.mjs
+          python -u tests/standard-dashboard-full.py
       - uses: actions/upload-artifact@v4
         if: always()
         with:
