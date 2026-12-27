@@ -7045,11 +7045,12 @@ assert(x == 5)"""
     if workers == 1:
         records = [case() for case in cases.values()]
     else:
-        # Keep full glyph traces local to each process. The summary follows
-        # declaration order, independent of how long a shape takes.
+        # Start high-budget cases early. Each worker writes distinct raw
+        # glyphs, while the summary and first failure retain source order.
+        schedule = sorted(cases, key=lambda k: -cases[k].keywords.get("fuel", 0))
         with ProcessPoolExecutor(workers) as pool:
-            jobs = [pool.submit(case) for case in cases.values()]
-            records = [job.result() for job in jobs]
+            jobs = {k: pool.submit(cases[k]) for k in schedule}
+            records = [jobs[k].result() for k in cases]
     dump(
         "chunks.json",
         {"harfbuzz": hb.version_string(), "font_sha256": sha(FONT), "records": records},
