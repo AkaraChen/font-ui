@@ -175,6 +175,22 @@ def numbers(m, take, register, look, promote):
             [op, "?", 2, (4, transfer), "keepDyadic", 5],
             after=collect,
         )
+    # Preserve a binary float whose scaled integer part would exceed
+    # a signed word. Do not shift it through the modular integer ALU.
+    r(
+        ["got", UINT[12:960], "binaryScale", PTR],
+        ["new", "shiftedFloat", "?", 2, "got", (4, transfer)],
+        after=collect,
+    )
+    r(["negNumber", "shiftedFloat", integers, UINT], ["sub", 3, ZERO, "negShift", 4])
+    r(["got", integers, "negShift", UINT], ["new", "shiftedFloat", 2, 4, "got"])
+    r(["classOf", "shiftedFloat", integers, UINT], ["got", "kind.number"])
+    r(["numberType", "shiftedFloat", integers, UINT], ["got", "kind.float"])
+    r(
+        ["classify", "shiftedFloat", integers, UINT, PTR, PTR],
+        ["read", "?", "scaledRight", 3, 4, (6, transfer)],
+        after=collect,
+    )
     r(["got", [*SIGNED, *PTR], "binaryScale", base], ["binaryPrecision", 2, 4])
     r(["post", "hexPrecision", base], ["binaryPrecision", 3])
     for mode in ("scaleUp", "scaleDown"):

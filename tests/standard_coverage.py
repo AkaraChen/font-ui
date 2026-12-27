@@ -77,7 +77,6 @@ OPEN_RANGES = [
         "traceback in a variadic closing method",
         [(237, 244), (537, 544)],
     ),
-    ("library", "strings", 317, 329, 52, "exact hexadecimal floating conversions and round trips"),
     (
         "library",
         "math",
@@ -186,6 +185,7 @@ SYNTAX_RANGES = [
 ]
 
 RANGES = [
+    ("library", "strings", 317, 329, 52, "exact hexadecimal floating conversions and round trips"),
     (
         "library",
         "vararg",

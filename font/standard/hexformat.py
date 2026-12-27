@@ -59,7 +59,109 @@ def hex_format(m, register, move, ch, opts, text):
     nib = U[:16]
     send, fetch = register("sigNibble", nib)
     down = rename(SIGNED[1:], SIGNED[:-1])
-    scales = [VALUES[i] for i in range(-10, 11)]
+    scales = SIGNED
+    # Compare unlike representations by normalizing each to the same
+    # precision used for rendering. Preserve signs and scale separately.
+    integer = [*SIGNED, *PTR]
+    pairs = [("decimalValue", SIGNED), ("ratio", U[1:])]
+    for k, last in pairs:
+        move(
+            ["ratioRight", k, SIGNED, last, integer, neg],
+            ["hexValue", k, 3, 4, empty, "hexMeet", 5, 6],
+        )
+    move(
+        ["ratioRight", "dyadic", integer, neg, SIGNED, U[1:]],
+        ["hexValue", "ratio", 5, 6, empty, "hexMeet", 3, 4],
+    )
+    move(
+        ["decimalTail", "dyadic", integer, neg, SIGNED, SIGNED, "compare"],
+        ["hexValue", "decimalValue", 5, 6, empty, "hexMeet", 3, 4],
+    )
+    for target, domain in [("scaledRight", U), ("ratioRight", neg)]:
+        move(
+            [target, "scientific", SIGNED, SIGNED, integer, domain],
+            ["hexValue", "scientific", 3, 4, empty, "hexMeet", 5, 6],
+        )
+    move(
+        ["scaledRight", "shiftedFloat", integer, U, integer, U],
+        ["hexValue", "dyadic", 3, 4, empty, "hexMeet", 5, 6],
+    )
+    move(
+        ["scientificOther", ["dyadic", "shiftedFloat"], integer, SIGNED, SIGNED, SIGNED, "compare"],
+        ["hexValue", "scientific", 5, 6, empty, "hexMeet", 3, 4],
+    )
+    r(["hexValue", "shiftedFloat", integer, U], ["hexValue", "dyadic", 3, 4])
+    # Cached powers of ten, independent of input. The binary expansion
+    # of 10^(e-2) is normalized to a 96-bit integer before multiplying
+    # by the three decimal significand digits. The runtime multiplier
+    # propagates carry from the least significant digit.
+    power, pop = register("powerNibble", nib)
+    table = {}
+    for e in range(-307, 308):
+        a, b = 10 ** max(e - 2, 0), 10 ** max(2 - e, 0)
+        k = a.bit_length() - b.bit_length()
+        if a << max(-k, 0) < b << max(k, 0):
+            k -= 1
+        q = (a << max(95 - k, 0)) // (b << max(k - 95, 0))
+        assert q.bit_length() == 96
+        table[VALUES[e]] = [VALUES[k + 12]] + [
+            power[U[(q >> (4 * i)) & 15]] for i in reversed(range(27))
+        ]
+    ms = U[100:1000]
+    r(
+        ["hexValue", "scientific", SIGNED, neg, sign],
+        ["hexValue", "scientific", 3, (4, inv), ch("-")],
+    )
+    move(["hexValue", "scientific", list(table), ms], ["sciStart", 4, 3])
+    r(["sciStart", ms, list(table)], ["sciMul", zero, 2, U[27], (3, table)])
+    r(["sciMul", U, ms, U[1:28]], ["sciDigit", "?", 2, 3, (4, down)], after=pop)
+    for i, v in enumerate(nib):
+        lo = {g: U[(x * i) % 16] for x, g in enumerate(ms, 100)}
+        hi = {g: U[(x * i) // 16] for x, g in enumerate(ms, 100)}
+        r(["sciDigit", v, U, ms], ["add", 3, (4, lo), "sciCarry", (4, hi), 4])
+    shift = {v: U[i // 16] for i, v in enumerate(U)}
+    mask = {v: U[i % 16] for i, v in enumerate(U)}
+    move(
+        ["got", U, "sciCarry", U, ms, U[:27], SIGNED],
+        ["add", (2, shift), 4, "sciMul", 5, 6, 7, (2, mask)],
+    )
+    r(["got", U, "sciMul"], ["sciMul", 2])
+    bits4 = {v: binary(i, 4) for i, v in enumerate(nib)}
+    r(
+        ["sciMul", zero, ms, zero, SIGNED, *[nib] * 27],
+        ["sciLo", 5, *range(6, 24), *[(j, bits4) for j in range(24, 33)]],
+    )
+    r(
+        ["sciLo", SIGNED, *[nib] * 18],
+        ["sciHi", 2, *range(3, 12), *[(j, bits4) for j in range(12, 21)]],
+    )
+    r(["sciHi", SIGNED, *[nib] * 9], ["hexNorm", 2, *[(j, bits4) for j in range(3, 12)]])
+    from words32 import D
+
+    move(["hexValue", "dyadic", integer, SIGNED], ["expandBits", 3, "hexWord", 4, 3])
+    move(["hexValue", "decimalValue", zero, PTR], ["expandBits", 4, "hexWord", zero, 4])
+    move(
+        ["bits", *[D] * 10, D[8:16], "hexWord", SIGNED, integer, sign],
+        ["sub", 15, zero, "hexAbs", 14, ch("-")],
+    )
+    r(["got", integer, "hexAbs", SIGNED], ["expandBits", 2, "hexAbsolute", 4])
+    move(
+        ["bits", *[D] * 11, "hexWord", SIGNED, integer], ["bits", *range(2, 13), "hexAbsolute", 14]
+    )
+    # Unpack low-first sextets. Give even a one-bit coefficient enough
+    # zero padding for the mantissa, guard and sticky positions.
+    move(
+        ["bits", *[D] * 11, "hexAbsolute", SIGNED],
+        ["add", 14, U[65], "hexInput", *range(12, 1, -1)],
+    )
+    chunk = {v: binary(i, 6) for i, v in enumerate(D)}
+    # Bound total expansion per contextual call, including zero padding.
+    r(["got", SIGNED, "hexInput", *[D] * 11], ["hexZeros", 2, *range(4, 15), *[bit[0]] * 27])
+    r(
+        ["hexZeros", SIGNED, *[D] * 11],
+        ["hexLowBits", 2, *range(3, 11), *[(j, chunk) for j in range(11, 14)], *[bit[0]] * 27],
+    )
+    r(["hexLowBits", SIGNED, *[D] * 8], ["hexNorm", 2, *[(j, chunk) for j in range(3, 11)]])
     r(["hexSplit", zero, zero], ["hexReady", zero, *[zero] * 14])
     r(["hexSplit", U, U[:1000]], ["hexTop", 2, (3, frac_low)])
     r(["hexTop", U, U[:1000]], ["hexNorm", U[10], (2, whole), (3, frac_high)])
@@ -111,6 +213,24 @@ def hex_format(m, register, move, ch, opts, text):
             move(["hexRounding", items, U, how, scales], ["hexRound", 3, "false", 5, (2, inc)])
         else:
             move(["hexRounding", items, U, how, scales], ["hexRound", 3, "false", 5, 2])
+    mantissa = [*[nib] * 14, signs]
+    move(
+        ["hexReady", scales, *mantissa, "hexMeet", integer, SIGNED],
+        ["hexValue", "dyadic", 19, 20, empty, "hexEqual", 2, *range(3, 18)],
+    )
+    move(
+        ["hexReady", scales, *mantissa, "hexEqual", scales],
+        ["compare", 2, 19, "mantissaEqual", *range(3, 18)],
+    )
+    for i in range(15):
+        suffix = mantissa[i:]
+        move(
+            ["sameValue", "mantissaEqual", *suffix, suffix[0]],
+            ["compare", 3, 3 + len(suffix), "mantissaEqual", *range(4, 3 + len(suffix))],
+        )
+        r(["different", "mantissaEqual", *suffix, *suffix], ["different"])
+    r(["sameValue", "mantissaEqual"], ["sameValue"])
+    r(["different", "mantissaEqual"], ["different"])
     r(["hexReady", scales, nib], ["hexReady", 2, (3, send)])
     frame = [signs, letters, precision, alt, align, width]
     for e, sgn in [(neg, ch("-")), (U, ch("+"))]:

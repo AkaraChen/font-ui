@@ -223,6 +223,7 @@ def conversions(m, register):
             [
                 "decimalValue",
                 "dyadic",
+                "shiftedFloat",
                 "longFraction",
                 "ratio",
                 "wideNumber",

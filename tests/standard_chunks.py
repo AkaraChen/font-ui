@@ -2906,6 +2906,153 @@ def matrix(workers=1):
         1,
         fuel=8192,
     )
+    check("hex-compare-1", 'assert(tonumber("0x1.999999999999ap-4")==0.1)', 1, fuel=8192)
+    check("hex-compare-2", 'assert(-0.1==tonumber("-0x1.999999999999ap-4"))', 1, fuel=8192)
+    check("hex-compare-3", 'assert(tonumber("0x1.999999999999bp-4")~=0.1)', 1, fuel=8192)
+    check("hex-compare-4", 'assert(0.1~=tonumber("0x1.9999999999999p-4"))', 1, fuel=8192)
+    check("hex-compare-5", 'assert(0.1~=tonumber("-0x1.999999999999ap-4"))', 1, fuel=8192)
+    check("hex-compare-6", 'assert(tonumber("0x1.5555555555555p-2")==1/3)', 1, fuel=8192)
+    check("hex-compare-7", 'assert(tonumber("0x1.5555555555556p-2")~=1/3)', 1, fuel=8192)
+    check("hex-compare-8", 'assert(-45/247==tonumber("-0x1.751e0e829751ep-3"))', 1, fuel=8192)
+    check(
+        "hex-compare-9",
+        'assert(tonumber("0x1.999999999999ap-4")~=0.1)',
+        0,
+        status=FAILED,
+        fuel=8192,
+    )
+    check(
+        "hex-compare-10",
+        'assert(tonumber("0x1.999999999999bp-4")==0.1)',
+        0,
+        status=FAILED,
+        fuel=8192,
+    )
+    check("hex-compare-11", 'assert(string.format("%a", 0x1p-70)=="0x1p-70")', 1, fuel=8192)
+    check(
+        "hex-compare-12",
+        'assert(string.format("%a", tonumber("0x1.999999999999ap-4"))=="0x1.999999999999ap-4")',
+        1,
+        fuel=8192,
+    )
+    check("hex-compare-13", 'assert(string.format("%a", -0x1p-40)=="-0x1p-40")', 1, fuel=8192)
+    check("hex-compare-14", 'assert(tonumber("0x1.fffffffffffffp-1")<1)', 1, fuel=8192)
+    check("hex-compare-15", 'assert(tonumber("0x1.0000000000001p-1")~=0.5)', 1, fuel=8192)
+    check(
+        "hex-compare-16",
+        'assert(tonumber("0x1.fffffffffffffp-1")~=tonumber("0x1.ffffffffffffep-1"))',
+        1,
+        fuel=8192,
+    )
+    check(
+        "hex-scientific-1",
+        'assert(string.format("%a",1e30)=="0x1.93e5939a08ceap+99")',
+        1,
+        fuel=8192,
+    )
+    check("hex-scientific-2", 'assert(tonumber("0x1.93e5939a08ceap+99")==1e30)', 1, fuel=8192)
+    check("hex-scientific-3", 'assert(1e30==tonumber("0x1.93e5939a08ceap+99"))', 1, fuel=8192)
+    check(
+        "hex-scientific-4",
+        'assert(string.format("%a",-1e30)=="-0x1.93e5939a08ceap+99")',
+        1,
+        fuel=8192,
+    )
+    check("hex-scientific-5", 'assert(tonumber("-0x1.93e5939a08ceap+99")==-1e30)', 1, fuel=8192)
+    check("hex-scientific-6", 'assert(-1e30==tonumber("-0x1.93e5939a08ceap+99"))', 1, fuel=8192)
+    check(
+        "hex-scientific-7",
+        'assert(string.format("%a",3e-20)=="0x1.1b578c96db19bp-65")',
+        1,
+        fuel=8192,
+    )
+    check("hex-scientific-8", 'assert(tonumber("0x1.1b578c96db19bp-65")==3e-20)', 1, fuel=8192)
+    check("hex-scientific-9", 'assert(3e-20==tonumber("0x1.1b578c96db19bp-65"))', 1, fuel=8192)
+    check(
+        "hex-scientific-10",
+        'assert(string.format("%a",-3e-20)=="-0x1.1b578c96db19bp-65")',
+        1,
+        fuel=8192,
+    )
+    check("hex-scientific-11", 'assert(tonumber("-0x1.1b578c96db19bp-65")==-3e-20)', 1, fuel=8192)
+    check("hex-scientific-12", 'assert(-3e-20==tonumber("-0x1.1b578c96db19bp-65"))', 1, fuel=8192)
+    check(
+        "hex-scientific-13",
+        'assert(string.format("%a",7e-123)=="0x1.28272fdbdd4fep-406")',
+        1,
+        fuel=8192,
+    )
+    check("hex-scientific-14", 'assert(tonumber("0x1.28272fdbdd4fep-406")==7e-123)', 1, fuel=8192)
+    check("hex-scientific-15", 'assert(7e-123==tonumber("0x1.28272fdbdd4fep-406"))', 1, fuel=8192)
+    check(
+        "hex-scientific-16",
+        'assert(string.format("%a",8e65)=="0x1.e62c4e38ff872p+218")',
+        1,
+        fuel=8192,
+    )
+    check("hex-scientific-17", 'assert(tonumber("0x1.e62c4e38ff872p+218")==8e65)', 1, fuel=8192)
+    check("hex-scientific-18", 'assert(8e65==tonumber("0x1.e62c4e38ff872p+218"))', 1, fuel=8192)
+    check(
+        "hex-scientific-19",
+        'assert(string.format("%a",45e-31)=="0x1.6d1557ec93af3p-98")',
+        1,
+        fuel=8192,
+    )
+    check("hex-scientific-20", 'assert(tonumber("0x1.6d1557ec93af3p-98")==45e-31)', 1, fuel=8192)
+    check("hex-scientific-21", 'assert(45e-31==tonumber("0x1.6d1557ec93af3p-98"))', 1, fuel=8192)
+    check(
+        "hex-scientific-22",
+        'assert(string.format("%a",31e23)=="0x1.4839ab1a2409fp+81")',
+        1,
+        fuel=8192,
+    )
+    check("hex-scientific-23", 'assert(tonumber("0x1.4839ab1a2409fp+81")==31e23)', 1, fuel=8192)
+    check("hex-scientific-24", 'assert(31e23==tonumber("0x1.4839ab1a2409fp+81"))', 1, fuel=8192)
+    check(
+        "hex-scientific-25",
+        'assert(string.format("%a",900e105)=="0x1.8869e04dc931p+358")',
+        1,
+        fuel=8192,
+    )
+    check("hex-scientific-26", 'assert(tonumber("0x1.8869e04dc931p+358")==900e105)', 1, fuel=8192)
+    check("hex-scientific-27", 'assert(900e105==tonumber("0x1.8869e04dc931p+358"))', 1, fuel=8192)
+    check(
+        "hex-scientific-28",
+        'assert(string.format("%a",503e-43)=="0x1.186e8f16e548dp-134")',
+        1,
+        fuel=8192,
+    )
+    check("hex-scientific-29", 'assert(tonumber("0x1.186e8f16e548dp-134")==503e-43)', 1, fuel=8192)
+    check("hex-scientific-30", 'assert(503e-43==tonumber("0x1.186e8f16e548dp-134"))', 1, fuel=8192)
+    check(
+        "hex-scientific-31",
+        'assert(string.format("%a",252e212)=="0x1.2b6c030f5a69ap+712")',
+        1,
+        fuel=8192,
+    )
+    check("hex-scientific-32", 'assert(tonumber("0x1.2b6c030f5a69ap+712")==252e212)', 1, fuel=8192)
+    check("hex-scientific-33", 'assert(252e212==tonumber("0x1.2b6c030f5a69ap+712"))', 1, fuel=8192)
+    check(
+        "hex-scientific-34",
+        'assert(string.format("%a",13e-280)=="0x1.7990195b68f5cp-927")',
+        1,
+        fuel=8192,
+    )
+    check("hex-scientific-35", 'assert(tonumber("0x1.7990195b68f5cp-927")==13e-280)', 1, fuel=8192)
+    check("hex-scientific-36", 'assert(13e-280==tonumber("0x1.7990195b68f5cp-927"))', 1, fuel=8192)
+    check(
+        "hex-scientific-37", 'assert(string.format("%a",111e11)=="0x1.430d71d3p+43")', 1, fuel=8192
+    )
+    check("hex-scientific-38", 'assert(tonumber("0x1.430d71d3p+43")==111e11)', 1, fuel=8192)
+    check("hex-scientific-39", 'assert(111e11==tonumber("0x1.430d71d3p+43"))', 1, fuel=8192)
+    check(
+        "hex-scientific-40",
+        'assert(string.format("%a",47e-88)=="0x1.2b308d7e6a05p-287")',
+        1,
+        fuel=8192,
+    )
+    check("hex-scientific-41", 'assert(tonumber("0x1.2b308d7e6a05p-287")==47e-88)', 1, fuel=8192)
+    check("hex-scientific-42", 'assert(47e-88==tonumber("0x1.2b308d7e6a05p-287"))', 1, fuel=8192)
     # The identifier const is contextual. Both malformed and successfully
     # loaded declarations must preserve earlier closures and their labels.
     check(

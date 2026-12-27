@@ -206,6 +206,7 @@ DATA = [
     *RESULTS,
     *OP,
     "dyadic",
+    "shiftedFloat",
     "longFraction",
     "ratio",
 ]
@@ -388,6 +389,7 @@ def runtime(m):
                         "packedByte": 8,
                         "arg": ARG_SLOTS,
                         "sigNibble": 14,
+                        "powerNibble": 27,
                         "caller": len(DEPTH),
                         "active": len(DEPTH),
                     }.get(prefix, 1),
@@ -611,6 +613,7 @@ def runtime(m):
         "fractionOther",
         "shorterRight",
         "ratioRight",
+        "scaledRight",
         "powerBase",
         "roundMagnitude",
         "floatingBase",
