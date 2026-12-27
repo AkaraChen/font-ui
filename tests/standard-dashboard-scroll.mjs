@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
+import { once } from 'node:events'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { chromium } from 'playwright'
 import { PNG } from 'pngjs'
@@ -62,20 +63,21 @@ function ink(png, x, y, w, h) {
 
 // Capture compositor output, including old paint at new native offsets.
 // An rAF or a screenshot after scrollend misses those intermediate frames.
-let film
-cdp.on('Page.screencastFrame', ({ data, metadata, sessionId }) => {
-  film.push({ png: Buffer.from(data, 'base64'), ...metadata })
-  cdp.send('Page.screencastFrameAck', { sessionId })
-})
 async function motion(mode, touch) {
   const name = mode + (touch ? '-touch' : '-wheel')
   const rail = mode === 'open' ? 248 : 56
   const bottom = (await frame()).height - viewport.height
   const before = await page.evaluate(() => [probes.length, queries.size, widths.size])
-  film = []
+  const film = [], acknowledgements = []
+  function record({ data, metadata, sessionId }) {
+    film.push({ png: Buffer.from(data, 'base64'), ...metadata })
+    acknowledgements.push(cdp.send('Page.screencastFrameAck', { sessionId }))
+  }
+  cdp.on('Page.screencastFrame', record)
   await cdp.send('Page.startScreencast', { format: 'png', maxWidth: 1450, maxHeight: 838, everyNthFrame: 1 })
   await page.mouse.move(800, 500)
   for (const dir of [1, -1]) {
+    const first = film.length
     if (touch) {
       const finger = (type, y) => cdp.send('Input.dispatchTouchEvent', {
         type, touchPoints: y ? [{ x: 800, y }] : []
@@ -87,10 +89,18 @@ async function motion(mode, touch) {
     } else {
       for (let i = 0; i < 7; i++) await page.mouse.wheel(0, dir * 76)
     }
-    await page.waitForFunction(y => scrollY === y, dir === 1 ? bottom : 0)
+    const end = dir === 1 ? bottom : 0
+    await page.waitForFunction(y => scrollY === y, end)
     await settle()
+    // CDP encodes PNGs asynchronously. The final image can arrive after
+    // the page has settled, and an earlier frame may still be in flight.
+    const signal = AbortSignal.timeout(10000)
+    while (!film.slice(first).some(f => f.scrollOffsetY === end))
+      await once(cdp, 'Page.screencastFrame', { signal })
   }
   await cdp.send('Page.stopScreencast')
+  cdp.off('Page.screencastFrame', record)
+  await Promise.all(acknowledgements)
   assert.deepEqual(await page.evaluate(() => [probes.length, queries.size, widths.size]), before)
   const rows = log.motion[name] = []
   const bodies = new Set()
@@ -187,15 +197,16 @@ try {
   // position and reject tests that only got there after scrollend.
   log.during = []
   for (const [y, route] of [[200, '20'], [802, '90']]) {
+    await go(120)
     await page.evaluate(() => {
       addEventListener('pointerdown', () => { window.pressY = scrollY }, { once: true })
       scrollTo({ top: 460, behavior: 'smooth' })
     })
-    await page.waitForFunction(() => scrollY > 0)
-    assert.equal((await click(100, y)).route, route)
+    await page.waitForFunction(() => scrollY > 120)
+    assert.equal((await click(100, y, y === 802)).route, route)
     const position = await page.evaluate(() => pressY)
     log.during.push({ y, position, route })
-    assert.ok(position > 0 && position < 460)
+    assert.ok(position > 120 && position < 460)
     await tap('r')
   }
   // The press belongs to the first checkbox even when the second row
