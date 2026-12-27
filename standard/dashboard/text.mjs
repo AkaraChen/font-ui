@@ -110,9 +110,33 @@ export function printLines(parts, height) {
   return { text, indent }
 }
 
+// Gecko can split long runs between a selector and its two operands.
+// An isolated operand has a real advance. Keep each run short and put
+// the same zero-width boundary used for sticky edits after a full token.
+function segment(text) {
+  const end = /[\udbc0-\udbff][\udc00-\udfff][\uea00-\uedff]{2}/g
+  let start = 0, out = ''
+  while (start + 4096 < text.length) {
+    end.lastIndex = start + 4096
+    if (!end.test(text)) break
+    out += text.slice(start, end.lastIndex) + '\u2060'
+    start = end.lastIndex
+  }
+  return out + text.slice(start)
+}
+
 export function compose(density = 1) {
   const scale = Math.round(density * 1024)
-  let text = lines ? [] : '', recording
+  let text = lines ? [] : '', recording, sealed = 0
+  // Segment only once the immutable parts have been joined. Seal before
+  // taking any mutable range's offset so later edits keep it valid.
+  function seal() {
+    if (!lines) {
+      text = text.slice(0, sealed) + segment(text.slice(sealed))
+      sealed = text.length
+    }
+    return text
+  }
   function glyph(x, y, bank, u, v) {
     const g = token(bank, u, v)
     if (lines) return text.push([g, x, y])
@@ -134,9 +158,13 @@ export function compose(density = 1) {
     if (recording) throw Error('Nested sticky regions')
     const glyphs = []
     recording = glyphs
-    if (!lines) text += '\u2060'
+    if (!lines) {
+      text = seal() + '\u2060'
+      sealed = text.length
+    }
     const start = text.length
     await paint()
+    seal()
     const length = text.length - start
     if (!lines) text += '\u2060'
     recording = undefined
@@ -144,7 +172,7 @@ export function compose(density = 1) {
       const parts = text.slice(start)
       return { start, length, at: dy => parts.map(([g,x,y]) => [g,x,y+dy]) }
     }
-    return { start, length, at: dy => glyphs.map(([g, x, y]) => encode(g, x, y + dy)).join('') }
+    return { start, length, at: dy => segment(glyphs.map(([g, x, y]) => encode(g, x, y + dy)).join('')) }
   }
   function line(n, x, y) {
     for (const [i,j,dy] of n.lines)
@@ -206,6 +234,6 @@ export function compose(density = 1) {
     glyph(right, bottom, 3986, 0)
     return { key:cp(code), x, y, w:right-x, h:bottom-y }
   }
-  return { line, hit, path, plane, paint, record, finish: () => text,
+  return { line, hit, path, plane, paint, record, seal, finish: () => text,
     append: part => { text = text.concat(part) }, get recording() { return !!recording } }
 }

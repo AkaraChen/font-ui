@@ -69,7 +69,16 @@ async function capture(name) {
   await settle()
   const {f,text,info} = await page.evaluate(() => {
     const main=document.querySelector('main'),css=getComputedStyle(main)
-    return {f:displayed,text:main.firstChild.data, info:{scroll:scrollY,indent:parseFloat(css.textIndent),
+    const text=main.firstChild.data
+    // Every absolute placement has zero advance. A split ligature can
+    // push all later glyphs right even if the labels and hits still agree.
+    let advance
+    if (!text.includes('\n')) {
+      const range=new Range()
+      range.selectNodeContents(main.firstChild)
+      advance=Array.from(range.getClientRects(),r=>r.width).reduce((a,b)=>a+b,0)
+    }
+    return {f:displayed,text, info:{advance,scroll:scrollY,indent:parseFloat(css.textIndent),
       pitch:parseFloat(css.lineHeight),height:parseFloat(css.height),top:main.getBoundingClientRect().top,
       errors:seen.filter(x=>x.error), index:seen.length, presses:[...presses]}}
   })
@@ -79,6 +88,7 @@ async function capture(name) {
   save()
   writeFileSync(dir+'/'+name+'.txt.gz',gzipSync(text))
   console.log(name, f.route, f.targets.length, info.scroll,frame.sha256)
+  if (!text.includes('\n')) assert.equal(info.advance,0,name+' advanced the text cursor')
   return frame
 }
 async function commit(name,n) {

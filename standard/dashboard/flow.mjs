@@ -224,7 +224,7 @@ export async function flow(model, view, focus, pause = () => {}) {
     }
   }
   await visit(root, 0, 0)
-  return { width, height, targets, runs, regions, content:output.finish(), swatch:root.swatch }
+  return { width, height, targets, runs, regions, content:output.seal(), swatch:root.swatch }
 }
 
 // An oversized group scrolls normally until its trailing edge is visible.
