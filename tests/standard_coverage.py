@@ -120,7 +120,6 @@ OPEN_RANGES = [
     ("library", "closure", 239, 277, 20, "upvalue identity and joining"),
     ("library", "pm", 125, 151, 11, "charset construction with 128 return values"),
     ("library", "pm", 262, 272, 4, "large repetitions and backtracking"),
-    ("library", "pm", 422, 449, 206, "identity and reuse after substitution"),
     (
         "library",
         "math",
@@ -422,8 +421,9 @@ RANGES = [
         [(234, 245), (257, 257)],
     ),
     ("language", "vararg", 252, 256, 1, "write through a named vararg table"),
-    # These are the first two checks of the longer identity block.
-    # Keep its two callback loops in OPEN_RANGES until they both complete.
+    # Keep the short pair as well as both complete callback loops. Returning
+    # the matched bytes must still allocate a new long string, unlike nil.
+    ("library", "pm", 422, 449, 206, "identity and reuse after substitution"),
     (
         "library",
         "pm",
