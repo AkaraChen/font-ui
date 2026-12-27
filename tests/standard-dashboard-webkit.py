@@ -25,7 +25,7 @@ for name in ("revenue", "revenue-clicked"):
         buf.guess_segment_properties()
         hb.shape(font, buf, shapers=["ot"])
         pairs = zip(buf.glyph_infos, buf.glyph_positions)
-        for g, char, x, y in positions(font, line, pairs):
+        for g, char, x, y in positions(font, line, pairs, spacing=lines):
             if lines:
                 assert y == 50  # neutral GPOS Y
                 col, row = divmod(i, info["height"]/info["pitch"])

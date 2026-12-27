@@ -63,11 +63,13 @@ function encode(g, left, top) {
 // Some engines shape source one word at a time and paint a horizontal
 // run on a single baseline. Use native preformatted lines there. Each
 // quarter pixel is a line, and each return upwards starts another column.
-// The one-pixel column step is cancelled in X by the same GPOS codec.
+// Subtract the one-pixel column step from the horizontal advance.
 // With symmetric metrics the baseline is at the line centre. Leave room
 // on either side for corners and outlines anchored outside their box.
 let lines = false
-export const gutter = 16
+// A nonempty line reserves a 64px font box across column breaks.
+// Keep half the box plus 16px of outline overscan on both sides.
+export const gutter = 48
 export function useLines(face) {
   face.ascentOverride = face.descentOverride = '50%'
   lines = true
@@ -75,26 +77,35 @@ export function useLines(face) {
 
 export function printLines(parts, height) {
   const step = 4 * (height + 2 * gutter)
-  let column = 0, last = 0, indent = 0
-  for (const [,x,y] of parts) {
-    const row = Math.round((y + gutter) * 4)
-    if (row < 0 || row >= step) throw Error('Line capacity')
-    if (row < last) column++
-    indent = Math.max(indent, Math.ceil(column - x))
-    last = row
-  }
-  let text = ''
-  column = last = 0
+  // Some ports also drop horizontal GPOS offsets while painting.
+  // Position with blank hmtx magnitudes and leave only the subpixel
+  // correction to GPOS. Keep the original paint order on backtracking.
+  let column = 0, last = -1, prev = 0, indent = 0
+  const runs = []
   for (const [g,x,y] of parts) {
     const row = Math.round((y + gutter) * 4)
-    if (row < last) {
-      text += '\n'.repeat(step - last)
-      column++
-      last = 0
-    }
-    // A y operand of 50 cancels the typeface's own baseline offset.
-    text += '\n'.repeat(row - last) + encode(g, x + indent - column, 50)
+    if (row < 0 || row >= step) throw Error('Line capacity')
+    const left = Math.round(x)
+    const wrap = row < last || (row === last && left < prev)
+    if (wrap) column++
+    const start = wrap || row !== last
+    const skip = wrap ? step - last + row : row - Math.max(0,last)
+    const dx = left - (start ? column : prev)
+    if (start) indent = Math.max(indent, -dx)
+    runs.push([skip, start, dx, encode(g, x - left, 50)])
     last = row
+    prev = left
+  }
+  let text = ''
+  for (const [skip, start, dx, glyph] of runs) {
+    let move = dx + (start ? indent : 0)
+    text += '\n'.repeat(skip)
+    while (move > 0) {
+      const by = Math.min(move, 1023)
+      text += cp(0xea00 + by)
+      move -= by
+    }
+    text += glyph
   }
   return { text, indent }
 }
