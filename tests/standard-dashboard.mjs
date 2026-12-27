@@ -147,16 +147,21 @@ async function exercise(width, dpr) {
   }
   const clock = () => page.evaluate(() => performance.now())
   async function tap(k, name = k) {
-    const t = find(frame, k)
-    assert.ok(t, 'missing ' + k + ' in ' + keyList(frame))
-    const y = await page.evaluate(
-      (y) => {
-        if (y - scrollY < 1 || y - scrollY >= innerHeight) scrollTo(0, y - innerHeight / 2)
-        return y - scrollY
-      },
-      t.y + t.h / 2
-    )
-    const x = t.x + t.w / 2
+    // A native scroll can reposition a target since the last action.
+    const point = await page.evaluate(async key => {
+      const current = () => displayed.targets.find(t => t.key === key)
+      await new Promise(resolve => requestAnimationFrame(resolve))
+      const t = current()
+      if (!t) return
+      const center = t.y + t.h / 2
+      if (center - scrollY < 1 || center - scrollY >= innerHeight) {
+        scrollTo(0, center - innerHeight / 2)
+        await new Promise(resolve => requestAnimationFrame(resolve))
+      }
+      return [t.x + t.w / 2, current().y + t.h / 2 - scrollY]
+    }, k)
+    assert.ok(point, 'missing ' + k + ' in ' + keyList(frame))
+    const [x, y] = point
     const start = await clock()
     if (mobile) await page.touchscreen.tap(x, y)
     else await page.mouse.click(x, y)

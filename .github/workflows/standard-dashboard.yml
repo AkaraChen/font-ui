@@ -28,6 +28,8 @@ jobs:
           npx playwright install --with-deps chromium
           node tests/standard-dashboard.mjs
           python tests/standard-dashboard-native.py
+      - name: Check compositor frames, scrolling hit targets and keyboard focus
+        run: node tests/standard-dashboard-scroll.mjs
       - name: Check boot, failure recovery, slow delivery and reloads
         run: |
           python standard/dashboard/serve.py &

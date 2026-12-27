@@ -51,9 +51,12 @@ export async function instrument(page) {
       const n = document.querySelector('main').firstChild
       first ||= n
       if (first !== n || n.nodeType !== Node.TEXT_NODE) reject('node replaced')
-      if (!d.error) presented = n.data
+      if (!d.error) {
+        presented = n.data
+        window.displayed = d
+      }
       if (d.pending) window.loading = performance.now()
-      else seen.push({ ...structuredClone(d), at: performance.now() })
+      else if (!d.repositioned) seen.push({ ...structuredClone(d), at: performance.now() })
     })
     requestAnimationFrame(function check() {
       if (first) {

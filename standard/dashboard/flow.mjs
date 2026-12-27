@@ -114,7 +114,8 @@ export function flow(model, view, focus) {
       if (children.length) h -= gap
     }
     n.content = h
-    n.h = Math.max(+n.high || 0, n.viewport ? view.height : 0, h + 2 * py)
+    const minimum = n.viewport === 'sticky' ? view.visibleHeight ?? view.height : n.viewport && view.height
+    n.h = Math.max(+n.high || 0, minimum || 0, h + 2 * py)
   }
 
   const root = box(model.root, view.width)
@@ -122,7 +123,7 @@ export function flow(model, view, focus) {
   const width = view.width, height = Math.max(1, root.h)
   if (!(width > 0 && width <= 8184 && height <= 8184)) throw Error('Layout capacity')
   const output = compose(view.density)
-  const targets = [], runs = []
+  const targets = [], runs = [], regions = []
   function text(n) {
     return n.letters ? n.letters.map(c => cp(c.charCodeAt(0) % 128)).join('')
       : n.children.map(c => c.label || text(c)).filter(Boolean).join(', ')
@@ -154,9 +155,36 @@ export function flow(model, view, focus) {
         c.h += extra
         shift += extra
       } else c.y += shift
-      paint(c, x, y)
+      if (c.viewport === 'sticky') {
+        const first = targets.length, line = runs.length
+        const range = output.record(() => paint(c, x, y))
+        regions.push({
+          range, y: y + c.y, height: c.h, limit: h - n.py - c.y - c.h, offset: 0,
+          items: [...targets.slice(first), ...runs.slice(line)]
+        })
+      } else paint(c, x, y)
     }
   }
   paint(root, 0, 0)
-  return { width, height, targets, runs, content:output.finish() }
+  return { width, height, targets, runs, regions, content:output.finish() }
+}
+
+// An oversized group scrolls normally until its trailing edge is visible.
+// Beyond that point it follows the viewport, stopping at its parent's end.
+export function position(regions, top, height, replace) {
+  let shift = 0, changed = false
+  for (const region of regions) {
+    const { range, y, limit, offset } = region
+    range.start += shift
+    const dy = Math.max(0, Math.min(limit, top - y - Math.max(0, region.height - height)))
+    if (dy === offset) continue
+    const text = range.at(dy)
+    replace(range.start, range.length, text)
+    shift += text.length - range.length
+    range.length = text.length
+    for (const item of region.items) item.y += dy - offset
+    region.offset = dy
+    changed = true
+  }
+  return changed
 }
