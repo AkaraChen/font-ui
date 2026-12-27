@@ -122,26 +122,9 @@ def syntax(m, look, take, remove, ops, copy, drop):
     bindings = [*mutable.values(), *fixed.values(), *policies, "globalBinding", "globalEnvironment"]
     # A loaded chunk uses a fresh lexical stack. A label remains
     # visible in nested blocks but never crosses a function boundary.
-    from lex import DYNAMIC
+    from labels import loaded_names
 
-    label_names = list(
-        dict.fromkeys(
-            [
-                *DYNAMIC,
-                "global",
-                *SPELL.values(),
-                "_VERSION",
-                "_G",
-                "_ENV",
-                "__metatable",
-                "__tostring",
-                "__index",
-                "__newindex",
-                "self",
-                "n",
-            ]
-        )
-    )
+    label_names = loaded_names()
     markers = {name: "scopeLabel." + name for name in label_names}
     seen = {name: "outerLabel." + name for name in label_names}
     bindings.extend(markers.values())
@@ -162,6 +145,9 @@ def syntax(m, look, take, remove, ops, copy, drop):
     for prefix in ("constPrefix", "envPrefix"):
         r(["syntax.error.global", prefix, pending], ["syntax.error.global", prefix])
     pending.extend(INTEGERS[1:255])
+    for reason in ("duplicate", "invisible", "jumpScope"):
+        err = "syntax.error." + reason
+        r([err, [*KEY_STRINGS.values(), SINGLE[42]], pending], [err, 2])
     for reason in (
         "duplicate",
         "returnLimit",
@@ -232,8 +218,15 @@ def syntax(m, look, take, remove, ops, copy, drop):
     r(["declarationEnd", "labelFence", label_names], ["seekLabel", 3], [take])
     r(["declarationEnd", TOKENS, label_names], ["syntax.error.delimiter"])
     r(["seekLabel", label_names], ["testLabel", 2], after=[next_label, copy, drop])
+    # A previous label needs a backward unwind, never a forward search.
+    r(["checkJump", label_names], ["seekLabel", 2, "checkForward"], [take])
+    r(["checkJump", TOKENS], ["syntax.error.local"])
+    r(["testLabel", label_names, "checkForward"], ["moreMarkers", "checkForward", 2])
     for name in markers:
-        r(["existingLabel", name, name], ["moreMarkers", "syntax.error.duplicate"])
+        r(["existingLabel", name, name, "checkForward"], ["load.unsupported"])
+        # Save the original spelling before clearing scope markers.
+        spelled = [KEY_STRINGS[name]] if name in KEY_STRINGS else []
+        r(["existingLabel", name, name], ["moreMarkers", "syntax.error.duplicate", *spelled])
     r(["existingLabel", label_names, label_names], ["seekLabel", 3])
     r(["testLabel", label_names], ["moreMarkers", "checkStmt", (2, markers)])
     r(["moreMarkers"], ["restoreMarkers"], after=[restore])

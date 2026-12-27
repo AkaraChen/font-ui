@@ -200,6 +200,30 @@ def resolve(a, names, tokens, once, change, sub):
     )
 
 
+def loaded_names():
+    """Names available in the second lexer, including predefined library keys."""
+    from lex import DYNAMIC, SPELL
+
+    return list(
+        dict.fromkeys(
+            [
+                *DYNAMIC,
+                "global",
+                *SPELL.values(),
+                "_VERSION",
+                "_G",
+                "_ENV",
+                "__metatable",
+                "__tostring",
+                "__index",
+                "__newindex",
+                "self",
+                "n",
+            ]
+        )
+    )
+
+
 def forward_jumps(m, look, take, remove, jump, env, getenv):
     """Check a nonlocal forward edge using the same scope walk as execution.
 
@@ -219,12 +243,13 @@ def forward_jumps(m, look, take, remove, jump, env, getenv):
         NEXT,
         PC,
         REPEAT,
+        SINGLE,
         TOKENS,
         UNTIL,
         WHILE,
     )
     from loops import BOUNDS
-    from runtime import ENV, NAMES, PTR, VAL
+    from runtime import ENV, KEY_STRINGS, NAMES, PTR, VAL
 
     r = m.rule
     m.hide("jumpOrigin")
@@ -233,7 +258,27 @@ def forward_jumps(m, look, take, remove, jump, env, getenv):
     for state, mode in [("checkStmt", "checkJump"), ("statement", "takeJump")]:
         look([state, "forwardGoto"], [mode], [take])
         r([mode, JUMPS], ["searchJump", 2, mode], [take], [save] if mode == "checkJump" else [])
-    look(["searchJump", JUMPS], ["jumpToken", 2])
+
+    dynamic = loaded_names()
+    targets = [*JUMPS, *dynamic]
+    r(["restoreMarkers", "checkForward", dynamic], ["searchJump", 3, "checkJump"], after=[save])
+    r(["takeJump", dynamic], ["searchJump", 2, "takeJump"], [take])
+    look(["searchJump", targets], ["jumpToken", 2])
+    # Loaded source has ordinary fences and names, not numbered labels.
+    look(["jumpToken", "labelFence", dynamic], ["jumpName", 3], [take])
+    for key in dynamic:
+        look(["jumpName", key, key], ["jumpDestination"], [take])
+    look(["jumpName", dynamic, dynamic], ["otherFence", 3], [take])
+    r(["jumpDestination", "labelFence"], ["reachJump"], [take])
+    r(["otherFence", "labelFence", dynamic], ["searchJump", 3], [take])
+    for state in ("jumpDestination", "jumpName", "otherFence"):
+        r([state, TOKENS], ["syntax.error.delimiter"], after=[remove, restore])
+    for crossed in ([], ["crossedLocal", [*KEY_STRINGS.values(), SINGLE[42]]]):
+        r(
+            ["jumpToken", [*END, "eof"], dynamic, *crossed, "checkJump"],
+            ["syntax.error.invisible", (3, KEY_STRINGS)],
+            after=[remove, restore],
+        )
     for branch, label in zip(JUMPS, LABELS):
         r(["jumpToken", label, branch], ["reachJump"], [take])
     r(["reachJump", "checkJump"], ["validate"], after=[remove, restore])
@@ -258,6 +303,26 @@ def forward_jumps(m, look, take, remove, jump, env, getenv):
     decls = ["local", "global"]
     r(["jumpToken", decls, JUMPS, "crossedLocal"], ["searchJump", 3, 4], [take])
     r(["jumpToken", decls, JUMPS], ["searchJump", 3, "crossedLocal"], [take])
+    scope_names = [*KEY_STRINGS.values(), SINGLE[42]]
+    r(["jumpToken", decls, dynamic, "crossedLocal"], ["searchJump", 3, 4], [take])
+    look(["jumpToken", decls, dynamic], ["jumpDecl", 3], [take])
+    look(["jumpDecl", [*FUN, "lt"], dynamic], ["jumpDecl", 3], [take])
+    for name in dynamic:
+        r(["jumpDecl", name, dynamic], ["searchJump", 3, "crossedLocal", KEY_STRINGS[name]])
+    r(["jumpDecl", "mul", dynamic], ["searchJump", 3, "crossedLocal", SINGLE[42]])
+    r(["jumpDecl", TOKENS, dynamic], ["searchJump", 3, "crossedLocal", SINGLE[42]])
+    look(["reachJump", "crossedLocal", scope_names], ["checkFinal", 3])
+    look(["checkFinal", "semi", scope_names], ["checkFinal", 3], [take])
+    look(["checkFinal", "labelFence", scope_names], ["tailName", 3], [take])
+    look(["tailName", dynamic, scope_names], ["tailFence", 3], [take])
+    look(["tailFence", "labelFence", scope_names], ["checkFinal", 3], [take])
+    r(["checkFinal", ["eof", "endDo", *FI, *ELSE, *END, *NEXT], scope_names], ["reachJump"])
+    r(
+        ["checkFinal", TOKENS, scope_names, "checkJump"],
+        ["syntax.error.jumpScope", 3],
+        after=[remove, restore],
+    )
+    r(["leaveJump", dynamic, "crossedLocal", scope_names], ["leaveJump", 2])
     look(["reachJump", "crossedLocal"], ["finalToken"])
     look(["finalLabel"], ["finalToken"])
     r(["finalToken", ["semi", *LABELS]], ["finalLabel"], [take])
@@ -265,9 +330,9 @@ def forward_jumps(m, look, take, remove, jump, env, getenv):
     r(["finalToken", TOKENS], ["syntax.error.label"])
     r(["leaveJump", JUMPS, "crossedLocal"], ["leaveJump", 2])
     r(["jumpToken", TOKENS], ["searchJump"], [take])
-    r(["leaveJump", JUMPS, "checkJump"], ["searchJump", 2, 3])
-    r(["leaveJump", JUMPS, "takeJump", "block", ENV], ["jumpRestore", "?", 2, 5], after=getenv)
-    r(["jumpRestore", ENV, JUMPS, ENV], ["jumpResume", 3, (4, env)])
+    r(["leaveJump", targets, "checkJump"], ["searchJump", 2, 3])
+    r(["leaveJump", targets, "takeJump", "block", ENV], ["jumpRestore", "?", 2, 5], after=getenv)
+    r(["jumpRestore", ENV, targets, ENV], ["jumpResume", 3, (4, env)])
     r(["statement", "jumpOut", "block", ENV], ["leaveBack", "?", 4], [take], getenv)
     for name, tail in [
         ("again", [WHILE]),
@@ -276,6 +341,6 @@ def forward_jumps(m, look, take, remove, jump, env, getenv):
         ("stepIndex", [VAL, PTR, [*NAMES, *PTR], NAMES, FOR, ["ipairs", "pairs", "gmatchLoop"]]),
     ]:
         r(["leaveBack", ENV, ENV, name, *tail], [(3, env), "stmt"])
-        r(["jumpResume", JUMPS, name, *tail], ["searchJump", 2, "takeJump"])
+        r(["jumpResume", targets, name, *tail], ["searchJump", 2, "takeJump"])
     r(["leaveBack", ENV, ENV], [(3, env), "stmt"])
-    r(["jumpResume", JUMPS], ["searchJump", 2, "takeJump"])
+    r(["jumpResume", targets], ["searchJump", 2, "takeJump"])

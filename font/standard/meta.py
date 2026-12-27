@@ -115,6 +115,8 @@ def meta(m, register, promote, remove, pop, env, getenv, getcaller):
     )
     r(["call", COUNT[2], VAL, CONSTANTS, "string.find"], ["raise", "stringExpected"])
     r(["got", VAL, "protected"], ["received", COUNT[2], 2, "true"])
+    for i, count in enumerate(COUNT):
+        r(["call", count, *([VAL] * i), [*SIGNED, *SPECIAL]], ["raise", "callNumber"])
     r(["call", COUNT[0], "type"], ["raise", "nil"])
     r(["call", COUNT[0], "error"], ["raise", "noErrorObject"])
     r(["call", COUNT[2], INTEGERS[0], VAL, "error"], ["raise", 4])
@@ -128,6 +130,36 @@ def meta(m, register, promote, remove, pop, env, getenv, getcaller):
     from loops import BOUNDS
 
     r(["raise", VAL, ["ignore", "ret", "group", "negate", "firstHook", "ignoreHook"]], ["raise", 2])
+    # A failed right operand abandons the pending left operand too.
+    r(
+        [
+            "raise",
+            VAL,
+            [
+                "add",
+                "sub",
+                "mul",
+                "divide",
+                "mod",
+                "floorDiv",
+                "power",
+                "concat",
+                "equal",
+                "unequal",
+                "lt",
+                "gt",
+                "le",
+                "ge",
+                "shl",
+                "shr",
+                "bitAnd",
+                "bitOr",
+                "bitXor",
+            ],
+            VAL,
+        ],
+        ["raise", 2],
+    )
     r(["raise", VAL, ["let", "set"], NAMES], ["raise", 2])
     r(["raise", VAL, "block", ENV], ["raise", 2])
     r(["raise", VAL, "retry", REPEAT], ["raise", 2])
@@ -341,6 +373,25 @@ def operators(m, register, promote, args):
             ["got", methods, side + "Method", ops, VAL, VAL],
             ["call", COUNT[2], 5, 6, 2, "hookValue", 4],
         )
+    # These states are reached only after the metamethod lookup has
+    # declined the operation, or when no metatable was installed.
+    for state in ("decimalLeftOp", "decimalOp"):
+        r(
+            [
+                state,
+                "table",
+                ENV,
+                DATA,
+                SIGNED,
+                ["add", "sub", "mul", "mod", "divide", "power", "floorDiv"],
+            ],
+            ["raise", "tableArithmetic"],
+        )
+    for state in ("decimalHead", "decimalTail"):
+        r(
+            [state, "table", ENV, DATA, [*PTR, *SIGNED], SIGNED, ["lt", "gt", "le", "ge"]],
+            ["raise", "invalidCompare"],
+        )
     r(["noMethod", eq, VAL, VAL], ["different", 2])
     r(["noMethod", ops, VAL, VAL], [2, 3, 4])
     r(["got", TRUTHY, "hookValue", eq], ["sameValue", 4])
@@ -390,6 +441,8 @@ def operators(m, register, promote, args):
         r(["got", PTR, "unaryMeta", field], ["indexed", field, 2, "unaryMethod", field])
         move(["got", methods, "unaryMethod", field, VAL], ["call", COUNT[2], 5, 5, 2, "firstHook"])
         if op == "lengthOf":
+            for ids, error in [([*SPECIAL, *SIGNED], "lengthNumber"), (BUILTINS, "lengthFunction")]:
+                r(["got", "nil", ["unaryMeta", "unaryMethod"], field, ids], ["raise", error])
             r(
                 ["got", "nil", ["unaryMeta", "unaryMethod"], field, PTR],
                 ["call", COUNT[1], 5, "rawlen"],

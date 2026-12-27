@@ -14,6 +14,35 @@ from standard_chunks import FILES, REJECTED, RETURNED, VALID, cases_by_name, exc
 
 from standard import FONT, ROOT, dump, sha, shape, wire
 
+
+def error_message(first, last=None):
+    """Keep the original environment setup, doit, and checkmessage."""
+    end = last or first
+    return (
+        "library",
+        "errors",
+        first,
+        end,
+        1,
+        "protected call error text",
+        [(9, 11), (19, 31), (first, end)],
+    )
+
+
+def compiled_operator(line):
+    """Both assert(load(...)) and the runtime error check must pass."""
+    context = [(14, 16)] if line in (311, 313) else []
+    return (
+        "library",
+        "math",
+        line,
+        line,
+        2,
+        "compiled expression raises the expected error",
+        [*context, (64, 69), (306, 308), (line, line)],
+    )
+
+
 # Legal inputs. An assertion count means the whole range must return with
 # exactly that many successful calls. Additional ranges deliberately cover
 # families that the current machine cannot finish. No driver rewriting.
@@ -21,6 +50,23 @@ from standard import FONT, ROOT, dump, sha, shape, wire
 # as regressions. They never receive credit for an expected interruption.
 # Remove an item from this set as soon as the real assertions succeed.
 OPEN_RANGES = [
+    compiled_operator(312),
+    error_message(155),
+    error_message(156),
+    error_message(157),
+    error_message(160),
+    error_message(162, 163),
+    error_message(166),
+    error_message(169),
+    error_message(174),
+    error_message(175, 178),
+    error_message(179, 182),
+    error_message(185),
+    error_message(186),
+    error_message(193),
+    error_message(194),
+    error_message(195),
+    error_message(196),
     (
         "library",
         "memerr",
@@ -40,19 +86,6 @@ OPEN_RANGES = [
         "build and load the large array constructor into a separate environment",
     ),
     ("library", "heavy", 54, 64, 2, "load just below and above the instruction limit"),
-    ("library", "goto", 17, 19, 2, "label outside loaded block", [(4, 6), (12, 15), (17, 19)]),
-    ("library", "goto", 21, 23, 2, "duplicate label diagnostic", [(4, 6), (12, 15), (21, 23)]),
-    (
-        "library",
-        "goto",
-        27,
-        36,
-        3,
-        "scope of variable in jump diagnostic",
-        [(4, 6), (12, 15), (27, 36)],
-    ),
-    ("library", "goto", 39, 41, 2, "cannot jump into a loaded block", [(4, 6), (12, 15), (39, 41)]),
-    ("library", "goto", 43, 50, 1, "cannot jump into repeat scope", [(4, 6), (12, 15), (43, 50)]),
     (
         "library",
         "errors",
@@ -192,6 +225,42 @@ SYNTAX_RANGES = [
 ]
 
 RANGES = [
+    ("library", "goto", 17, 19, 2, "label outside loaded block", [(4, 6), (12, 15), (17, 19)]),
+    ("library", "goto", 21, 23, 2, "duplicate label diagnostic", [(4, 6), (12, 15), (21, 23)]),
+    (
+        "library",
+        "goto",
+        27,
+        36,
+        3,
+        "scope of variable in jump diagnostic",
+        [(4, 6), (12, 15), (27, 36)],
+    ),
+    ("library", "goto", 39, 41, 2, "cannot jump into a loaded block", [(4, 6), (12, 15), (39, 41)]),
+    ("library", "goto", 43, 50, 1, "cannot jump into repeat scope", [(4, 6), (12, 15), (43, 50)]),
+    *(compiled_operator(line) for line in (309, 310, 311, 313, 314)),
+    *(
+        (
+            "library",
+            "math",
+            line,
+            line,
+            1,
+            "nonfinite float has no integer representation",
+            [(64, 69), (318, 318), (line, line)],
+        )
+        for line in (319, 320, 321)
+    ),
+    (
+        "language",
+        "math",
+        346,
+        346,
+        1,
+        "integer conversion of the exact lower bound",
+        [(14, 14), (318, 318), (346, 346)],
+    ),
+    *(error_message(line) for line in (150, 151, 152, 153, 158, 159, 188, 189)),
     ("library", "all", 1, 57, 0, "entry banner through the first print, before seeding"),
     # Only the bodies and their lexical dependencies. The outer testamem
     # calls require the C harness to set and count allocation failures.

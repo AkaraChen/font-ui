@@ -859,15 +859,60 @@ def numbers(m, take, register, look, promote):
         )
         r([op, PTR, SIGNED], ["read", 2, "decimalOp", 3, op])
         r(["decimalOp", "decimalValue", ZERO, [*SIGNED, *PTR], SIGNED, op], [op, 4, 5, "asFloat"])
-    # Multiply an integer by a fractional operand with up to three
-    # decimal places. Compute both partial products as integers, using
-    # the existing wide ALU on overflow. Splitting the absolute fractional
-    # product avoids floor division rounding a negative carry down.
     from machine import reorder
 
     parts = [*UINT, *PTR]
     nonzero = [*UINT[1:], *negative]
     product = reorder(m, *register("target", [*SIGNED, *PTR]), promote)
+    # Long decimals store least-significant groups first. Bias one
+    # digit by -1000 so the sum and carry always fit an immediate.
+    # Preserve interior zero groups, trimming only the final result.
+    digit = UINT[:1000]
+    carries = UINT[:2]
+    trim = rename(negative[-1000:], digit)
+    for sign, finish, digits in (
+        ("Plus", "fixedPositive", digit),
+        ("Minus", "negateProduct", [ZERO, *negative[-999:]]),
+    ):
+        tail, side = "tail" + sign, "prefix" + sign
+        r(
+            ["addRight", "longFraction", digits[1:], PTR, PTR],
+            ["read", "?", tail, 3, 4, ZERO, "tidySum", finish, (5, ptr)],
+            after=get_ptr,
+        )
+        for carry in (0, 1):
+            digit_set = set(digits)
+            biased = {x: VALUES[abs(n) + carry - 1000] for n, x in VALUES.items() if x in digit_set}
+            for kind, prefix, parent in (
+                ("longFraction", PTR, side),
+                ("decimalValue", UINT if sign == "Plus" else [ZERO, *negative], "sumWhole"),
+            ):
+                product(
+                    [tail, kind, digits, prefix, digits, prefix, carries[carry]],
+                    [
+                        "add",
+                        (3, biased),
+                        (5, absolute),
+                        parent,
+                        (4, absolute) if kind == "decimalValue" else 4,
+                        (6, absolute) if kind == "decimalValue" else 6,
+                    ],
+                )
+        for ids, more, result in [(list(trim), ZERO, (2, trim)), (digit, UINT[1], 2)]:
+            product(
+                ["got", ids, side, PTR, PTR], ["read", 4, "read" + sign, 5, more, "moreSum", result]
+            )
+        for kind, prefix in [("longFraction", PTR), ("decimalValue", SIGNED)]:
+            product(["read" + sign, kind, digits, prefix, PTR, carries], ["read", 5, tail, 3, 4, 6])
+    product(["got", list(trim), "sumWhole", UINT, UINT], ["add", 4, 5, "sumFraction", (2, trim)])
+    product(["got", digit, "sumWhole", UINT[:-1], UINT], ["add", (4, inc), 5, "sumFraction", 2])
+    product(["got", PTR, "moreSum", digit], ["new", "longFraction", 4, 2, "got"])
+    r(["got", PTR, "tidySum"], ["trimFraction", 2])
+
+    # Multiply an integer by a fractional operand with up to three
+    # decimal places. Compute both partial products as integers, using
+    # the existing wide ALU on overflow. Splitting the absolute fractional
+    # product avoids floor division rounding a negative carry down.
     for state in ("decimalOp", "decimalLeftOp"):
         for fraction, factor, finish in (
             (UINT[1:1000], UINT, "fixedPositive"),
@@ -943,6 +988,16 @@ def numbers(m, take, register, look, promote):
             ["decimalLeftOp", "decimalValue", fraction, SIGNED, divisor, "divide"],
             ["scaleFixed", (3, absolute), (4, absolute), "fixedDividend", (5, absolute), finish],
         )
+    # For zero denominators the sign of a nonzero leading digit is
+    # enough. Reuse normal division to propagate infinity or NaN.
+    r(["decimalLeftOp", "decimalValue", nonzero, SIGNED, ZERO, "divide"], ["divide", ZERO, 3])
+    for tag, factor in [("decimalValue", None), ("negativeZero", inverse)]:
+        r(["decimalDivisor", tag, ZERO, ZERO, PTR], ["read", 5, "divideSign", tag])
+        for frac, pos in [(ZERO, 4), (nonzero, 3)]:
+            r(
+                ["divideSign", "decimalValue", frac, SIGNED, tag],
+                ["divide", ZERO, pos if factor is None else (pos, factor)],
+            )
     r(["divide", PTR, PTR], ["read", 2, "decimalDivisor", 3])
     product(
         ["decimalDivisor", "decimalValue", ZERO, nonzero, PTR],
@@ -1001,7 +1056,110 @@ def numbers(m, take, register, look, promote):
         ["got", ZERO, "fixedRemainder", parts, parts],
         ["floorDiv", 5, 4, "fixedParts", ZERO, ZERO],
     )
-    r(["got", [*UINT[1:], *PTR], "fixedRemainder"], ["unsupported.fractionPrecision"])
+    # Compare a ratio with a decimal whose least-significant group
+    # follows the thousandths. Convert the ratio using the same signed
+    # division path, then compare the group chains by value.
+    product(
+        ["fractionOther", "ratio", SIGNED, UINT[1:], SIGNED, PTR, "compare"],
+        ["ratioRight", "longFraction", 5, 6, 3, 4],
+    )
+    for n, finish in ((UINT, "fixedPositive"), (negative, "negateProduct")):
+        product(
+            ["ratioRight", "longFraction", SIGNED, PTR, n, UINT[1:]],
+            ["mul", UINT[1000], (5, absolute), "fixedDividend", 6, finish, "matchTail", 3, 4],
+        )
+    product(
+        ["got", PTR, "matchTail", SIGNED, PTR],
+        ["new", "longFraction", 4, 5, "got", "matchOther", 2],
+    )
+    r(["got", PTR, "matchOther", PTR], ["compare", 2, 4])
+
+    # Carry a nonzero remainder into the next base-1000 group.
+    # Only emit exact terminating decimals. Reuse the representation
+    # of literals with more than three digits after the decimal point.
+    positive = [*UINT[1:], *PTR]
+    # When division in thousandths leaves a remainder, test the
+    # denominator after removing factors 2 and 5. A remaining factor
+    # not cancelled by that remainder requires a rational result.
+    recurring = {}
+    for denominator, d in enumerate(UINT[1:], 1):
+        i = denominator
+        for factor in (2, 5):
+            while i % factor == 0:
+                i //= factor
+        if i != 1:
+            recurring[d] = UINT[i]
+    product(
+        ["got", UINT[1:], "fixedRemainder", parts, list(recurring)],
+        ["mod", (5, recurring), 2, "repeatRemainder", 2, 4, 5],
+    )
+    r(["got", ZERO, "repeatRemainder", UINT, parts, UINT], ["digitsFrom", 4, 5, 6])
+    r(["got", positive, "fixedRemainder", parts, parts], ["digitsFrom", 2, 4, 5])
+    # The input numerator is scaled by 1000. Restore that factor on
+    # the denominator, then reduce both by their greatest common divisor.
+    # A comparison to a longer decimal cannot recursively re-enter this path.
+    r(
+        [
+            "got",
+            UINT[1:],
+            "repeatRemainder",
+            UINT,
+            parts,
+            UINT,
+            ["fixedPositive", "negateProduct"],
+            "matchTail",
+        ],
+        ["unsupported.fractionPrecision"],
+    )
+    product(
+        ["got", UINT[1:], "repeatRemainder", UINT, parts, UINT],
+        ["mul", UINT[1000], 6, "ratioScale", 5],
+    )
+    product(
+        ["got", parts, "ratioScale", parts],
+        ["mod", 2, 4, "euclid", 2, 4, 2],
+    )
+    product(
+        ["got", positive, "euclid", parts],
+        ["mod", 2, 4, "euclid", 2],
+    )
+    product(["got", ZERO, "euclid", parts, parts, parts], ["floorDiv", 4, 5, "reduceDen", 4, 6])
+    product(["got", UINT, "reduceDen", parts, parts], ["floorDiv", 4, 5, "reduceNum", 2])
+    product(["got", UINT[1:], "reduceNum", UINT], ["new", "ratio", 4, 2, "got"])
+    for state in ("reduceDen", "reduceNum"):
+        r(["got", PTR, state], ["unsupported.fractionPrecision"])
+    product(
+        ["digitsFrom", positive, parts, parts],
+        ["floorDiv", 4, 3, "fixedParts", ZERO, ZERO, "digitRemainder", 2, 4, UINT[5]],
+    )
+    product(
+        ["got", PTR, "digitRemainder", parts, parts, UINT[1:6]],
+        ["mul", UINT[1000], 4, "digitDividend", 5, 2, 6],
+    )
+    product(
+        ["got", parts, "digitDividend", parts],
+        ["mod", 4, 2, "digitDivisor", 2, 4],
+    )
+    product(
+        ["got", ZERO, "digitDivisor", parts, parts, PTR, UINT[1:6]],
+        ["floorDiv", 5, 4, "appendFraction", 6],
+    )
+    product(
+        ["got", positive, "digitDivisor", parts, parts, PTR, UINT[1:6]],
+        [
+            "floorDiv",
+            5,
+            4,
+            "appendFraction",
+            6,
+            "digitRemainder",
+            2,
+            5,
+            (7, dict(zip(UINT[1:6], UINT[:5]))),
+        ],
+    )
+    r(["got", UINT[:1000], "appendFraction", PTR], ["new", "longFraction", 2, 4, "got"])
+    r(["got", PTR, "digitRemainder", parts, parts, ZERO], ["unsupported.fractionPrecision"])
 
     # Fractions carry their own sign. When an integer crosses zero
     # borrow a unit to keep both limbs of a decimal pointing the same way.
@@ -1148,7 +1306,10 @@ def numbers(m, take, register, look, promote):
                         "minus" if i else "positive",
                     ],
                 )
-        r([op, ZERO, SIGNED], ["runtime.error.zero"])
+        # Raise through ordinary call unwinding. Floating /0 already
+        # produced infinity or NaN above and must not enter this handler.
+        if op != "divide":
+            r([op, ZERO, SIGNED], ["raise", "zeroModError" if op == "mod" else "zeroDivideError"])
     r(["quotient", UINT[1], UINT, ZERO], ["divided", ZERO, UINT[1], 3])
     r(
         ["quotient", UINT, UINT, UINT],

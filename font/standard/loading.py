@@ -540,7 +540,8 @@ def loader(
         r(kw(k), ["src." + k, "chunkIn", 2])
     for k, v in SPELL.items():
         r(kw(k), ["src." + v, "chunkIn", 2])
-    for k in ["then", "else", "elseif", "until", "goto"]:
+    r(kw("goto"), ["src.forwardGoto", "chunkIn", 2])
+    for k in ["then", "else", "elseif", "until"]:
         r(kw(k), ["unsupportedBlock", 2])
     separators = [x for x in [*B[9:14], *B[32:127], "close"] if x not in word]
     stash, resume = register("resumeByte", separators)
@@ -770,13 +771,20 @@ def loader(
     )
     advance = proj([(["H", pending], [(1, count)])])
     for err, prefix in [
+        ("syntax.error.invisible", "invisiblePrefix"),
+        ("syntax.error.jumpScope", "scopePrefix"),
         ("syntax.error.const", "constPrefix"),
         ("syntax.error.attribute", "attrPrefix"),
     ]:
         r(
-            [err, list(KEY_STRINGS.values()), "checkLoaded", "compileFrame", ENV],
+            [err, [*KEY_STRINGS.values(), SINGLE[42]], "checkLoaded", "compileFrame", ENV],
             ["new", "pair", 2, prefix, "constMessage"],
         )
+    r(
+        ["syntax.error.duplicate", list(KEY_STRINGS.values()), "checkLoaded", "compileFrame", ENV],
+        ["new", "pair", 2, "labelPrefix", "finishDiagnostic"],
+    )
+    r(["finishDiagnostic", PTR], ["new", "pair", "labelSuffix", 2, "errorLocation"])
     r(["constMessage", PTR], ["new", "pair", SINGLE[39], 2, "errorLocation"])
     from lex import TOKENS
 

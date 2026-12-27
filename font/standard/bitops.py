@@ -8,7 +8,7 @@ from arithmetic import VALUES
 from lex import INTEGERS as U
 from lex import SIGNED, TOKENS
 from machine import rename
-from runtime import DATA, PTR
+from runtime import DATA, PTR, SPECIAL
 from words32 import D, Z
 
 
@@ -121,15 +121,24 @@ def bitops(m, register, promote):
     marks = list(rhs.values())
     drop = m.a.change({x: [] for x in marks})
     clear = m.projection([(["H", *[marks] * 11], [(i, drop) for i in range(11, 0, -1)])])
-    r(
-        ["wordKind", "decimalValue", SIGNED, numbers, "lhsBits", ops],
-        ["raise", "integerFormat"],
-        before=[clear],
-    )
-    r(
-        ["wordKind", "decimalValue", SIGNED, numbers, "rhsBits", numbers, ops],
-        ["raise", "integerFormat"],
-    )
+    # A pointer can hold an out-of-range float, and infinities and
+    # NaN are immediate values. Reject both before combining any bits.
+    # An error in the left operand must drop the staged right operand.
+    shifts = ["shr", "shl"]
+    for op in [*ops, *shifts]:
+        r([op, SPECIAL, [*numbers, *SPECIAL]], ["raise", "integerFormat"])
+        r([op, numbers, SPECIAL], ["raise", "integerFormat"])
+    for kind, error in [
+        ("decimalValue", "integerFormat"),
+        ("floatPower", "integerFormat"),
+        ("table", "tableBitwise"),
+    ]:
+        r(["wordKind", kind, DATA, DATA, "lhsBits", ops], ["raise", error], before=[clear])
+        r(["wordKind", kind, DATA, DATA, "rhsBits", numbers, ops], ["raise", error])
+        if kind != "decimalValue":
+            r(["wordKind", kind, DATA, DATA, "invertBits"], ["raise", error])
+            r(["wordKind", kind, DATA, DATA, "shiftBits", U, shifts], ["raise", error])
+            r(["wideShift", kind, DATA, DATA, shifts, numbers], ["raise", error])
     for op in ops:
         for a, b in [(PTR, numbers), (SIGNED, PTR)]:
             r([op, a, b], ["expandBits", 2, "rhsBits", 3, op])
@@ -149,8 +158,6 @@ def bitops(m, register, promote):
     dec = rename(U[1:], U[:-1])
     # All integers which require a wide record have magnitude >= 64.
     # A shift by that magnitude always empties a 64-bit word.
-    shifts = ["shr", "shl"]
-
     r(
         ["wideShift", "decimalValue", [x for x in SIGNED if x != Z], numbers, shifts, numbers],
         ["raise", "integerFormat"],

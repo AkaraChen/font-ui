@@ -623,6 +623,7 @@ def runtime(m):
         "keyLiteral",
         "clickValue",
         "bothFactors",
+        "divideSign",
         "decimalDivisor",
         "bothFixed",
         "floorBoth",
@@ -669,6 +670,10 @@ def runtime(m):
         "writeHead",
         "sizeOf",
         "numericType",
+        "readPlus",
+        "readMinus",
+        "tailPlus",
+        "tailMinus",
         "addRight",
         "bothFloats",
         "addLeft",
@@ -763,7 +768,14 @@ def runtime(m):
                     [
                         q
                         for q in reads
-                        if q not in ("negNumber", "hexValue", "unaryReceiver", "decimalOp")
+                        if q
+                        not in (
+                            "negNumber",
+                            "hexValue",
+                            "unaryReceiver",
+                            "decimalOp",
+                            "decimalDivisor",
+                        )
                     ],
                     "negativeZero",
                 ],
@@ -1084,6 +1096,7 @@ def runtime(m):
         "badClosing",
         "closeFailure",
         "constMessage",
+        "finishDiagnostic",
         "undeclaredName",
         "errorLocation",
         "lineLeader",

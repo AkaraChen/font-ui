@@ -9880,6 +9880,359 @@ def cases_by_name():
     check("scaled-binary-18", "assert(math.pi*100>314 and math.pi*100<315)", 1, fuel=8192)
     check("scaled-binary-19", "assert(math.max(10,math.pi*100)==math.pi*100)", 1, fuel=8192)
     check("scaled-binary-20", "assert(math.pi*100==math.pi*100)", 1, fuel=8192)
+    # Loaded label names.
+    check(
+        "loaded-label-names-1",
+        'local f,e=load("::l1:: ::l1::") assert(not f and string.find(e,"label \'l1\'"))',
+        1,
+    )
+    check(
+        "loaded-label-names-2",
+        'local f,e=load("::l1:: do ::l1:: end") assert(not f and string.find(e,"label \'l1\'"))',
+        1,
+    )
+    check(
+        "loaded-label-names-3",
+        'local f,e=load("::two:: do ::three:: ::two:: end") assert(not f and string.find(e,"label \'two\'"))',
+        1,
+        fuel=8192,
+    )
+    check(
+        "loaded-label-names-4",
+        'local f,e=load("::cat:: do ::dog:: end ::cat::") assert(not f and string.find(e,"label \'cat\'"))',
+        1,
+        fuel=8192,
+    )
+    check(
+        "loaded-label-names-5",
+        'local f,e=load("::red:: ::blue:: ::red::") assert(not f and string.find(e,"label \'red\'"))',
+        1,
+        fuel=8192,
+    )
+    check(
+        "loaded-label-names-6",
+        'local f,e=load("::fox::\\n::fox::") assert(not f and string.find(e,"label \'fox\'") and string.find(e,":2:"))',
+        1,
+    )
+    check(
+        "loaded-label-names-7",
+        'local f,e=load("::print::\\n::print::") assert(not f and string.find(e,"label \'print\'"))',
+        1,
+    )
+    check(
+        "loaded-label-names-8",
+        'local f,e=load("::x:: ::x::") assert(not f and string.find(e,"label \'y\'"))',
+        0,
+        status=FAILED,
+        fuel=8192,
+    )
+    check(
+        "loaded-label-names-9",
+        'local f,e=load("::bar:: ::baz:: ::baz::") assert(not f and string.find(e,"label \'bar\'"))',
+        0,
+        status=FAILED,
+        fuel=8192,
+    )
+    # Loaded forward jumps.
+    check(
+        "loaded-forward-jumps-1",
+        "local f=assert(load(\"goto here error('no') ::here:: return 11\")) assert(f()==11)",
+        2,
+    )
+    check(
+        "loaded-forward-jumps-2",
+        "local f=assert(load(\"goto here ::other:: error('no') ::here:: return 11\")) assert(f()==11)",
+        2,
+        fuel=8192,
+    )
+    check(
+        "loaded-forward-jumps-3",
+        'local f=assert(load("local x=1 do local y=5; x=y; goto done end ::done:: return x")) assert(f()==5)',
+        2,
+        fuel=8192,
+    )
+    check(
+        "loaded-forward-jumps-4",
+        'local f,e=load("goto nowhere; return 3") assert(not f and e:find("label \'nowhere\'"))',
+        1,
+        fuel=8192,
+    )
+    check(
+        "loaded-forward-jumps-5",
+        'local f,e=load("goto left; do ::left:: end") assert(not f and e:find("label \'left\'"))',
+        1,
+        fuel=8192,
+    )
+    check(
+        "loaded-forward-jumps-6",
+        'local f,e=load("do ::left:: end goto left") assert(not f and e:find("label \'left\'"))',
+        1,
+        fuel=8192,
+    )
+    check(
+        "loaded-forward-jumps-7",
+        'local f,e=load("goto here local x ::here:: print(1)") assert(not f and e:find("scope of \'x\'"))',
+        1,
+        fuel=8192,
+    )
+    check(
+        "loaded-forward-jumps-8",
+        'local f,e=load("goto go global * ::go:: print(1)") assert(not f and e:find("scope of \'*\'"))',
+        1,
+        fuel=8192,
+    )
+    check(
+        "loaded-forward-jumps-9",
+        'local f,e=load("goto go local a ::go:: ::more:: print(1)") assert(not f and e:find("scope of \'a\'"))',
+        1,
+        fuel=8192,
+    )
+    check(
+        "loaded-forward-jumps-10",
+        'local f=assert(load("goto done local x=9 ::done:: ::another::")) f() assert(true)',
+        2,
+        fuel=8192,
+    )
+    check(
+        "loaded-forward-jumps-11",
+        'local f,e=load("goto x\\nlocal x=1\\n::x:: return 2") assert(not f and e:find("scope of \'x\'"))',
+        1,
+    )
+    check(
+        "loaded-forward-jumps-12",
+        'local f=assert(load("goto print error() ::print:: return 21")) assert(f()==21)',
+        2,
+    )
+    check(
+        "loaded-forward-jumps-13",
+        'local f,e=load("goto a do ::a:: end");local g=assert(load("goto a ::a:: return 12"));assert(not f and g()==12)',
+        2,
+    )
+    check(
+        "loaded-forward-jumps-14",
+        'local f,e=load("if true then goto stop end error() ::stop:: return 3") assert(f and f()==3)',
+        1,
+    )
+    check(
+        "loaded-forward-jumps-15",
+        'local f,e=load("goto z function f() ::z:: end") assert(not f and e:find("label \'z\'"))',
+        1,
+        fuel=8192,
+    )
+    check(
+        "loaded-forward-jumps-16",
+        'local f,e=load("goto x local a ::x:: ::y::") assert(f and not e)',
+        1,
+    )
+    check(
+        "loaded-forward-jumps-17",
+        'local f,e=load("goto done; local a ::done::; return 3") assert(not f and e:find("scope of \'a\'"))',
+        1,
+        fuel=8192,
+    )
+    check("loaded-forward-jumps-18", 'local f,e=load("goto 3") assert(not f and e)', 1)
+    check(
+        "loaded-forward-jumps-19",
+        'local f,e=load("goto go if true then 3=5 end ::go::") assert(not f and e)',
+        1,
+    )
+    check(
+        "loaded-forward-jumps-20",
+        'local f,e=load("goto missing; ::other::") assert(not f and e:find("label \'other\'"))',
+        0,
+        status=FAILED,
+        fuel=8192,
+    )
+    check(
+        "loaded-forward-jumps-21",
+        'local f,e=load("goto a local yes ::a:: return 3") assert(not f and e:find("scope of \'no\'"))',
+        0,
+        status=FAILED,
+        fuel=8192,
+    )
+    check(
+        "loaded-forward-jumps-22",
+        'local f=assert(load("goto finish error() ::finish:: return 21")) assert(f()==34)',
+        1,
+        status=FAILED,
+    )
+    # Division remainders.
+    check("division-remainders-1", "assert(.0625 == 1/16)", 1, fuel=8192)
+    check("division-remainders-2", "assert(.125/2 == 1/16)", 1, fuel=8192)
+    check("division-remainders-3", "assert(.125/2 == .0625)", 1, fuel=8192)
+    check("division-remainders-4", "assert(2.5/3 == 5/6)", 1, fuel=8192)
+    check("division-remainders-5", "assert(3.75/1.5==2.5)", 1, fuel=8192)
+    check("division-remainders-6", "assert(.75/1.5==.5)", 1, fuel=8192)
+    check("division-remainders-7", "assert(.5/-.25==-2)", 1, fuel=8192)
+    check("division-remainders-8", "assert(0.0/0.125==0)", 1)
+    check("division-remainders-9", "assert(4/.75==16/3)", 1, fuel=8192)
+    check("division-remainders-10", "assert(3.15/2.5==1.26)", 1, fuel=8192)
+    check("division-remainders-11", "assert(2.5/3==2.5/3)", 1, fuel=16384)
+    check("division-remainders-12", "assert(99.125/53==793/424)", 1, fuel=8192)
+    check("division-remainders-13", "assert(.0625+.0625==.125)", 1)
+    check("division-remainders-14", "assert(.05/2==.025)", 1)
+    check("division-remainders-15", "assert(7.5/3.75==2)", 1, fuel=8192)
+    check("division-remainders-16", "assert(1/0.0==math.huge)", 1)
+    check("division-remainders-17", "assert(1.0/0.0==math.huge)", 1)
+    check("division-remainders-18", "assert(-1.0/-0.0==math.huge)", 1)
+    check("division-remainders-19", "assert(1.5/0==math.huge)", 1)
+    check("division-remainders-20", "assert(-.125/2~=-1/16)", 0, status=FAILED, fuel=8192)
+    check("division-remainders-21", "assert(1/.125~=8)", 0, status=FAILED, fuel=8192)
+    # Operator exceptions.
+    check(
+        "operator-exceptions-1",
+        'local ok,e=pcall(function() return 7//0 end) assert(not ok and e:find("divide by zero"))',
+        1,
+    )
+    check(
+        "operator-exceptions-2",
+        'local ok,e=pcall(function() return -3%0 end) assert(not ok and e:find("n%%0"))',
+        1,
+        fuel=8192,
+    )
+    check(
+        "operator-exceptions-3",
+        'local ok,e=pcall(function() return 1+2//0 end) assert(not ok and e:find("divide by zero"))',
+        1,
+    )
+    check(
+        "operator-exceptions-4",
+        'local ok,e=pcall(function() return 1+(2%0) end) assert(not ok and e:find("n%%0"))',
+        1,
+        fuel=8192,
+    )
+    check(
+        "operator-exceptions-5",
+        'local ok,e=pcall(function() return 1<<(3//0) end) assert(not ok and e:find("divide by zero"))',
+        1,
+    )
+    check(
+        "operator-exceptions-6",
+        'local ok,e=pcall(function() return ({}+1) end) assert(not ok and e:find("arithmetic"))',
+        1,
+    )
+    check(
+        "operator-exceptions-7",
+        'local ok,e=pcall(function() return ({}|3) end) assert(not ok and e:find("bitwise") and (29&7)==5)',
+        1,
+    )
+    check(
+        "operator-exceptions-8",
+        'local ok,e=pcall(function() return 3&{} end) assert(not ok and e:find("bitwise") and (2|9)==11)',
+        1,
+    )
+    check(
+        "operator-exceptions-9",
+        'local ok,e=pcall(function() return (2.0^63|5) end) assert(not ok and e:find("no integer") and (29&7)==5)',
+        1,
+    )
+    check(
+        "operator-exceptions-10",
+        'local ok,e=pcall(function() return 5|2.0^63 end) assert(not ok and e:find("no integer") and (2|9)==11)',
+        1,
+    )
+    check(
+        "operator-exceptions-11",
+        'local ok,e=pcall(function() return math.huge>>1 end) assert(not ok and e:find("no integer"))',
+        1,
+        fuel=8192,
+    )
+    check(
+        "operator-exceptions-12",
+        'local ok,e=pcall(function() return 1<<math.huge end) assert(not ok and e:find("no integer"))',
+        1,
+        fuel=8192,
+    )
+    check(
+        "operator-exceptions-13",
+        'local ok,e=pcall(function() return 0/0&1 end) assert(not ok and e:find("no integer"))',
+        1,
+    )
+    check(
+        "operator-exceptions-14",
+        'local ok,e=pcall(function() return 3>( {} ) end) assert(not ok and e:find("attempt to compare"))',
+        1,
+    )
+    check(
+        "operator-exceptions-15",
+        'local ok,e=pcall(function() return #123 end) assert(not ok and e:find("length of a number"))',
+        1,
+    )
+    check(
+        "operator-exceptions-16",
+        'local ok,e=pcall(function() return #print end) assert(not ok and e:find("length of a function"))',
+        1,
+    )
+    check(
+        "operator-exceptions-17",
+        'local ok,e=pcall(function() local a=123 return a(2) end) assert(not ok and e:find("number"))',
+        1,
+    )
+    check(
+        "operator-exceptions-18",
+        "local t=setmetatable({},{__add=function(t,v) return v+4 end}) assert(t+7==11)",
+        1,
+    )
+    check(
+        "operator-exceptions-19",
+        "local t=setmetatable({},{__band=function(t,v) return v+4 end}) assert(t&7==11)",
+        1,
+    )
+    check(
+        "operator-exceptions-20",
+        "local t=setmetatable({},{__lt=function(t,v) return v>2 end}) assert(t<4)",
+        1,
+    )
+    check("operator-exceptions-21", "assert(3.0//0==math.huge and 1//0.0==math.huge)", 1)
+    check(
+        "operator-exceptions-22",
+        "local ok,e=pcall(function() return 4//0 end) assert(ok)",
+        0,
+        status=FAILED,
+    )
+    check(
+        "operator-exceptions-23",
+        'local ok,e=pcall(function() return math.huge|1 end) assert(not ok and e:find("divide by zero"))',
+        0,
+        status=FAILED,
+    )
+    check(
+        "operator-exceptions-24",
+        'local ok,e=pcall(function() return {}+4 end) assert(not ok and e:find("bitwise"))',
+        0,
+        status=FAILED,
+    )
+    # Fraction carries.
+    check("fraction-carries-2", "assert(.015625+.484375==.5)", 1)
+    check("fraction-carries-3", "assert(.00390625+.00390625==.0078125)", 1)
+    check("fraction-carries-4", "assert(.9999847412109375+.0000152587890625==1.0)", 1)
+    check("fraction-carries-6", "assert(.126953125+.873046875==1)", 1)
+    check("fraction-carries-7", "assert(-.0625+(-.0625)==-.125)", 1)
+    check(
+        "fraction-carries-8", "assert(-1.9999847412109375+(-.0000152587890625)==-2.0)", 1, fuel=8192
+    )
+    check("fraction-carries-9", "assert(-.015625+(-.484375)==-.5)", 1)
+    check("fraction-carries-10", "assert(math.type(.015625+.984375)=='float')", 1)
+    check("fraction-carries-11", "assert(.0625+.0625==.126)", 0, status=FAILED)
+    check("fraction-carries-12", "assert(.001953125+.001953125==.00390624)", 0, status=FAILED)
+    check("fraction-carries-14", "assert(1/32==.03125)", 1, fuel=8192)
+    check("fraction-carries-15", "assert(1.0/128.0==.0078125)", 1, fuel=8192)
+    check("fraction-carries-16", "assert(-.0625==-1/16)", 1, fuel=8192)
+    check("fraction-carries-17", "assert(1.0/64<.02)", 1)
+    check("fraction-carries-18", "assert(1.0/64>.01)", 1)
+    check("fraction-carries-19", "assert(2.5/6==5/12)", 1, fuel=8192)
+    check("fraction-carries-20", "assert(1.875/11==15/88)", 1, fuel=8192)
+    check("fraction-carries-21", "assert(-1.875/11==-15/88)", 1, fuel=8192)
+    check("fraction-carries-22", "assert(-1.875/-11==15/88)", 1, fuel=8192)
+    check("fraction-carries-23", "assert(1.0/-0.0==-math.huge)", 1)
+    check("fraction-carries-24", "assert(1.0/-0.0==math.huge)", 0, status=FAILED)
+    check("fraction-carries-30", "assert(.0000152587890625+.0000152587890625==.000030517578125)", 1)
+    check("fraction-carries-31", "assert(1/128==.0078125)", 1, fuel=8192)
+    check("fraction-carries-32", "assert(1.0/128.0==1/128)", 1)
+    check("fraction-carries-33", "assert(.125/(-2)==-.0625)", 1, fuel=8192)
+    check("fraction-carries-34", "assert(-.125/2==-.0625)", 1, fuel=8192)
+    check("fraction-carries-35", "assert(.125/(-2)==.0625)", 0, status=FAILED, fuel=8192)
+
     # The unmodified cases are deliberately independent of the file driver.
     for category, file, first, last, passed, branches in [
         *(("language", "strings", n, n, 1, []) for n in range(21, 38)),
