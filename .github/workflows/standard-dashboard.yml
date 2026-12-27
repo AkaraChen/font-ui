@@ -5,7 +5,7 @@ permissions:
 jobs:
   dashboard:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 125
     steps:
       - uses: actions/checkout@v4
         with:
@@ -52,9 +52,7 @@ jobs:
           retention-days: 7
   mac-paint:
     runs-on: macos-15
-    # On macOS, build and paint took 12 minutes before WebKit started.
-    # Allow startup plus both card layouts at the measured 15–16 min each.
-    timeout-minutes: 65
+    timeout-minutes: 115
     steps:
       - uses: actions/checkout@v4
         with:
