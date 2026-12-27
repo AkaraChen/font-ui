@@ -138,6 +138,7 @@ ERRORS = {
     **DIAGNOSTICS,
     "subInvalid": "invalid use of '%' in replacement string",
     "subTableError": "invalid replacement value (a table)",
+    "tableOverflow": "table overflow",
     "charRangeError": "value out of range",
     "repSizeError": "resulting string too large",
     "rxBracketError": "malformed pattern (missing ']')",

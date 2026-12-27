@@ -125,6 +125,374 @@ def matrix(workers=1):
         assert name not in cases, name
         cases[name] = partial(run_case, name, *args, **kwargs)
 
+    # Expected counts are fixed by the assertions in each Lua program.
+    # A negative count here requires the first assertion to fail.
+    # generic-loop
+    for i, (src, expected, fuel) in enumerate(
+        [
+            (
+                "local n=0 for k,v,w in pairs({a=3,b=5}) do n=n+v assert(w==nil) end assert(n==8)",
+                3,
+                0,
+            ),
+            (
+                "local n=0 for i,v,a,b,c in ipairs{5,6} do n=n+v assert(a==nil and b==nil and c==nil) end assert(n==11)",
+                3,
+                0,
+            ),
+            (
+                "local t={3,4} local n=0 for k,v,z in next,t do assert(z==nil) n=n+v end assert(n==7)",
+                3,
+                0,
+            ),
+            (
+                "local function expl()return function(_,i) if i<2 then return i+1, 4,5,6,7,8 end end,nil,0 end local n=0 for k,a,b,c,d,e in expl() do assert(a==4 and b==5 and c==6 and d==7 and e==8) n=n+k end assert(n==3)",
+                3,
+                8192,
+            ),
+            (
+                "local function expl()return function(_,i) if i<2 then return i+1, nil,5,false,7 end end,nil,0 end local n=0 for k,a,b,c,d,e in expl() do assert(a==nil and b==5 and c==false and d==7 and e==nil) n=n+k end assert(n==3)",
+                3,
+                8192,
+            ),
+            (
+                "local function expl()return function(_,i) if i<2 then return i+1,4,5,6,7,8 end end,nil,0 end local n=0 for k,a,b in expl() do assert(a==4 and b==5) n=n+k end assert(n==3)",
+                3,
+                0,
+            ),
+            ("local n=0 for x,y,z in ipairs({1,2}) do n=n+y break end assert(n==1)", 1, 0),
+            (
+                "local x,y,z=4,5,6 for x,y,z in ipairs({1,2}) do assert(x==y and z==nil) end assert(x==4 and y==5 and z==6)",
+                3,
+                0,
+            ),
+            (
+                'local function f() for x,y,z in pairs({x=2}) do return x,y,z end end local x,y,z=f() assert(x=="x" and y==2 and z==nil)',
+                1,
+                0,
+            ),
+            (
+                "local t={} for x,y,z in ipairs{5,9} do t[x]=function()return y end end assert(t[1]()==5 and t[2]()==9)",
+                1,
+                0,
+            ),
+            (
+                "local n=0 for x,y,z in ipairs({1,2}) do for a,b,c in ipairs({2,3}) do n=n+x*b end end assert(n==15)",
+                1,
+                8192,
+            ),
+            ("local n=0 for x,y,z in ipairs({}) do n=n+1 end assert(n==0)", 1, 0),
+            (
+                "local function f() return function(s,i) if i < 1 then return i+1,7,6 end end,{},0 end for i,x,y in f() do assert(x==6 and y==7) end",
+                -1,
+                0,
+            ),
+            (
+                "local function f() return function(s,i) if i < 1 then return i+1,7,6 end end,{},0 end for i,x,y in f() do assert(x==7 and y==6) end",
+                1,
+                0,
+            ),
+            ("local n=0 for i,x,y in ipairs({1,2}) do n=n+1 end assert(n==0)", -1, 0),
+            (
+                'local k=0 for a,b,c in string.gmatch("12.34.56","(%d+)%.(%d+)%.(%d+)") do assert(a=="12" and b=="34" and c=="56") k=k+1 end assert(k==1)',
+                2,
+                8192,
+            ),
+        ],
+        1,
+    ):
+        check(
+            f"generic-loop-{i}",
+            src,
+            max(expected, 0),
+            status=FAILED if expected < 0 else RETURNED,
+            fuel=fuel,
+        )
+
+    # iterator-state
+    for i, (src, expected, fuel) in enumerate(
+        [
+            (
+                'local n=0 local function f(...) assert(select("#",...)==2) n=n+1 if n<3 then return n,n+1,n+2 end end for a,b,c in f do assert(a==n and c-b==1) end assert(n==3)',
+                6,
+                8192,
+            ),
+            (
+                "local k=0 local function f(s,i)assert(s==nil and i==(k>0 and k or nil)) k=k+1 if k<2 then return k,7 end end for x,y in f do assert(x==1 and y==7) end assert(k==2)",
+                4,
+                0,
+            ),
+            (
+                "local function f(s,v) if v<2 then return v+1,s[v+1],6 end end local n=0 for x,y,z in f,{12,20},0 do n=n+y assert(z==6) end assert(n==32)",
+                3,
+                0,
+            ),
+            (
+                "local function f(s,v) if v==nil then return s,2,3 end end local n=0 for x,y,z in f,12 do n=n+1 assert(x==12 and y==2 and z==3) end assert(n==1)",
+                2,
+                0,
+            ),
+            (
+                "local v=0 local t=setmetatable({},{__close=function()v=v+1 end}) local function f(s,i) if i<2 then return i+1,2,3 end end for x,y,z in f,nil,0,t do assert(y==2 and z==3) end assert(v==1)",
+                3,
+                0,
+            ),
+            (
+                "local v=0 local t=setmetatable({},{__close=function()v=v+1 end}) local function f(s,i) return i+1,2,3 end for x,y,z in f,nil,0,t do break end assert(v==1)",
+                1,
+                0,
+            ),
+            (
+                "local function f(s,v)if not v then return 1,2,3,4,5,6,7,8,9,10 end end for a,b,c,d,e,g,h,i,j,k,l in f do assert(a==1 and k==10 and l==nil) end",
+                1,
+                8192,
+            ),
+            (
+                "local function f(s,v)if not v then return 1,2,3,4,5,6,7,8,9 end end for a,b in f do assert(a==1 and b==2) end",
+                1,
+                0,
+            ),
+            (
+                'local function f() error("broken") end local ok,e=pcall(function()for a,b,c in f do end end) assert(not ok and e=="broken")',
+                1,
+                0,
+            ),
+            (
+                'local function g() error("oops") end local ok,e=pcall(function()for a,b,c in g() do end end) assert(not ok and e=="oops")',
+                1,
+                0,
+            ),
+            (
+                'local ok=pcall(function()for k,v,u in utf8.codes("a\\xff") do end end) assert(not ok)',
+                1,
+                0,
+            ),
+            (
+                'local t=setmetatable({},{__index=function()error("bad")end}) local ok,e=pcall(function() for k,v,u in ipairs(t) do end end) assert(not ok and e=="bad")',
+                1,
+                0,
+            ),
+            (
+                'local t=setmetatable({},{__pairs=function()error("bad")end}) local ok,e=pcall(function() for k,v,u in pairs(t) do end end) assert(not ok and e=="bad")',
+                1,
+                0,
+            ),
+            (
+                'local n=0 for i,c,z in utf8.codes("AB") do assert(z==nil and i+64==c) n=n+1 end assert(n==2)',
+                3,
+                0,
+            ),
+            (
+                "local function f(s,i) if i==nil then return false,1,2 elseif i==false then return 0,3,4 end end local n=0 for k,u,v in f do n=n+v end assert(n==6)",
+                1,
+                0,
+            ),
+            (
+                "local function f(s,i) if i==nil then return 5,6,7 end end for a,b,c in f do assert(a==6) end",
+                -1,
+                0,
+            ),
+            (
+                "local function f(s,i) if i==nil then return 5,6,7 end end for a,b,c in f do assert(c==8) end",
+                -1,
+                0,
+            ),
+            (
+                "local function g(s,i) if i==nil then return 1,2 end end local count=0 for a,b,c in g do local x=c or a+b assert(x==3) count=count+1 end assert(count==1)",
+                2,
+                0,
+            ),
+            (
+                "local function g(s,i) if i==nil then return 1,2 end end local n=0 for a,b,c in g,nil,nil,false do n=n+a+b end assert(n==3)",
+                1,
+                0,
+            ),
+            (
+                "local function g(s,i) if i==nil then return 1,2 end end local n=0 for a in g do n=n+a end assert(n==1)",
+                1,
+                0,
+            ),
+        ],
+        1,
+    ):
+        check(
+            f"iterator-state-{i}",
+            src,
+            max(expected, 0),
+            status=FAILED if expected < 0 else RETURNED,
+            fuel=fuel,
+        )
+
+    # array-hint
+    for i, (src, expected, fuel) in enumerate(
+        [
+            ('local t=table.create(5) assert(type(t)=="table" and next(t)==nil and #t==0)', 1, 0),
+            (
+                "local f=table.create local a,b=f(0,3),f(0,0) a[1]=7 assert(b[1]==nil and #b==0 and a~=b)",
+                1,
+                0,
+            ),
+            (
+                'local f=require("table").create local t=f(128,0) for i=1,10 do t[i]=i end assert(#t==10)',
+                1,
+                8192,
+            ),
+            ("local t=table.create(3.0,nil) assert(#t==0)", 1, 0),
+            ('local t=table.create("3","4",false) assert(type(t)=="table")', 1, 0),
+            ("local t=table.create(4096,4096) t[2]=true assert(t[2])", 1, 0),
+            ("local t=table.create(0,0) assert(#t==0 and rawget(t,1)==nil)", 1, 0),
+            ("assert(not pcall(table.create,-1))", 1, 0),
+            ("assert(not pcall(table.create,0,-1))", 1, 0),
+            ("assert(not pcall(table.create))", 1, 0),
+            ("assert(not pcall(table.create,nil))", 1, 0),
+            ("assert(not pcall(table.create,true))", 1, 0),
+            ("assert(not pcall(table.create,3,{}))", 1, 0),
+            ("assert(not pcall(table.create,2.1))", 1, 0),
+            ("assert(not pcall(table.create,0,1.9))", 1, 0),
+            ("assert(not pcall(table.create,0x80000000))", 1, 0),
+            ("assert(not pcall(table.create,12,0x80000000))", 1, 0),
+            ("assert(not pcall(table.create,math.maxinteger))", 1, 8192),
+            ("assert(not pcall(table.create,math.mininteger))", 1, 8192),
+            ('assert(not pcall(table.create,0,"8a"))', 1, 0),
+            (
+                'assert(table.create ~= coroutine.create and type(coroutine.create(function()end))=="thread")',
+                1,
+                0,
+            ),
+            (
+                "local f=table.create table.create=function(a,b)return a+b end assert(table.create(3,4)==7 and #f(1)==0)",
+                1,
+                0,
+            ),
+            ("assert(#table.create(3)==3)", -1, 0),
+            ("local t=table.create(2) t[1]=4 assert(t[1]==1)", -1, 0),
+            (
+                'local a,e=pcall(table.create, 0,-8) assert(not a and string.find(e,"out of range"))',
+                1,
+                0,
+            ),
+            (
+                "local a=table.create(0) a.x=12 a[1]=3 local n=0 for k,v in pairs(a) do n=n+v end assert(n==15)",
+                1,
+                0,
+            ),
+            ("local t=table.create(10,10) assert(table.pack(table.create(4)).n==1)", 1, 0),
+        ],
+        1,
+    ):
+        check(
+            f"array-hint-{i}",
+            src,
+            max(expected, 0),
+            status=FAILED if expected < 0 else RETURNED,
+            fuel=fuel,
+        )
+
+    # bounds-conversion
+    for i, (src, expected, fuel) in enumerate(
+        [
+            (
+                "assert(math.tointeger(nil)==nil and math.tointeger(false)==nil and math.tointeger(true)==nil)",
+                1,
+                0,
+            ),
+            ("assert(not pcall(math.tointeger))", 1, 0),
+            ("assert(math.tointeger(5,6,7)==5 and math.tointeger(nil,6)==nil)", 1, 0),
+            ("assert(math.tointeger(print)==nil and math.tointeger(function()end)==nil)", 1, 0),
+            ("assert(math.tointeger(coroutine.create(function()end))==nil)", 1, 0),
+            (
+                'local f=table.create assert(f~=coroutine.create and type(f)=="function" and type(f(5))=="table")',
+                1,
+                0,
+            ),
+            (
+                'local ok,e=pcall(table.create,0,0x7fffffff) assert(not ok and string.find(e,"table overflow"))',
+                1,
+                0,
+            ),
+            (
+                'local ok,e=pcall(table.create,0,0x40000001) assert(not ok and string.find(e,"table overflow"))',
+                1,
+                0,
+            ),
+            (
+                'local ok,e=pcall(table.create,0,0x80000000) assert(not ok and string.find(e,"out of range"))',
+                1,
+                0,
+            ),
+            (
+                'local ok,e=pcall(table.create,-1) assert(not ok and string.find(e,"out of range"))',
+                1,
+                0,
+            ),
+            (
+                'local ok,e=pcall(table.create,0,-1) assert(not ok and string.find(e,"out of range"))',
+                1,
+                0,
+            ),
+            (
+                'local ok,e=pcall(table.create,0x80000000,12) assert(not ok and string.find(e,"out of range"))',
+                1,
+                0,
+            ),
+            ('local t=table.create("64",0.0) assert(#t==0)', 1, 0),
+            ("assert(math.tointeger(true)==1)", -1, 0),
+            ("assert(pcall(table.create,0,0x40000001))", -1, 0),
+            ('assert(tonumber("1"..string.rep("0",24).."3e+") == nil)', 1, 8192),
+            ('assert(tonumber("1"..string.rep("0",24).."3.1..") == nil)', 1, 8192),
+            ('assert(tonumber("1"..string.rep("0",24).."3e1.") == nil)', 1, 8192),
+            ('assert(tonumber("1"..string.rep("0",24).."9 9") == nil)', 1, 8192),
+            ('assert(tonumber("1"..string.rep("0",24).."!" )==nil)', 1, 8192),
+        ],
+        1,
+    ):
+        check(
+            f"bounds-conversion-{i}",
+            src,
+            max(expected, 0),
+            status=FAILED if expected < 0 else RETURNED,
+            fuel=fuel,
+        )
+
+    # round-trip-limit
+    for i, (src, expected, fuel) in enumerate(
+        [
+            ("assert(9223372036854775808 > math.maxinteger)", 1, 8192),
+            ("assert(-9223372036854775808 == math.mininteger)", 1, 8192),
+            ('assert(math.type(-9223372036854775808)=="float")', 1, 8192),
+            ('assert(math.type(tonumber("-9223372036854775808"))=="integer")', 1, 0),
+            ('assert(math.type(9223372036854775807)=="integer")', 1, 8192),
+            ("assert(9223372036854775808 == 2.0^63)", 1, 8192),
+            ("assert(9223372036854775809 == 2.0^63)", 1, 8192),
+            ("assert(9223372036854776832 == 2.0^63)", 1, 8192),
+            ("assert(9223372036854775808.0 == 2.0^63)", 1, 8192),
+            ("assert(-9223372036854775808.0 == math.mininteger)", 1, 8192),
+            ('assert(tonumber("1"..string.rep("0",24).."3")==1e25)', 1, 8192),
+            ('assert(tonumber(" -1"..string.rep("0",24).."3 ")==-1e25)', 1, 8192),
+            ('assert(tonumber("9"..string.rep("0",27).."999")==9e30)', 1, 8192),
+            ('assert(tonumber("3"..string.rep("0",27).."001")==3e30)', 1, 8192),
+            ('assert(tonumber("1"..string.rep("0",24).."3")==1e24)', -1, 8192),
+            ('assert(math.type(-9223372036854775808)=="integer")', -1, 8192),
+            ("assert(9223372036854775808==math.maxinteger)", -1, 8192),
+            ('assert(tonumber("8"..string.rep("0",23).."23")==8e25)', 1, 8192),
+            ('assert(tonumber("5"..string.rep("0",30).."883")==5e33)', 1, 8192),
+            ('assert(tonumber("144"..string.rep("0",23).."8")==144e24)', 1, 8192),
+            ('assert(tonumber("999"..string.rep("0",30).."1")==999e31)', 1, 8192),
+            ('assert(tonumber("128"..string.rep("0",30).."3")==128e31)', 1, 8192),
+            ('assert(tonumber("7"..string.rep("0",28).."70")==7e30)', 1, 8192),
+            ('assert(tonumber("1"..string.rep("0",24).."3!") == nil)', 1, 8192),
+            ('assert(tonumber("1"..string.rep("0",24).."4e") == nil)', 1, 8192),
+        ],
+        1,
+    ):
+        check(
+            f"round-trip-limit-{i}",
+            src,
+            max(expected, 0),
+            status=FAILED if expected < 0 else RETURNED,
+            fuel=fuel,
+        )
+
     check(
         "byte-slice-round-9",
         'local s="alwhsdozk" assert(string.char(string.byte(s,1,-1))==s)',

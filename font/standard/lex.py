@@ -63,6 +63,7 @@ BUILTINS = [
     "tonumber",
     "collectgarbage",
     "assert",
+    "table.create",
     "table.sort",
     "table.insert",
     "table.remove",

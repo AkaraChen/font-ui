@@ -252,7 +252,7 @@ def forward_jumps(m, look, take, remove, jump, env, getenv):
         ("again", [WHILE]),
         ("retry", [REPEAT]),
         ("advance", [BOUNDS, BOUNDS, BOUNDS, NAMES, FOR]),
-        ("stepIndex", [VAL, PTR, NAMES, NAMES, FOR, ["ipairs", "pairs", "gmatchLoop"]]),
+        ("stepIndex", [VAL, PTR, [*NAMES, *PTR], NAMES, FOR, ["ipairs", "pairs", "gmatchLoop"]]),
     ]:
         r(["leaveBack", ENV, ENV, name, *tail], [(3, env), "stmt"])
         r(["jumpResume", JUMPS, name, *tail], ["searchJump", 2, "takeJump"])

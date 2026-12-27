@@ -7,7 +7,7 @@ implementation. Never infer expected Lua behaviour by evaluating the source.
 import argparse
 import json
 from collections import Counter
-from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures import ProcessPoolExecutor, as_completed
 
 import uharfbuzz as hb
 from standard_chunks import FILES, REJECTED, RETURNED, VALID, excerpt
@@ -22,12 +22,13 @@ from standard import FONT, ROOT, dump, sha, shape, wire
 # Remove an item from this set as soon as the real assertions succeed.
 OPEN_RANGES = [
     (
-        "language",
-        "nextvar",
-        870,
-        886,
-        12,
-        "generic loop unpacks results, supplies nil and calls without extra arguments",
+        "library",
+        "sort",
+        16,
+        42,
+        28,
+        "capacity allocation and memory counters",
+        [(10, 13), (16, 42)],
     ),
     ("library", "db", 705, 711, 7, "traceback messages, stack levels and non-string values"),
     ("library", "db", 713, 716, 1, "native protected caller name in a traceback"),
@@ -148,6 +149,32 @@ SYNTAX_RANGES = [
 ]
 
 RANGES = [
+    (
+        "language",
+        "nextvar",
+        870,
+        886,
+        12,
+        "generic loop unpacks results, supplies nil and calls without extra arguments",
+    ),
+    (
+        "library",
+        "sort",
+        23,
+        28,
+        21,
+        "fresh sequence capacity has no initial elements and supports append",
+        [(17, 17), (20, 20), (23, 28)],
+    ),
+    (
+        "library",
+        "sort",
+        39,
+        41,
+        3,
+        "C int range and power of two hash overflow",
+        [(10, 13), (38, 41)],
+    ),
     ("language", "nextvar", 96, 102, 3, "ipairs visits the sequence and skips named keys"),
     ("language", "nextvar", 105, 112, 5, "false values do not stop ipairs", [(96, 96), (105, 112)]),
     ("library", "nextvar", 115, 115, 1, "ipairs returns a shared iterator function"),
@@ -2457,17 +2484,53 @@ def observe(workers=1):
     # early but emit records in the same order as the sequential run.
     names = [row["name"] for row in rows] + [case[0] for case in pending]
     assert len(set(names)) == len(names)
+    # Keep a partial ledger during a long scan. A single high-budget
+    # input must not hide completed independent cases if CI is interrupted.
+    # An outstanding item has no verdict, including while it is running.
+    order = {name: i for i, name in enumerate(names)}
+    awaiting = {
+        name: {"origin": origin, "topic": topic, "source_sha256": sha(src), "assertions": count}
+        for name, origin, src, count, topic in pending
+    }
+    digest = sha(FONT)
+
+    def checkpoint():
+        partial = {
+            "font_sha256": digest,
+            "harfbuzz": hb.version_string(),
+            "suite_complete": False,
+            "planned": len(names),
+            "awaiting": awaiting,
+            "records": sorted(rows, key=lambda row: order[row["name"]]),
+        }
+        tmp = ROOT / "coverage-progress.tmp"
+        tmp.write_text(json.dumps(partial, ensure_ascii=False))
+        tmp.replace(ROOT / "coverage-progress.json")
+        print(
+            f"Official cases recorded {len(rows)}/{len(names)}, awaiting {len(awaiting)}",
+            flush=True,
+        )
+
+    def collect(result):
+        record(*result)
+        del awaiting[result[0]]
+        if not awaiting or len(awaiting) % 64 == 0:
+            checkpoint()
+
+    checkpoint()
     if workers == 1:
         for case in pending:
-            record(*run_probe(case))
+            collect(run_probe(case))
     else:
         with ProcessPoolExecutor(workers) as pool:
-            jobs = {
-                case[0]: pool.submit(run_probe, case)
+            jobs = [
+                pool.submit(run_probe, case)
                 for case in sorted(pending, key=lambda case: -(case[3] or 0))
-            }
-            for name in names[len(rows) :]:
-                record(*jobs[name].result())
+            ]
+            for job in as_completed(jobs):
+                collect(job.result())
+    rows.sort(key=lambda row: order[row["name"]])
+    assert [row["name"] for row in rows] == names and not awaiting
     totals = {}
     for category in ("syntax-accept", "syntax-reject", "language", "library"):
         c = Counter(row["verdicts"][category] for row in rows if category in row["verdicts"])

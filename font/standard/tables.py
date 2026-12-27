@@ -484,6 +484,31 @@ def shift_sequence(m, register, promote):
     from lex import SPELL
 
     move = reorder(m, *register("target", DATA), promote)
+    # Size hints have no effect on length. Storage in our table chain
+    # is allocated on demand. Check both arguments as signed C ints
+    # before creating the shared, initially empty header.
+    from words32 import D, Z
+
+    create = "table.create"
+    r(["call", COUNT[0], create], ["raise", "integerFormat"])
+    r(["call", COUNT[1], VAL, create], ["sizeHints", 3, Z])
+    for n, c in enumerate(COUNT[2:], 2):
+        move(["call", c, *[VAL] * n, create], ["sizeHints", n + 2, n + 1])
+    r(["sizeHints", VAL, "nil"], ["sizeHints", 2, Z])
+    r(["sizeHints", VAL, VAL], ["call", COUNT[1], 2, "math.tointeger", "createArray", 3])
+    # The array limit is INT_MAX. The hash part is rounded up to
+    # a power of two, so the largest legal hash hint is 2**30.
+    r(["bits", *[Z] * 5, D[1], *[Z] * 5, "createHash"], ["got", Z, "createHash"])
+    r(["bits", *[D] * 5, D[1], *[Z] * 5, "createHash"], ["raise", "tableOverflow"])
+    for tag, tail in [("createArray", [VAL]), ("createHash", [])]:
+        r(["got", "nil", tag, *tail], ["raise", "integerFormat"])
+        r(["got", PTR, tag], ["expandBits", 2, tag])
+        r(["bits", *[D] * 5, D[:2], *[Z] * 5, tag], ["got", Z, tag])
+        r(["bits", *[D] * 11, tag, *tail], ["raise", "charRangeError"])
+        r(["got", [v for v in SIGNED if v not in INT], tag, *tail], ["raise", "charRangeError"])
+    r(["got", INT, "createArray", VAL], ["call", COUNT[1], 4, "math.tointeger", "createHash"])
+    r(["got", INT, "createHash"], ["new", "table", "nil", Z, "got"])
+
     for n, c in enumerate(COUNT):
         if n not in (2, 3):
             r(["call", c, *([VAL] * n), "table.insert"], ["raise", "wrongInsert"])

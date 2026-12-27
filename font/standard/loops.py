@@ -3,7 +3,7 @@ binding chain, so a captured counter survives the back edge."""
 
 from lex import BODY, FOR, INTEGERS, LOOP, NEXT, SIGNED, WHILE
 from machine import rename, reorder
-from runtime import COUNT, ENV, FALSY, NAMES, PTR, SPECIAL, TRUTHY, VAL
+from runtime import COUNT, DATA, ENV, FALSY, NAMES, PTR, RESULTS, SPECIAL, TRUTHY, VAL
 
 BOUNDS = [*SIGNED, *PTR, *SPECIAL]
 
@@ -146,6 +146,17 @@ def loops(m, look, take, jump, remove, env, getenv, register, promote):
     look(["rangeKind", "comma"], ["valueName"], [take])
     look(["rangeKind", "in"], ["iterator", "iterationValue"], [take])
     look(["valueName", NAMES], ["loopIn", 2], [take])
+    transfer = reorder(m, *register("target", DATA), promote)
+    # For three or more targets keep the suffix as a private list of
+    # names, in declaration order. The first target is the control
+    # variable, independent of any assignment to the remaining locals.
+    destinations = [*NAMES, *PTR]
+    look(["loopIn", "comma"], ["nextLoopName"], [take])
+    look(["nextLoopName", NAMES], ["manyNames", 2], [take])
+    look(["manyNames", "comma"], ["nextLoopName"], [take])
+    r(["manyNames", "in", NAMES], ["new", 3, "nil", "nil", "got", "chainNames"], [take])
+    transfer(["got", PTR, "chainNames", NAMES, NAMES], ["new", 4, 2, "nil", "got", "chainNames", 5])
+    look(["got", PTR, "chainNames", NAMES, FOR], ["iterator", 2, 4, 5])
     look(["loopIn", "in"], ["iterator"], [take])
     modes = ["ipairs", "pairs"]
     r(["iterator", NAMES], ["readBinding", 2, "loopFunction"], [take])
@@ -184,15 +195,13 @@ def loops(m, look, take, jump, remove, env, getenv, register, promote):
     # and a fourth, to-be-closed, result. Keep the cleanup frame below
     # the loop so normal termination, break, return and errors share it.
     from lex import SPELL, TOKENS
-    from runtime import DATA, RESULTS
 
-    transfer = reorder(m, *register("target", DATA), promote)
     for n, c in enumerate(RESULTS[2:], 2):
         frame = [*[VAL] * (n - 1), PTR, "iterValue"]
         look(["received", c, *frame], ["iteratorTuple", c, *range(3, n + 3), "iterValue"])
         r(["iteratorTuple", BODY, c, *frame], ["expandIterator", c, *range(4, n + 4)], [take])
         transfer(
-            ["expandIterator", c, *[VAL] * (n - 1), PTR, NAMES, NAMES, FOR],
+            ["expandIterator", c, *[VAL] * (n - 1), PTR, destinations, NAMES, FOR],
             [
                 "startIterator",
                 n if n >= 3 else "nil",
@@ -206,7 +215,7 @@ def loops(m, look, take, jump, remove, env, getenv, register, promote):
                 n - 1 if n >= 4 else "nil",
             ],
         )
-    frame = [VAL, VAL, PTR, NAMES, NAMES, FOR, "iterState", VAL, VAL]
+    frame = [VAL, VAL, PTR, destinations, NAMES, FOR, "iterState", VAL, VAL]
     r(["startIterator", *frame[:-1], FALSY], ["invokeIterator", *range(2, 10)])
     r(
         ["startIterator", *frame],
@@ -225,24 +234,120 @@ def loops(m, look, take, jump, remove, env, getenv, register, promote):
     for n, c in enumerate(RESULTS):
         r(["exitList", c, *[VAL] * n, "iterState", VAL], ["exitList", c, *range(3, n + 3)])
     r(
-        ["raise", VAL, "stepIndex", VAL, PTR, NAMES, NAMES, FOR, ["gmatchLoop", "pairs", "ipairs"]],
+        [
+            "raise",
+            VAL,
+            "stepIndex",
+            VAL,
+            PTR,
+            destinations,
+            NAMES,
+            FOR,
+            ["gmatchLoop", "pairs", "ipairs"],
+        ],
         ["raise", 2],
     )
     r(
-        ["continueIterator", VAL, PTR, NAMES, NAMES, FOR, "iterState", VAL],
+        ["continueIterator", VAL, PTR, destinations, NAMES, FOR, "iterState", VAL],
         ["invokeIterator", 2, "?", 3, 4, 5, 6, "iterState", 8, (8, save_value)],
         after=get_value,
     )
-    r(["post", BODY, PTR, "iterValue"], ["call", COUNT[0], 3, "yieldFn", 3], [take])
+    # A bare Lua iterator still gets exactly two arguments, initially
+    # nil. Gmatch and codes have internal cursors and no Lua parameters.
+    r(["post", BODY, PTR, "iterValue"], ["read", 3, "iteratorKind", 3], [take])
+    r(["iteratorKind", "closure", ENV, DATA, PTR], ["expandIterator", RESULTS[3], "nil", "nil", 5])
+    r(["iteratorKind", DATA, DATA, DATA, PTR], ["call", COUNT[0], 5, "yieldFn", 5])
+    # Explicit state, control and close expressions share the factory
+    # result path. Preserve the order and nil slots in the tuple.
+    r(["post", "comma", PTR, "iterValue"], ["expr", "loopState", 3], [take])
+    for n, stage in enumerate(["loopState", "loopControl", "loopClose"], 2):
+        frame = [*[VAL] * (n - 2), PTR]
+        r(
+            ["post", BODY, VAL, stage, *frame],
+            ["expandIterator", RESULTS[n], 3, *range(5, n + 4)],
+            [take],
+        )
+        if n < 4:
+            r(
+                ["post", "comma", VAL, stage, *frame],
+                ["expr", ("loopControl" if n == 2 else "loopClose"), 3, *range(5, n + 4)],
+                [take],
+            )
+        r(["raise", VAL, stage, *frame, destinations, NAMES, FOR], ["raise", 2])
+    r(["raise", VAL, "yieldItem", INTEGERS, PTR, destinations, NAMES, FOR], ["raise", 2])
+    r(["raise", VAL, "yieldPair", PTR, destinations, NAMES, FOR], ["raise", 2])
+    # A long return is a private sparse snapshot. Consume only the
+    # declared targets, independent of the number of excess results.
+    r(["spread", [*SIGNED, *PTR], PTR, "yieldFn"], ["indexed", INTEGERS[1], 3, "iteratorHead", 3])
+    r(["got", "nil", "iteratorHead", PTR, PTR], ["got", "nil", "yieldItem", INTEGERS[0], 5])
+    transfer(
+        ["got", VAL, "iteratorHead", PTR, PTR, NAMES, NAMES, FOR],
+        ["indexed", INTEGERS[2], 4, "iteratorSecond", 2, "yieldFn", 5, 6, 7, 8],
+    )
+    r(["got", VAL, "iteratorSecond", VAL], ["received", COUNT[2], 2, 4])
+    transfer(
+        ["got", VAL, "iteratorHead", PTR, PTR, PTR, NAMES, FOR],
+        [
+            "multiItem",
+            2,
+            7,
+            6,
+            "listTargets",
+            4,
+            INTEGERS[2],
+            "stepIndex",
+            2,
+            5,
+            6,
+            7,
+            8,
+            "gmatchLoop",
+        ],
+    )
+    transfer(
+        ["loopTarget", NAMES, ENV, "nil", ENV, "listTargets", PTR, INTEGERS[:-1]],
+        [
+            "indexed",
+            8,
+            7,
+            "iteratorField",
+            2,
+            3,
+            5,
+            "listTargets",
+            7,
+            (8, rename(INTEGERS[:-1], INTEGERS[1:])),
+        ],
+    )
+    r(["got", VAL, "iteratorField"], ["bindTarget", 2])
+    r(["loadTarget", "nil", ENV, "listTargets", PTR, INTEGERS], ["stmt", "block", 3])
     r(["got", VAL, "yieldFn"], ["received", COUNT[1], 2, "yieldFn"])
     r(["received", COUNT[0], "yieldFn", PTR], ["got", "nil", "yieldItem", INTEGERS[0], 4])
-    for n in range(1, len(COUNT)):
+    for n in range(1, len(RESULTS)):
         r(
-            ["received", COUNT[n], *[VAL] * (n - 1), "nil", "yieldFn", PTR],
+            ["received", RESULTS[n], *[VAL] * (n - 1), "nil", "yieldFn", PTR],
             ["got", "nil", "yieldItem", INTEGERS[0], n + 4],
         )
+        transfer(
+            ["received", RESULTS[n], *([VAL] * n), "yieldFn", PTR, PTR, NAMES, FOR],
+            [
+                "multiItem",
+                n + 2,
+                n + 6,
+                n + 5,
+                *range(n + 1, 2, -1),
+                "multiEnd",
+                "stepIndex",
+                n + 2,
+                n + 4,
+                n + 5,
+                n + 6,
+                n + 7,
+                "gmatchLoop",
+            ],
+        )
         r(
-            ["received", COUNT[n], *([VAL] * n), "yieldFn", PTR, NAMES, NAMES, FOR],
+            ["received", RESULTS[n], *([VAL] * n), "yieldFn", PTR, NAMES, NAMES, FOR],
             [
                 "pairEnter",
                 "?",
@@ -277,11 +382,11 @@ def loops(m, look, take, jump, remove, env, getenv, register, promote):
     )
     r(["got", PTR, "nextMeta"], ["indexed", SPELL["__close"], 2, "nextCloser"])
     r(
-        ["got", "nil", ["nextMeta", "nextCloser"], VAL, VAL, PTR, NAMES, NAMES, FOR],
+        ["got", "nil", ["nextMeta", "nextCloser"], VAL, VAL, PTR, destinations, NAMES, FOR],
         ["raise", "missingClose"],
     )
     transfer(
-        ["got", VAL, "nextCloser", VAL, VAL, PTR, NAMES, NAMES, FOR],
+        ["got", VAL, "nextCloser", VAL, VAL, PTR, destinations, NAMES, FOR],
         ["fetchNext", 5, 6, 7, 8, 9, "iterState", "nil", "toClose", 4],
     )
     r(["post", BODY, PTR, "iteratorSource", "pairs"], ["fetchNext", "nil", 3], [take])
@@ -296,6 +401,52 @@ def loops(m, look, take, jump, remove, env, getenv, register, promote):
         ["received", COUNT[1], "nil", "yieldPair", PTR],
         ["got", "nil", "yieldItem", INTEGERS[0], 5],
     )
+    # Stage values in source order. The end marker pads missing
+    # values with nil. Discard excess values after the last target.
+    # For both paths slot 4 is the control key, and the final data
+    # slot before the iterator marker holds the value.
+    for prefix, kind in [
+        (["received", COUNT[2], VAL, VAL, "yieldPair"], "pairs"),
+        (["got", [v for v in VAL if v != "nil"], "yieldItem", INTEGERS], "ipairs"),
+    ]:
+        j = len(prefix) + 1
+        transfer(
+            [*prefix, PTR, PTR, NAMES, FOR],
+            [
+                "multiItem",
+                4,
+                j + 2,
+                j + 1,
+                j - 3,
+                "multiEnd",
+                "stepIndex",
+                4,
+                j,
+                j + 1,
+                j + 2,
+                j + 3,
+                kind,
+            ],
+        )
+    r(["multiItem"], ["multiOuter", "?"], after=getenv)
+    r(
+        ["multiOuter", ENV, VAL, NAMES, PTR],
+        ["binding", 2, (2, save_outer), 3, 4, "loadTarget", 5, "?"],
+        after=get_outer,
+    )
+    r(["loadTarget", PTR], ["read", 2, "loopTarget"])
+    r(
+        ["loopTarget", NAMES, ENV, "nil", ENV, "multiEnd"],
+        ["bindTarget", "nil", 2, 3, 5, "multiEnd"],
+    )
+    transfer(["loopTarget", NAMES, ENV, "nil", ENV, VAL], ["bindTarget", 6, 2, 3, 5])
+    r(
+        ["bindTarget", VAL, NAMES, ENV, ENV],
+        ["binding", "?", 2, 3, "loadTarget", 4, 5],
+        after=getenv,
+    )
+    r(["loadTarget", "nil", ENV, VAL], ["loadTarget", "nil", 3])
+    r(["loadTarget", "nil", ENV, "multiEnd"], ["stmt", "block", 3])
     r(
         ["received", COUNT[2], VAL, VAL, "yieldPair", PTR, NAMES, NAMES, FOR],
         ["pairEnter", "?", 3, 4, 6, 7, 8, 9, "pairs"],
@@ -369,7 +520,7 @@ def loops(m, look, take, jump, remove, env, getenv, register, promote):
                 "stepIndex",
                 VAL,
                 PTR,
-                NAMES,
+                destinations,
                 NAMES,
                 f,
                 "gmatchLoop",
@@ -387,7 +538,7 @@ def loops(m, look, take, jump, remove, env, getenv, register, promote):
                 "stepIndex",
                 VAL,
                 PTR,
-                NAMES,
+                destinations,
                 NAMES,
                 f,
                 "gmatchLoop",
@@ -397,7 +548,7 @@ def loops(m, look, take, jump, remove, env, getenv, register, promote):
         )
         for mode, pattern in [
             ("bounded", ["false", "bounded", BOUNDS, BOUNDS, BOUNDS, NAMES]),
-            ("yieldItem", ["nil", "yieldItem", INTEGERS, PTR, NAMES, NAMES]),
+            ("yieldItem", ["nil", "yieldItem", INTEGERS, PTR, destinations, NAMES]),
         ]:
             r(["got", *pattern, f], ["stmt"], after=[remove, finish[i]])
         r(
@@ -425,7 +576,7 @@ def loops(m, look, take, jump, remove, env, getenv, register, promote):
                 "stepIndex",
                 INTEGERS[:-1],
                 PTR,
-                NAMES,
+                destinations,
                 NAMES,
                 f,
                 "ipairs",
@@ -442,7 +593,7 @@ def loops(m, look, take, jump, remove, env, getenv, register, promote):
                 "stepIndex",
                 VAL,
                 PTR,
-                NAMES,
+                destinations,
                 NAMES,
                 f,
                 "pairs",
@@ -452,14 +603,14 @@ def loops(m, look, take, jump, remove, env, getenv, register, promote):
         )
     r(["resetLoop", ENV, ENV], [(3, env)])
     from lex import REPEAT, UNTIL
-    from runtime import OP, RESULTS
+    from runtime import OP
 
     r(["returnTo", [*NEXT, *UNTIL, "endDo"], VAL, "block", ENV], ["unwind", 3])
     for name, tail in [
         ("retry", [REPEAT]),
         ("again", [WHILE]),
         ("advance", [BOUNDS, BOUNDS, BOUNDS, NAMES, FOR]),
-        ("stepIndex", [VAL, PTR, NAMES, NAMES, FOR, modes]),
+        ("stepIndex", [VAL, PTR, destinations, NAMES, FOR, modes]),
     ]:
         r(["unwind", VAL, name, *tail], ["unwind", 2])
         for i, count in enumerate(RESULTS):
@@ -471,7 +622,7 @@ def loops(m, look, take, jump, remove, env, getenv, register, promote):
             if loop in WHILE
             else [
                 ("advance", [BOUNDS, BOUNDS, BOUNDS, NAMES]),
-                ("stepIndex", [VAL, PTR, NAMES, NAMES]),
+                ("stepIndex", [VAL, PTR, destinations, NAMES]),
             ]
         ):
             r(

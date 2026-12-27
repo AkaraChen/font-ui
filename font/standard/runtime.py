@@ -535,6 +535,8 @@ def runtime(m):
 
     # Reading an address passes the three fields to the continuation.
     reads = [
+        "loopTarget",
+        "iteratorKind",
         "keyStore",
         "roundedCoefficient",
         "trailingGroup",

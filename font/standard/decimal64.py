@@ -89,7 +89,7 @@ def decimal64(m, register, promote, take):
     # Past the signed boundary the numeral is a float. Use the same
     # most-significant-first division as decimalOut. Count trailing
     # zeroes until there are three significant digits, then keep the
-    # remaining rotations in the exponent. Never discard a nonzero digit.
+    # remaining rotations in the exponent. Check nonzero suffixes separately.
     from arithmetic import VALUES
     from lex import SIGNED
 
@@ -112,7 +112,16 @@ def decimal64(m, register, promote, take):
         ["reduceTen", *["?"] * 11, (4, increment)],
         after=read * 11,
     )
-    # Only zeros may follow a complete significand. The source lexer
+    # Multiplying a valid signed magnitude by ten can set bit 66.
+    # Preserve it in the first division's carry instead of dropping
+    # the high limb. A nonzero remainder still requires rounding.
+    r(["mulTen", U[1], "decimalStep"], ["overflowDigits", *["?"] * 11], after=read * 11)
+    r(
+        ["overflowDigits", *full],
+        ["divTen", U[1], *slots, "countTen", U[2], *[(j, bus) for j in digits]],
+        after=reverse,
+    )
+    # After the first three digits, count the zeroes. The source lexer
     # delivers groups through decimalEnd and the text reader through
     # decimalText. Keep the two cursor types separate.
     r(["largeTen", U, U[:-1], Z], ["largeTen", 2, (3, increment)])
@@ -123,7 +132,7 @@ def decimal64(m, register, promote, take):
     )
     r(["largeTen", U, U, "decimalEnd"], ["new", "scientific", "?", 2, (3, bus), "got"], after=fetch)
     # A source fraction of all zeros leaves the existing float intact.
-    r(["trailingGroup", "scientific", SIGNED, SIGNED, PTR], ["got", 5])
+    r(["trailingGroup", ["scientific", "floatPower"], SIGNED, SIGNED, PTR], ["got", 5])
     chars = BYTES[48:58]
     whitespace = [BYTES[ord(c)] for c in " \n\t\v\r\f"]
     end = [*whitespace, "close"]
@@ -131,6 +140,32 @@ def decimal64(m, register, promote, take):
     _, pull = register("text", [*BYTES, "close"])
     r(["largeTen", U, U, "decimalText"], ["largeText", "?", 2, 3], after=pull)
     r(["largeText", chars[0], U, U[:-1]], ["largeText", "?", 3, (4, increment)], after=pull)
+    # N = m * 10**(E-2), 100 <= m < 1000. At E >= 23 an increment
+    # below 1000 cannot change the rounded float unless N lies exactly
+    # on a rounding midpoint: both N and the midpoint are multiples of
+    # 2**21. A binary64 midpoint has exactly 54 significant bits in
+    # its odd part. Accept only odd parts strictly larger than that:
+    # additional digits can only increase the bit length. Confirm the
+    # entire suffix before accepting. At E >= 26 even 5**24 suffices.
+    spans = [
+        (
+            [U[i] for i in range(100, 1000) if ((i // (i & -i)) * 5 ** (e - 2)).bit_length() > 54],
+            [U[e - 1]],
+        )
+        for e in (23, 24, 25)
+    ]
+    for coeff, exps in [*spans, (U[100:1000], U[25:307])]:
+        r(["largeText", chars[1:], coeff, exps], ["lowSuffix1", "?", 3, (4, increment)], after=pull)
+    for i in range(1, 4):
+        tag = "lowSuffix" + str(i)
+        r([tag, end, U, U], ["largeText", 2, 3, 4])
+        if i < 3:
+            r(
+                [tag, chars, U, U[:307]],
+                ["lowSuffix" + str(i + 1), "?", 3, (4, increment)],
+                after=pull,
+            )
+        r([tag, BYTES, U, U, signs], ["tailInteger", 2])
     for sign, k in zip(signs, (1, -1)):
         r(
             ["largeText", end, U, U, sign],
@@ -148,6 +183,28 @@ def decimal64(m, register, promote, take):
         )
     # Additional significant digits need rounding. Leave a precision
     # stop instead of returning nil for a potentially valid decimal.
-    r(["largeText", [*chars, BYTES[46], BYTES[69], BYTES[101]], U, U, signs], ["decimalPrecision"])
-    r(["largeText", BYTES, U, U, signs], ["badNumeric", 2])
+    # An unrepresentable numeral may still have an invalid suffix.
+    # Reject malformed exponents and garbage bytes even in this path.
+    r(["largeText", BYTES, U, U, signs], ["tailInteger", 2])
+    for scan in ("tailInteger", "tailFraction", "tailDigits", "tailSpaces"):
+        if scan != "tailSpaces":
+            r([scan, chars], [scan, "?"], after=pull)
+        r([scan, whitespace], ["tailSpaces", "?"], after=pull)
+        r([scan, "close"], ["decimalPrecision"])
+    r(["tailInteger", BYTES[46]], ["tailFraction", "?"], after=pull)
+    for scan in ("tailInteger", "tailFraction"):
+        r([scan, [BYTES[69], BYTES[101]]], ["tailPower", "?"], after=pull)
+    r(["tailPower", [BYTES[43], BYTES[45]]], ["tailSigned", "?"], after=pull)
+    for scan in ("tailPower", "tailSigned"):
+        r([scan, chars], ["tailDigits", "?"], after=pull)
+    for scan in (
+        "tailInteger",
+        "tailFraction",
+        "tailPower",
+        "tailSigned",
+        "tailDigits",
+        "tailSpaces",
+    ):
+        r([scan, [*BYTES, "close"]], ["badNumeric", 2])
+
     r(["numberEnd", BYTES, "new", "scientific", U, SIGNED, "got"], ["badNumeric", 2])

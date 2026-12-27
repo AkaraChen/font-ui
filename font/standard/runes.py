@@ -314,8 +314,8 @@ def codes(m, register, promote, look, take):
         ["replace", 6, 7, 8, 4, "received", c[2], 3, 4],
     )
     r(["raise", VAL, "iterPair", PTR, S, aux], ["raise", 2])
-    r(["raise", VAL, "yieldFn", PTR, NAMES, NAMES, FOR], ["raise", 2])
-    r(["raise", VAL, "iterValue", NAMES, NAMES, FOR], ["raise", 2])
+    r(["raise", VAL, "yieldFn", PTR, [*NAMES, *PTR], NAMES, FOR], ["raise", 2])
+    r(["raise", VAL, "iterValue", [*NAMES, *PTR], NAMES, FOR], ["raise", 2])
     r(["call", c[1], S, aux], ["call", c[2], Z, 3, 4])
     r(["call", c[2], neg, S, aux], ["received", c[0]])
     move(["call", c[2], U, S, aux], ["startIterator", 4, 3, 5])

@@ -207,10 +207,18 @@ def conversions(m, register):
     r(["got", nums, "baseEnd", "positive"], ["got", 2])
     r(["got", nums, "baseEnd", "minus"], ["got", 2, "negText"])
     r(["call", COUNT[0], "tonumber"], ["raise", "nil"])
+    r(["call", COUNT[0], "math.tointeger"], ["raise", "missingValueError"])
+    for n, c in enumerate(COUNT[2:], 2):
+        r(["call", c, *[VAL] * n, "math.tointeger"], ["call", COUNT[1], n + 2, "math.tointeger"])
+    other = [v for v in VAL if v not in {*SIGNED, *PTR, *STRING, *SPECIAL}]
+    r(["call", COUNT[1], other, "math.tointeger"], ["got", "nil"])
     r(["call", COUNT[1], STRING, "math.tointeger"], ["numberText", 3, "toInteger"])
     r(["call", COUNT[1], PTR, "math.tointeger"], ["read", 3, "integerKind", 3])
     r(["integerKind", ropes, DATA, DATA, PTR], ["numberText", 5, "toInteger"])
-    r(["integerKind", "table", DATA, DATA, PTR], ["got", "nil"])
+    r(
+        ["integerKind", ["table", "closure", "thread", "wrappedThread"], DATA, DATA, PTR],
+        ["got", "nil"],
+    )
     r(["integerKind", DATA, DATA, DATA, PTR], ["mathDecimal", 2, 3, 4, "math.tointeger"])
     r(["got", "nil", "toInteger"], ["got", "nil"])
     r(["got", nums, "toInteger"], ["call", COUNT[1], 2, "math.tointeger"])
@@ -313,6 +321,13 @@ def conversions(m, register):
         ]
         down = [[D, D[64 - half // 128 :], *[D[-1]] * 8, D[leading - 1]]] if exponent > 63 else []
         for parts in up + down:
+            # At the end of the literal use the very same half-ULP
+            # intervals. A preceding unary sign still applies to
+            # the resulting float, unlike a sign inside tonumber.
+            r(
+                ["checkDecimal", *parts, "decimalEnd"],
+                ["new", "floatPower", U[exponent], U[1], "got"],
+            )
             r(
                 ["checkDecimal", *parts, "decimalText", signs],
                 ["roundedBoundary", "?", U[exponent], 14],
