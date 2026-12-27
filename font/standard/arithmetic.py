@@ -870,15 +870,48 @@ def numbers(m, take, register, look, promote):
     digit = UINT[:1000]
     carries = UINT[:2]
     trim = rename(negative[-1000:], digit)
+    # The low groups of two fractions need not have the same weight.
+    # Measure both, then append only the missing zero groups. No operand
+    # is mutated: aliases still point at the original final group.
     for sign, finish, digits in (
         ("Plus", "fixedPositive", digit),
         ("Minus", "negateProduct", [ZERO, *negative[-999:]]),
     ):
+        polarity = ZERO if sign == "Plus" else UINT[1]
         tail, side = "tail" + sign, "prefix" + sign
-        r(
+        # Optimistically add equal length chains in one pass. Keep the
+        # operands until the leading groups confirm their relative weight.
+        product(
             ["addRight", "longFraction", digits[1:], PTR, PTR],
-            ["read", "?", tail, 3, 4, ZERO, "tidySum", finish, (5, ptr)],
-            after=get_ptr,
+            ["read", 5, tail, 3, 4, ZERO, "trySum", 3, 4, 5, polarity],
+        )
+        r(["got", PTR, "trySum", SIGNED, PTR, PTR, polarity], ["trimFraction", 2, finish])
+        # The consumed groups cancel out of the depth difference. Count
+        # only the chain still pending when one operand reaches its head.
+        r(
+            [tail, "longFraction", digits, PTR, digits, SIGNED, carries],
+            ["read", 4, "fractionDepth", UINT[1], "rightLonger"],
+        )
+        r(
+            [tail, "decimalValue", digits, SIGNED, digits, PTR, carries],
+            ["read", 6, "fractionDepth", UINT[1], "leftLonger"],
+        )
+        r([tail, "ratio", SIGNED, UINT, digits, PTR, carries], ["resetSum"])
+        # Swapped operands can arrive after reducing the short right side.
+        product(
+            [
+                "addLeft",
+                "longFraction",
+                digits[1:],
+                PTR,
+                digits,
+                UINT if sign == "Plus" else [ZERO, *negative],
+            ],
+            ["new", "decimalValue", 5, 6, "got", "shortSide", 3, 4, polarity],
+        )
+        product(
+            ["got", PTR, "alignLeft", PTR, polarity],
+            ["read", 4, "read" + sign, 2, ZERO, "tidySum", finish],
         )
         for carry in (0, 1):
             digit_set = set(digits)
@@ -904,6 +937,99 @@ def numbers(m, take, register, look, promote):
             )
         for kind, prefix in [("longFraction", PTR), ("decimalValue", SIGNED)]:
             product(["read" + sign, kind, digits, prefix, PTR, carries], ["read", 5, tail, 3, 4, 6])
+        # If either operand is a ratio, reuse the division path to
+        # materialize a terminating expansion before aligning the pair.
+        numerators = UINT if sign == "Plus" else negative
+        product(
+            ["addLeft", "longFraction", digits[1:], PTR, "ratio", numerators, UINT[1:]],
+            [
+                "mul",
+                UINT[1000],
+                (6, absolute),
+                "fixedDividend",
+                7,
+                finish,
+                "shortSide",
+                3,
+                4,
+                polarity,
+            ],
+        )
+        r(
+            [
+                "fractionDepth",
+                "ratio",
+                numerators,
+                UINT[1:],
+                ZERO,
+                "otherDepth",
+                UINT,
+                PTR,
+                PTR,
+                polarity,
+            ],
+            [
+                "mul",
+                UINT[1000],
+                (3, absolute),
+                "fixedDividend",
+                4,
+                finish,
+                "alignRatio",
+                8,
+                polarity,
+            ],
+        )
+    r(["resetSum", "moreSum", digit], ["resetSum"])
+    r(
+        ["resetSum", "trySum", SIGNED, PTR, PTR, UINT[:2]],
+        ["new", "longFraction", 3, 4, "got", "countPair", 5, 6],
+    )
+    for direction, delta in (("leftLonger", 2), ("rightLonger", (2, inverse))):
+        # Each read of an operand prefix reverses their order. Undo
+        # that reversal once per discarded speculative sum, including
+        # the last one next to the leading decimal groups.
+        other = "rightLonger" if direction == "leftLonger" else "leftLonger"
+        r(["got", UINT[1:], direction, "moreSum", digit], ["got", 2, other])
+        product(
+            ["got", UINT[1:], direction, "trySum", SIGNED, PTR, PTR, UINT[:2]],
+            ["new", "longFraction", 5, 6, "got", "resumeAlign", delta, 7, 8],
+        )
+    product(["got", PTR, "resumeAlign", SIGNED, PTR, UINT[:2]], ["got", 4, "matchDepth", 2, 5, 6])
+    signs = UINT[:2]
+    product(["got", PTR, "alignRatio", PTR, signs], ["got", 4, "countPair", 2, 5])
+    product(
+        ["got", PTR, "shortSide", SIGNED, PTR, signs],
+        ["new", "longFraction", 4, 5, "got", "countPair", 2, 6],
+    )
+    r(
+        ["got", PTR, "countPair", PTR, signs],
+        ["read", 2, "fractionDepth", ZERO, "firstDepth", 2, 4, 5],
+    )
+    r(
+        ["fractionDepth", "longFraction", SIGNED, PTR, UINT[:-1]],
+        ["read", 4, "fractionDepth", (5, inc)],
+    )
+    r(["fractionDepth", "decimalValue", SIGNED, SIGNED, UINT], ["got", 5])
+    product(
+        ["got", UINT, "firstDepth", PTR, PTR, signs],
+        ["read", 5, "fractionDepth", ZERO, "otherDepth", 2, 4, 5, 6],
+    )
+    r(["got", UINT, "otherDepth", UINT, PTR, PTR, signs], ["sub", 2, 4, "matchDepth", 5, 6, 7])
+    r(["got", ZERO, "matchDepth", PTR, PTR, signs], ["got", 4, "alignLeft", 5, 6])
+    product(
+        ["got", UINT[1:], "matchDepth", PTR, PTR, signs],
+        ["new", "longFraction", ZERO, 5, "got", "padLeft", (2, dec), 4, 6],
+    )
+    product(
+        ["got", negative, "matchDepth", PTR, PTR, signs],
+        ["new", "longFraction", ZERO, 4, "got", "padRight", (2, inverse), 5, 6],
+    )
+    product(["got", PTR, "padLeft", UINT, PTR, signs], ["got", 4, "matchDepth", 5, 2, 6])
+    product(
+        ["got", PTR, "padRight", UINT[1:], PTR, signs],
+        ["got", (4, rename(UINT[1:], [ZERO, *negative[::-1][:-1]])), "matchDepth", 2, 5, 6],
+    )
     product(["got", list(trim), "sumWhole", UINT, UINT], ["add", 4, 5, "sumFraction", (2, trim)])
     product(["got", digit, "sumWhole", UINT[:-1], UINT], ["add", (4, inc), 5, "sumFraction", 2])
     product(["got", PTR, "moreSum", digit], ["new", "longFraction", 4, 2, "got"])
@@ -1097,7 +1223,7 @@ def numbers(m, take, register, look, promote):
     r(["got", positive, "fixedRemainder", parts, parts], ["digitsFrom", 2, 4, 5])
     # The input numerator is scaled by 1000. Restore that factor on
     # the denominator, then reduce both by their greatest common divisor.
-    # A comparison to a longer decimal cannot recursively re-enter this path.
+    # An alignment with a longer decimal cannot recursively re-enter this path.
     r(
         [
             "got",
@@ -1107,7 +1233,7 @@ def numbers(m, take, register, look, promote):
             parts,
             UINT,
             ["fixedPositive", "negateProduct"],
-            "matchTail",
+            ["matchTail", "shortSide", "alignRatio"],
         ],
         ["unsupported.fractionPrecision"],
     )

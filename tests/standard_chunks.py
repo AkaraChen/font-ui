@@ -10315,6 +10315,31 @@ def cases_by_name():
         status=FAILED,
     )
 
+    # Decimal alignment.
+    check("decimal-alignment-1", "assert(.0625+1/16==.125)", 1, fuel=8192)
+    check("decimal-alignment-2", "assert(1/16+.0625==.125)", 1, fuel=8192)
+    check("decimal-alignment-3", "assert(1/32+.0625==.09375)", 1, fuel=8192)
+    check("decimal-alignment-4", "assert(1/32+.0009765625==.0322265625)", 1, fuel=8192)
+    check("decimal-alignment-5", "assert(.0009765625+1/32==.0322265625)", 1, fuel=8192)
+    check("decimal-alignment-6", "assert(-1/16+(-.0625)==-.125)", 1, fuel=8192)
+    check("decimal-alignment-7", "assert(-.0625+(-1/16)==-.125)", 1, fuel=8192)
+    check("decimal-alignment-8", "assert(.0078125+.125==.1328125)", 1)
+    check("decimal-alignment-9", "assert(.0078125+.50==.5078125)", 1)
+    check("decimal-alignment-10", "assert(.0078125+.000030517578125==.007843017578125)", 1)
+    check("decimal-alignment-11", "assert(.000030517578125+.0078125==.007843017578125)", 1)
+    check(
+        "decimal-alignment-12",
+        "local x=.015625 local y=.0009765625 local z=x+y assert(x==.015625 and y==.0009765625 and z==.0166015625)",
+        1,
+    )
+    check("decimal-alignment-13", "assert(1/16+.0625==.25)", 0, status=FAILED, fuel=8192)
+    check("decimal-alignment-14", "assert(.0078125+.50==.5078126)", 0, status=FAILED)
+    # Unequal scales.
+    check("unequal-scales-5", "assert(.0009765625+.0019531250==.0029296875)", 1)
+    check("unequal-scales-27", "assert(.125+.0625==.1875)", 1)
+    check("unequal-scales-28", "assert(1.25+.0625==1.3125)", 1)
+    check("unequal-scales-29", "assert(0.0+.0000000009765625==.0000000009765625)", 1, fuel=8192)
+
     # Fixed-argument calls use the live locals of the current function.
     # Compile only, so the callee and the argument names need no value.
     for index, (prefix, argc, accepted, budget) in enumerate(
@@ -10466,6 +10491,149 @@ def cases_by_name():
         status=FAILED,
         fuel=8192,
     )
+
+    # A nested function can finish pairing in the middle of a loop header.
+    check(
+        "loop-header-1",
+        'local s="" for x in coroutine.wrap(function() coroutine.yield("a") coroutine.yield("b") end) do s=s..x end assert(s=="ab")',
+        1,
+    )
+    check(
+        "loop-header-2",
+        'local s="" local wrap=coroutine.wrap for x in wrap(function() coroutine.yield("a") coroutine.yield("b") end) do s=s..x end assert(s=="ab")',
+        1,
+    )
+    check(
+        "loop-header-3",
+        "local s=0 for x,y in coroutine.wrap(function() coroutine.yield(2,5) coroutine.yield(3,8) end) do s=s+x*y end assert(s==34)",
+        1,
+    )
+    check(
+        "loop-header-4",
+        'local a,b local f=coroutine.wrap(function(...) a=select("#",...) local c,x=coroutine.yield(10) b=x end) for x in f do assert(x==10) end assert(a==2 and b==10)',
+        2,
+    )
+    check(
+        "loop-header-5",
+        'local s="" for x in (coroutine.wrap(function() coroutine.yield("a") end)) do s=s..x end assert(s=="a")',
+        1,
+    )
+    check(
+        "loop-header-6",
+        'local s="" for x in coroutine.wrap(function() if true then coroutine.yield("aa") end end) do s=s..x end assert(s=="aa")',
+        1,
+    )
+    check(
+        "loop-header-7",
+        "local t={} for x in coroutine.wrap(function() coroutine.yield(1) coroutine.yield(2) end) do t[x]=function()return x end end assert(t[1]()==1 and t[2]()==2)",
+        1,
+    )
+    check(
+        "loop-header-8",
+        "local ok,e=pcall(function() for x in coroutine.wrap(function() error(114) end) do error(2) end end) assert(not ok and e==114)",
+        1,
+    )
+    check(
+        "loop-header-9",
+        'local s="" for x in coroutine.wrap(function() coroutine.yield("a") coroutine.yield("b") end) do s=s..x break end assert(s=="a")',
+        1,
+    )
+    check(
+        "loop-header-10",
+        'local s="" for x in coroutine.wrap(function() coroutine.yield("a") coroutine.yield("b") end) do s=s..x end assert(s=="ba")',
+        0,
+        status=FAILED,
+    )
+    check(
+        "loop-header-11",
+        'for x in coroutine.wrap(function() coroutine.yield("x") end) do assert(x=="y") end',
+        0,
+        status=FAILED,
+    )
+    check(
+        "loop-header-12",
+        'local f=coroutine.wrap(function() coroutine.yield("x") end) for x in f do assert(x=="x") end',
+        1,
+    )
+    check(
+        "loop-header-13",
+        "local n=0 while (function() n=n+1 return n<3 end)() do end assert(n==3)",
+        1,
+    )
+    check(
+        "loop-header-14",
+        "local x=0 for i=1,(function() return 5 end)() do x=x+i end assert(x==15)",
+        1,
+    )
+    check(
+        "loop-header-15",
+        "local x=0 for i in (function() local y=0 return function() y=y+1 if y<=3 then return y end end end)() do x=x+i end assert(x==6)",
+        1,
+    )
+    check("loop-header-16", "local x=0 do do x=1 end x=x+2 end assert(x==3)", 1)
+    check("loop-header-17", "local x=0 for i=1,3 do do x=x+i end end assert(x==6)", 1)
+    check(
+        "loop-header-18",
+        "local f=coroutine.wrap(function() coroutine.yield(2) return end) local i=0 for x in f do i=i+x end assert(i==2)",
+        1,
+    )
+    check(
+        "loop-header-19",
+        "local ok,e=pcall(function() for x in coroutine.wrap(function() error(114) end) do end end) assert(not ok and e==114)",
+        1,
+    )
+
+    # Opposite operand orders and odd/even depths of shared decimal prefixes.
+    check("fraction-mismatch-1", "assert(.015625+.0009765625==.0166015625)", 1)
+    check("fraction-mismatch-2", "assert(.0009765625+.015625==.0166015625)", 1)
+    check("fraction-mismatch-3", "assert(-.015625+(-.0009765625)==-.0166015625)", 1, fuel=8192)
+    check("fraction-mismatch-4", "assert(-.0009765625+(-.015625)==-.0166015625)", 1, fuel=8192)
+    check(
+        "fraction-mismatch-5",
+        "local x=.015625 local y=.0009765625 local z=y+x assert(x==.015625 and y==.0009765625 and z==.0166015625)",
+        1,
+    )
+    check(
+        "fraction-mismatch-6", "assert(.03125+.0000152587890625==.0312652587890625)", 1, fuel=8192
+    )
+    check(
+        "fraction-mismatch-7", "assert(.0000152587890625+.03125==.0312652587890625)", 1, fuel=8192
+    )
+    check(
+        "fraction-mismatch-8",
+        "assert(.0009765625+.0000152587890625==.0009918212890625)",
+        1,
+        fuel=8192,
+    )
+    check(
+        "fraction-mismatch-9",
+        "assert(.0000152587890625+.0009765625==.0009918212890625)",
+        1,
+        fuel=8192,
+    )
+    check(
+        "fraction-mismatch-10",
+        "assert(.03125+.0000152587890625==.0312652587890624)",
+        0,
+        status=FAILED,
+        fuel=8192,
+    )
+    check("fraction-mismatch-11", "assert(.0009765625+.015625==.0166015626)", 0, status=FAILED)
+    check("fraction-mismatch-12", "assert(.0078125+.0009765625==.0087890625)", 1)
+    check("fraction-mismatch-13", "assert(.0009765625+.0078125==.0087890625)", 1)
+    check(
+        "fraction-mismatch-14",
+        "assert(.0000152587890625+.000030517578125==.0000457763671875)",
+        1,
+        fuel=8192,
+    )
+    check(
+        "fraction-mismatch-15",
+        "assert(.000030517578125+.0000152587890625==.0000457763671875)",
+        1,
+        fuel=8192,
+    )
+    check("fraction-mismatch-16", "assert(.987654+.01234567==.99999967)", 1)
 
     # The unmodified cases are deliberately independent of the file driver.
     for category, file, first, last, passed, branches in [

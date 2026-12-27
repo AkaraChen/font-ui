@@ -1,7 +1,7 @@
 """Loop headers are paired in the font. Each iteration gets a fresh
 binding chain, so a captured counter survives the back edge."""
 
-from lex import BODY, FOR, INTEGERS, LOOP, NEXT, SIGNED, WHILE
+from lex import BODY, BUILTINS, FOR, INTEGERS, LOOP, NEXT, SIGNED, SPELL, TOKENS, WHILE
 from machine import rename, reorder
 from runtime import COUNT, DATA, ENV, FALSY, NAMES, PTR, RESULTS, SPECIAL, TRUTHY, VAL
 
@@ -188,13 +188,13 @@ def loops(m, look, take, jump, remove, env, getenv, register, promote):
     look(["got", "next", "loopFunction"], ["nextSequence"])
     look(["iterator", modes], ["openIterator", 2], [take])
     look(["iterator", "next"], ["nextSequence"], [take])
-    r(["iterator", ["string.gmatch", "utf8.codes"]], ["expr", "iterValue"])
-    r(["got", ["string.gmatch", "utf8.codes"], "loopFunction"], ["got", 2, "iterValue"])
-    r(["got", PTR, "loopFunction"], ["got", 2, "iterValue"])
+    # Factories are expressions, including a builtin, a function
+    # stored under a different name, or a parenthesized expression.
+    r(["iterator", TOKENS], ["expr", "iterValue"])
+    r(["got", [*BUILTINS, *PTR], "loopFunction"], ["got", 2, "iterValue"])
     # Generic iterator factories can supply state, a control value
     # and a fourth, to-be-closed, result. Keep the cleanup frame below
     # the loop so normal termination, break, return and errors share it.
-    from lex import SPELL, TOKENS
 
     for n, c in enumerate(RESULTS[2:], 2):
         frame = [*[VAL] * (n - 1), PTR, "iterValue"]
@@ -255,7 +255,10 @@ def loops(m, look, take, jump, remove, env, getenv, register, promote):
     # A bare Lua iterator still gets exactly two arguments, initially
     # nil. Gmatch and codes have internal cursors and no Lua parameters.
     r(["post", BODY, PTR, "iterValue"], ["read", 3, "iteratorKind", 3], [take])
-    r(["iteratorKind", "closure", ENV, DATA, PTR], ["expandIterator", RESULTS[3], "nil", "nil", 5])
+    r(
+        ["iteratorKind", ["closure", "wrappedThread"], ENV, DATA, PTR],
+        ["expandIterator", RESULTS[3], "nil", "nil", 5],
+    )
     r(["iteratorKind", DATA, DATA, DATA, PTR], ["call", COUNT[0], 5, "yieldFn", 5])
     # Explicit state, control and close expressions share the factory
     # result path. Preserve the order and nil slots in the tuple.

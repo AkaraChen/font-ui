@@ -624,6 +624,7 @@ def runtime(m):
         "clickValue",
         "bothFactors",
         "divideSign",
+        "fractionDepth",
         "decimalDivisor",
         "bothFixed",
         "floorBoth",

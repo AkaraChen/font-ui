@@ -1204,6 +1204,11 @@ def lex(a):
                 ],
             )
         )
+    # Resolving an anonymous function in a loop header can reveal the
+    # loop's do after the scan has already passed its head. Leave it
+    # available to that head on the next pass. An unresolved end
+    # between head and do can still belong to a nested header expression.
+    pairs.append((["do", "end"], [], [[*LOOP, "end"]], []))
     pairs.append((["do", "end"], [(0, sub("do", "blockDo")), (1, sub("end", "endDo"))]))
     a.context(
         pairs,
