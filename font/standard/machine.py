@@ -129,6 +129,46 @@ class Machine:
                 rules[i] = inputs, edits
         return markers, finishing
 
+    def _continuation_pages(self, rules, visible, stop):
+        """Route large value-delivery groups by the pending continuation.
+
+        In an H-anchored rule, selecting on the result alone repeats many
+        rules across overlapping value classes. The continuation follows
+        it on the stack. Each continuation glyph belongs to just one page.
+        Keep the original order of all possible matches within that page,
+        including the final rule that only tests the state and value.
+        """
+        if (
+            len(rules) <= 512
+            or len(rules[-1][0]) != 3
+            or any(len(lhs) < 4 for lhs, _ in rules[:-1])
+        ):
+            yield from rules
+            return
+        states = rules[-1][0][1]
+        by_key = {}
+        for i, (lhs, _) in enumerate(rules[:-1]):
+            for glyph in seq(lhs[3]):
+                by_key.setdefault(glyph, []).append(i)
+        fallback = [rules[-1], (["H", states], [(1, stop)])]
+        values = list(dict.fromkeys(g for lhs, _ in rules for g in seq(lhs[2])))
+
+        def route(options, ids):
+            part = [rules[j] for j in sorted(ids)] + fallback
+            lookup = self.a.context(part, visible=visible)
+            return (["H", states, values, options], [(0, lookup)])
+
+        options, ids = [], set()
+        for glyph, indices in by_key.items():
+            if options and len(ids.union(indices)) > 64:
+                yield route(options, ids)
+                options, ids = [], set()
+            ids.update(indices)
+            options.append(glyph)
+        if options:
+            yield route(options, ids)
+        yield rules[-1]
+
     def run(self, passes=192):
         a = self.a
         self.stack.update(self.start)
@@ -154,7 +194,7 @@ class Machine:
         stop = a.change({g: ["stopped", g] for g in self.heads})
 
         def flush():
-            states = [v[0][1] for v in batch]
+            states = list(dict.fromkeys(g for lhs, _ in batch for g in seq(lhs[1])))
             batch.append((["H", states], [(1, stop)]))
             dispatch.append((["H", states], [(0, a.context(batch, visible=visible))]))
             batch.clear()
@@ -166,7 +206,7 @@ class Machine:
             else:
                 if batch and len(batch) + len(rules) > 230:
                     flush()
-                batch.extend(rules)
+                batch.extend(self._continuation_pages(rules, visible, stop))
         if batch:
             flush()
         local.append(([pure], [(0, stop)]))
