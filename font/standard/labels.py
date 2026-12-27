@@ -266,12 +266,18 @@ def forward_jumps(m, look, take, remove, jump, env, getenv):
     look(["searchJump", targets], ["jumpToken", 2])
     # Loaded source has ordinary fences and names, not numbered labels.
     look(["jumpToken", "labelFence", dynamic], ["jumpName", 3], [take])
+    # Resolve spelling at the stack. Only the result needs to cross
+    # the hidden heap to advance the source cursor.
     for key in dynamic:
-        look(["jumpName", key, key], ["jumpDestination"], [take])
-    look(["jumpName", dynamic, dynamic], ["otherFence", 3], [take])
+        r(["jumpName", key, key], ["sameLabel"])
+    r(["jumpName", dynamic, dynamic], ["otherLabel", 3])
+    r(["jumpName", TOKENS], ["badLabel"])
+    r(["badLabel"], ["syntax.error.delimiter"], after=[remove, restore])
+    look(["sameLabel"], ["jumpDestination"], [take])
+    look(["otherLabel", dynamic], ["otherFence", 2], [take])
     r(["jumpDestination", "labelFence"], ["reachJump"], [take])
     r(["otherFence", "labelFence", dynamic], ["searchJump", 3], [take])
-    for state in ("jumpDestination", "jumpName", "otherFence"):
+    for state in ("jumpDestination", "otherFence"):
         r([state, TOKENS], ["syntax.error.delimiter"], after=[remove, restore])
     for crossed in ([], ["crossedLocal", [*KEY_STRINGS.values(), SINGLE[42]]]):
         r(
@@ -306,7 +312,8 @@ def forward_jumps(m, look, take, remove, jump, env, getenv):
     scope_names = [*KEY_STRINGS.values(), SINGLE[42]]
     r(["jumpToken", decls, dynamic, "crossedLocal"], ["searchJump", 3, 4], [take])
     look(["jumpToken", decls, dynamic], ["jumpDecl", 3], [take])
-    look(["jumpDecl", [*FUN, "lt"], dynamic], ["jumpDecl", 3], [take])
+    r(["jumpDecl", [*FUN, "lt"], dynamic], ["jumpModifier", 3])
+    look(["jumpModifier", dynamic], ["jumpDecl", 2], [take])
     for name in dynamic:
         r(["jumpDecl", name, dynamic], ["searchJump", 3, "crossedLocal", KEY_STRINGS[name]])
     r(["jumpDecl", "mul", dynamic], ["searchJump", 3, "crossedLocal", SINGLE[42]])

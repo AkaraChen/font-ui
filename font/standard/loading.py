@@ -850,6 +850,7 @@ def loader(
         ("syntax.error.for", "badOperand"),
         ("syntax.error.vararg", "badOperand"),
         ("syntax.error.returnLimit", "returnLimit"),
+        ("syntax.error.registerLimit", "registerLimit"),
         ("syntax.error.local", "badIdentifier"),
         ("syntax.error.globalClose", "globalCloseError"),
         ("syntax.error.attribute", "badAttribute"),

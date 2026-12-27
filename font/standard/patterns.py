@@ -55,6 +55,7 @@ ERRORS = {
     "badCallEnd": "')",
     **{kind + "Call": " (" + kind + " '" for kind in ("method", "field", "local", "global")},
     "callNumber": "attempt to call a number value",
+    "registerLimit": "too many registers",
     "returnLimit": "too many returns",
     "duplicateLabel": "label already defined",
     "scopePrefix": "jump into the scope of '",

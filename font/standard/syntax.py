@@ -151,6 +151,7 @@ def syntax(m, look, take, remove, ops, copy, drop):
     for reason in (
         "duplicate",
         "returnLimit",
+        "registerLimit",
         "multipleClose",
         "globalClose",
         "paren",
@@ -541,7 +542,7 @@ def syntax(m, look, take, remove, ops, copy, drop):
     look(["tailLiteral", "rs", "subscript"], ["tailExpr"], [take])
     look(["tailLiteral", "rs", "stmtIndex"], ["checkName"], [take])
     look(["checkArgs", "rp"], ["checkedCall"], [take])
-    r(["checkArgs", TOKENS], ["operand", 2, "argument"])
+    r(["checkArgs", TOKENS], ["operand", 2, "argument", INTEGERS[1]])
     # Another argument list following a call belongs to the same
     # statement. Only a terminator starts a new parenthesized expression.
     r(["checkedCall", TOKENS, "callStatement"], ["callSuffix", 2])
@@ -569,8 +570,49 @@ def syntax(m, look, take, remove, ops, copy, drop):
     )
     look(["fractionDigits", INTEGERS], ["tailLiteral"], [take])
     look(["tailLiteral", list(dict.fromkeys([*ops, "floorDiv", "mod"]))], ["operand"], [take])
-    look(["tailLiteral", "comma", "argument"], ["operand", "argument"], [take])
-    look(["tailLiteral", "rp", "argument"], ["checkedCall"], [take])
+    # Commas in a nested expression belong to its own grammar frame.
+    # Register 255 is reserved. The callee and its fixed arguments must
+    # fit above all live local slots in this function. At most 200 locals
+    # are legal, so a call with up to 54 arguments cannot overflow here.
+    count_arg = dict(itertools.pairwise(INTEGERS[1:256]))
+    look(
+        ["tailLiteral", "comma", "argument", INTEGERS[1:254]],
+        ["operand", "argument", (4, count_arg)],
+        [take],
+    )
+    r(["tailLiteral", "comma", "argument", INTEGERS[254]], ["syntax.error.registerLimit"])
+    look(["tailLiteral", "rp", "argument", INTEGERS[1:55]], ["checkedCall"], [take])
+    cursor = "slotWalk"
+    m.hide(cursor)
+    slots = list(mutable.values())
+    stop = a.change({cursor: []})
+
+    def pass_slot(names, cost):
+        return a.change({k: [k, cursor, "bus." + INTEGERS[cost]] for k in names})
+
+    skip_global = pass_slot(["globalBinding"], 0)
+
+    walk_slots = a.context(
+        [
+            ([cursor, slots, "globalBinding"], [(2, skip_global), (0, stop)]),
+            ([cursor, "globalBinding"], [(1, skip_global), (0, stop)]),
+            ([cursor, slots], [(1, pass_slot(slots, 1)), (0, stop)]),
+            ([cursor], [(0, stop)]),
+        ],
+        visible=[cursor, *slots, "inFunc", "restFunc", "checkLoaded", "main", "globalBinding"],
+    )
+    advance_slot = m.projection([(["H", cursor], [(1, walk_slots)])])
+    clear_slot = m.projection([(["H", cursor], [(1, stop)])])
+    r(
+        ["tailLiteral", "rp", "argument", INTEGERS[55:255]],
+        ["registerUse", (4, count_arg), cursor],
+        [take],
+    )
+    r(["registerUse", INTEGERS[56:256]], ["nextSlot", "?", 2], after=[advance_slot, copy, drop])
+    r(["nextSlot", INTEGERS[0], INTEGERS[56:256]], ["registerUse", 3])
+    r(["nextSlot", INTEGERS[1], INTEGERS[56:255]], ["registerUse", (3, count_arg)])
+    r(["nextSlot", INTEGERS[1], INTEGERS[255]], ["syntax.error.registerLimit"], after=[clear_slot])
+    look(["nextSlot", "?", INTEGERS[56:256]], ["checkedCall"])
     look(["tailLiteral", "rp", "paren"], ["tailExpr"], [take])
     r(["tailLiteral", "comma", "paren"], ["syntax.error.paren"])
     r(["tailLiteral", "eof", ["paren", "argument"]], ["syntax.error.paren"])

@@ -90,15 +90,6 @@ OPEN_RANGES = [
     ),
     (
         "library",
-        "code",
-        468,
-        471,
-        1,
-        "load rejects a generated call requiring the reserved register",
-        [(4, 4), (462, 462), (468, 471)],
-    ),
-    (
-        "library",
         "nextvar",
         702,
         706,
@@ -218,6 +209,15 @@ SYNTAX_RANGES = [
 ]
 
 RANGES = [
+    (
+        "library",
+        "code",
+        468,
+        471,
+        1,
+        "load rejects a generated call requiring the reserved register",
+        [(4, 4), (462, 462), (468, 471)],
+    ),
     ("library", "goto", 17, 19, 2, "label outside loaded block", [(4, 6), (12, 15), (17, 19)]),
     ("library", "goto", 21, 23, 2, "duplicate label diagnostic", [(4, 6), (12, 15), (21, 23)]),
     (

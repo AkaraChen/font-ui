@@ -10315,6 +10315,36 @@ def cases_by_name():
         status=FAILED,
     )
 
+    # Fixed-argument calls use the live locals of the current function.
+    # Compile only, so the callee and the argument names need no value.
+    for index, (prefix, argc, accepted, budget) in enumerate(
+        [
+            ("local a; ", 253, True, 65536),
+            ("", 254, True, 65536),
+            ("local x,y; ", 253, False, 32768),
+            ("local x,y; ", 252, True, 32768),
+            ("", 255, False, 65536),
+            ("do local x end ", 254, True, 32768),
+            ("global a; ", 254, True, 65536),
+            ("local a; ", 254, True, 65536),  # Deliberately expect acceptance.
+            ("local a; global b; ", 254, False, 65536),
+            ("local a; global <const> b; ", 254, False, 65536),
+            ("local a; global b; local c; ", 253, False, 131072),
+            ("local a; global b; local c; ", 252, True, 131072),
+            ("local a; do local b end ", 253, True, 65536),
+            ("local a; global b; ", 253, True, 65536),
+        ],
+        1,
+    ):
+        expected = "f and not e" if accepted else 'not f and e:find("too many registers")'
+        check(
+            f"arg-limits-{index}",
+            f'local f,e=load("{prefix}return z("..string.rep("x, ",{argc - 1}).."x)") assert({expected})',
+            0 if index == 8 else 1,
+            status=FAILED if index == 8 else RETURNED,
+            fuel=budget,
+        )
+
     # Iterator identity and the underlying thread survive a transfer to wrap.
     check(
         "caller-boundary-1",
