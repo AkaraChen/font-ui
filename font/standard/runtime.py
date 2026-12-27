@@ -22,6 +22,7 @@ from lex import (
     IF,
     INTEGERS,
     KEY,
+    LIBRARIES,
     LIT,
     LOOP,
     METHODS,
@@ -109,6 +110,7 @@ STRING = [
     *COLORS,
     "luaVersion",
     "preloadOrigin",
+    "mainKind",
     "builtinSource",
     "builtinShort",
     "localKind",
@@ -460,8 +462,15 @@ def runtime(m):
 
     page = visit(tag, choose)
     restore = visit(selected, back_to_cell)
+    # The allocator assigns low addresses first. Spend a bounded part
+    # of the LookupList on direct selection there and use sparse pages
+    # for the rest. Both forms use the same live tags and GC protocol.
+    direct = 104
+    single = a.classified([(["H", tag], [(1, choose)])])
+    fast = [a.lookup(6, [single], visible=["H", t]) for t in tag[:direct]]
     pages = [
-        a.lookup(6, [page], visible=["H", *tag[i : i + width]]) for i in range(0, len(tag), width)
+        a.lookup(6, [page], visible=["H", *tag[i : i + width]])
+        for i in range(direct, len(tag), width)
     ]
     reset = [
         a.lookup(
@@ -470,7 +479,13 @@ def runtime(m):
         for j in range(width)
     ]
     selectors = [
-        (["H", p], [(0, pages[i // width]), (0, reset[i % width])]) for i, p in enumerate(PTR)
+        (
+            ["H", p],
+            [(0, fast[i])]
+            if i < direct
+            else [(0, pages[(i - direct) // width]), (0, reset[i % width])],
+        )
+        for i, p in enumerate(PTR)
     ]
     address_group = 48
     indirect = proj(
@@ -636,6 +651,21 @@ def runtime(m):
     )
     # Commit a new record before resuming the continuation. Hidden data is
     # always appended before the live stack, so traversal order is stable.
+    # Anchor both root addresses to the actual initial field list.
+    libraries = [SPELL[s] for s in LIBRARIES]
+    fields = [("libraryField", key) for key in libraries] + [(name, SPELL[name]) for name in BASE]
+    fields.extend([("luaVersion", "_VERSION"), (PTR[0], "baseSlot")])
+    outer, main_function = PTR[len(fields) + 1 : len(fields) + 3]
+    invalidate_outer = proj(
+        [(["H", "plainOuter"], [(1, a.change({"plainOuter": "ordinaryOuter"}))])]
+    )
+    m.hide("plainOuter", "ordinaryOuter")
+    r(
+        ["replace", outer, DATA, DATA, DATA],
+        [(2, address), (3, store), (4, store), (5, store)],
+        [invalidate_outer, indirect],
+        [retire],
+    )
     r(
         ["replace", PTR, DATA, DATA, DATA],
         [(2, address), (3, store), (4, store), (5, store)],
@@ -802,6 +832,10 @@ def runtime(m):
         "withEnv",
         "readerConcat",
         "partAdded",
+        "badPartAt",
+        "badPartIndex",
+        "badPartTail",
+        "badPartError",
         "lowerTriple",
         "upperTriple",
         "endPart",
@@ -820,6 +854,7 @@ def runtime(m):
         "delimiterUnit",
         "newIterator",
         "nativeField",
+        "scriptField",
         "infoNameTag",
         "infoCount",
         "infoVararg",
@@ -991,7 +1026,24 @@ def runtime(m):
     r(["bind", PTR], [(2, env)])
     for mode in ["readBinding", "set"]:
         r([mode], ["envRead", "?", mode], after=getenv)
+    # Most links lead straight to another ordinary binding. Enter the
+    # next read here, without redispatching through the root check.
+    parents = [p for p in PTR if p != outer]
+    r(["envRead", parents], [(2, env), "read", 2, "found", 2])
     r(["envRead", ENV], [(2, env), "find", 2])
+    # The implicit root cell is still a real, visible debug upvalue.
+    # Bypass its heap read while there is no lexical _ENV, no loaded
+    # environment and no possible debug write or alias to that cell.
+    fast_root = proj(
+        [
+            (
+                ["H", "plainOuter", "findOuter", outer],
+                [(3, a.change({outer: "nil"})), (2, a.change({"findOuter": "find"}))],
+            )
+        ]
+    )
+    r(["find", outer], ["findOuter", 2], after=[fast_root])
+    r(["findOuter", outer], ["read", 2, "found", 2])
     r(["find", PTR], ["read", 2, "found", 2])
     # Resolve the built-in only after trying all lexical bindings.
     from modules import modules
@@ -1017,7 +1069,6 @@ def runtime(m):
         visible=[global_mark, *registry],
     )
     get_globals = [proj([(["H", global_mark], [(1, get_root)])]), copy, drop]
-    from lex import LIBRARIES
 
     defaults = [*builtin, *(SPELL[s] for s in LIBRARIES)]
     r(["find", "nil", "readBinding", defaults], ["checkGlobal", "?", 4], after=get_globals)
@@ -1039,6 +1090,9 @@ def runtime(m):
         after=read_address,
     )
     r(["globals", PTR], [(2, global_pointer), "got", 2])
+    # The uncalled root chunk has no arguments. A loaded or explicitly
+    # invoked chunk binds its own argument table before the same lookup.
+    r(["find", "nil", "readBinding", "varargsRef", "expandArgs"], ["received", COUNT[0]])
     r(["find", "nil", "readBinding", NAMES], ["globals", "?", "globalRead", 4], after=get_globals)
     r(["find", "nil", "set", VAL, NAMES], ["globals", "?", "globalWrite", 4, 5], after=get_globals)
 
@@ -1048,20 +1102,36 @@ def runtime(m):
     # Install the base table in a single substitution before the first
     # allocation. All fields are ordinary records, including the circular
     # _G link. Programs that cannot observe this table retain the lazy path.
-    libraries = [SPELL[s] for s in LIBRARIES]
-    fields = [("libraryField", key) for key in libraries] + [(name, SPELL[name]) for name in BASE]
-    fields.extend([("luaVersion", "_VERSION"), (PTR[0], "baseSlot")])
     initial = [tag[0], store["table"], store[PTR[len(fields)]], store[NUM[0]]]
     for i, (value, key) in enumerate(fields, 1):
         parent = PTR[i - 1] if i > 1 else "nil"
         initial.extend([tag[i], store[value], store[key], store[parent]])
-    reserve = proj([(["H", free[0]], [(1, a.change({free[0]: free[len(fields) + 1]}))])])
+    # The main function and its _ENV are ordinary rooted heap records,
+    # just like a loaded chunk and its outer cell. Only a source that can
+    # access the environment needs the eager form. Use the actual address
+    # for the debug table, so calls and setupvalue share the same cell.
+    main_alloc = proj([(["H", free[0]], [(1, a.change({free[0]: free[len(fields) + 3]}))])])
+    bind_main = proj([(["H", env["nil"]], [(1, a.change({env["nil"]: env[outer]}))])])
     r(
         ["startEnvironment"],
-        [*initial, *global_pointer[PTR[0]], "let", PTR[0], "_ENV"],
-        before=[reserve],
+        [
+            *initial,
+            *global_pointer[PTR[0]],
+            tag[len(fields) + 1],
+            store["nil"],
+            store[PTR[0]],
+            store["_ENV"],
+            tag[len(fields) + 2],
+            store["closure"],
+            store[outer],
+            store["mainEntry"],
+            registry[len(fields) + 2],
+            "stmt",
+        ],
+        before=[main_alloc, bind_main],
     )
-    r(["startGlobals"], [*initial, *global_pointer[PTR[0]], "stmt"], before=[reserve])
+
+    r(["startGlobals"], ["plainOuter", "startEnvironment"])
     # Overrides precede this immutable suffix, so an interned key can
     # index it directly. Computed keys and next still walk the real chain.
     r(["entry", PTR, "baseSlot", PTR, "_G"], ["got", 2])
@@ -1095,6 +1165,7 @@ def runtime(m):
     # here would route every ordinary variable lookup through the head
     # and scan intervening heap records even when _ENV is never used.
     r(["found", "nil", VAL, "_ENV", PTR], ["beginEnvironment"])
+    r(["found", parents, [*VAL, "globalRef"], NAMES, PTR], ["read", 2, "found", 2])
     r(["found", ENV, [*VAL, "globalRef"], NAMES, PTR], ["find", 2])
     # Only a lexical _ENV can redirect an explicit global. Probe for
     # stored names first, including bindings created by load. An unrelated
@@ -1107,7 +1178,7 @@ def runtime(m):
         ],
         visible=["find", store["_ENV"]],
     )
-    explicit = proj([(["H", "find"], [(1, probe)])])
+    explicit = proj([(["H", "find"], [(1, probe)])], visible=["plainOuter"])
     r(["globalAlias"], ["find", "nil"], after=[explicit])
     r(["resolveAlias", "nil"], ["beginEnvironment"])
     r(["beginEnvironment"], ["envRead", "?", "lookupEnvironment"], after=getenv)
@@ -1183,11 +1254,26 @@ def runtime(m):
     # Capture inspection shares the execution cursors with the text loader.
     from inspect_up import visit as inspect_captures
 
-    inspect_captures(m, register, promote, take, push, pop, remove, enter, look, copy, drop)
+    inspect_captures(
+        m, register, promote, take, push, pop, remove, enter, look, copy, drop, main_function
+    )
 
     from loading import loader
 
-    loader(m, register, promote, take, push, pop, remove, getenv, registry, copy, drop)
+    loader(
+        m,
+        register,
+        promote,
+        take,
+        push,
+        pop,
+        remove,
+        getenv,
+        registry,
+        copy,
+        drop,
+        invalidate_outer,
+    )
     look(["expr"], ["atom"])
     r(["atom", [*STRING, *INTEGERS, *BUILTINS, *CONSTANTS]], ["got", 2], [take])
     r(

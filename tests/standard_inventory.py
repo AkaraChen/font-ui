@@ -103,7 +103,9 @@ def checkpoints(name, data):
     # as a return, a syntax verdict or coverage for the full input.
     attempts = []
     low, high = 0, 64
-    for _ in range(4):
+    # Resolve the interval down to adjacent pass counts. A coarser
+    # search can leave several observable source transitions unrecorded.
+    while high - low > 1:
         rounds = (low + high) // 2
         features = trace_features(rounds)
         row = probe(f"{name}.{rounds}", data, features)

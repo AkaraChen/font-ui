@@ -18,7 +18,7 @@ def formatting(m, register, promote):
 
     pct = ch("%")
     radices = [ch(c) for c in "oxXu"]
-    convert = [ch(c) for c in "sdicoxXupqf"]
+    convert = [ch(c) for c in "sdicoxXupqfeEgG"]
     state = [U, text, text]
     for n, c in enumerate(COUNT[:-1]):
         call = ["call", COUNT[n + 1], *([VAL] * n), text, "string.format"]
@@ -459,6 +459,8 @@ def formatting(m, register, promote):
     r(["got", number, "fmtFixed", "nil"], ["got", 2, "fmtFixed", U[6]])
     r(["got", PTR, "fmtFixed", dp], ["read", 2, "fmtFixedKind", 4])
     r(["got", SIGNED, "fmtFixed", dp], ["fmtSigned", U[0], 2, 4])
+    r(["fmtFixedKind", "decimalValue", SIGNED, SIGNED, "sigValue"], ["sigNumber", 3, 4])
+    r(["fmtFixedKind", DATA, DATA, DATA, "sigValue"], ["unsupported.scientificValue"])
     r(["fmtFixedKind", "decimalValue", SIGNED, SIGNED], ["fmtSigned", 3, 4])
     # Wide integers held in one word are exactly representable.
     r(["fmtFixedKind", "wideNumber", PTR, PTR], ["unpackWord", 3, 4, "fmtExact"])
@@ -514,6 +516,139 @@ def formatting(m, register, promote):
     r(["fmtRound", U[:1000], [*U, *PTR], dp[3:]], ["fmtRounded", 2, 3, 4])
     r(["fmtCarry", [*U, *PTR]], ["add", U[1], 2, "fmtCarried"])
     r(["got", number, "fmtCarried"], ["fmtRounded", U[0], 2])
+    # General and scientific formats share the thousandths rounding path.
+    # Convert the requested precision to significant digits, locate the
+    # leading decimal digit, then choose notation *after* rounding.
+    g = [ch(c) for c in "gG"]
+    e = [ch(c) for c in "eE"]
+    sci = g + e
+    move(
+        ["fmtApply", sci, VAL, "fmtRender", sci, *opts],
+        ["call", COUNT[1], 3, "tonumber", "sigInput", 10, 5, 8, 7, 6, 9],
+    )
+    r(
+        ["got", "nil", "sigInput", precision, sci, alternate, sign, align, U],
+        ["fmtError", "integerFormat"],
+    )
+    r(["got", number, "sigInput", "nil"], ["got", 2, "sigInput", U[6]])
+    r(["got", PTR, "sigInput"], ["read", 2, "fmtFixedKind", "sigValue"])
+    r(["got", SIGNED, "sigInput"], ["sigNumber", U[0], 2])
+    for a, b in [(neg, neg + [U[0]]), ([U[0]], neg)]:
+        r(
+            ["sigNumber", a, b, dp, sci, alternate, sign],
+            ["sigAbs", (2, magnitude), (3, magnitude), 4, 5, 6, ch("-")],
+        )
+    r(["sigNumber", U, U], ["sigAbs", 2, 3])
+    r(
+        ["sigAbs", U, U, dp, g],
+        ["sigCount", 2, 3, (4, {v: U[max(i, 1)] for i, v in enumerate(dp)}), 5],
+    )
+    r(["sigAbs", U, U, dp, e], ["sigCount", 2, 3, (4, inc), 5])
+    sig = U[1:10]
+    frac = U[:1000]
+    groups = [
+        (-3, U[1:10], [U[0]]),
+        (-2, U[10:100], [U[0]]),
+        (-1, U[100:1000], [U[0]]),
+        (0, [U[0]], [U[0]]),
+        (0, frac, U[1:10]),
+        (1, frac, U[10:100]),
+        (2, frac, U[100:1000]),
+        (3, frac, U[1000:]),
+    ]
+    for exp, fset, wset in groups:
+        # Precision to the left of the point uses the discarded whole
+        # digits and a sticky fractional part, including ties to even.
+        for n in range(1, exp + 1):
+            step = 10 ** (exp + 1 - n)
+            for fs, sticky in (([U[0]], False), (frac[1:], True)):
+                rounded = {}
+                for v in wset:
+                    q, rem = divmod(U.index(v), step)
+                    if rem * 2 > step or (rem * 2 == step and (sticky or q % 2)):
+                        q += 1
+                    if q * step < len(U):
+                        rounded[v] = U[q * step]
+                r(
+                    ["sigCount", fs, list(rounded), U[n]],
+                    ["fmtRounded", U[0], (3, rounded), U[0], "sigDone", 4],
+                )
+        places = {k: U[min(3, max(0, i - exp - 1))] for i, k in enumerate(sig, 1)}
+        r(
+            ["sigCount", fset, wset, sig[max(0, exp) :]],
+            ["fmtRound", 2, 3, (4, places), "sigDone", 4],
+        )
+    r(["sigCount"], ["unsupported.significantDigits"])
+    move(["fmtRounded", frac, U, dp, "sigDone", sig, sci, alternate], ["sigOutput", 6, 7, 8, 3, 2])
+    trim = {v: U[len(f"{i:03d}".rstrip("0"))] for i, v in enumerate(frac)}
+    for exp, fset, wset in groups:
+        fixed = U[max(1, exp + 1) : 10]
+        # With # retain insignificant zeros. Without it, trim only
+        # the fraction (integer zeros to the left of the point remain).
+        r(
+            ["sigOutput", fixed, g, "false", wset, fset],
+            ["call", COUNT[1], 5, "tostring", "fmtPoint", 6, (6, trim), "false"],
+        )
+        move(
+            ["sigOutput", fixed, g, "true", wset, fset],
+            [
+                "call",
+                COUNT[1],
+                5,
+                "tostring",
+                "fmtPoint",
+                6,
+                (2, {k: U[U.index(k) - exp - 1] for k in fixed}),
+                "true",
+            ],
+        )
+        r(["sigOutput", sig, sci, alternate, wset, fset], ["sigExp", U[exp + 3], 2, 3, 4, 5, 6])
+    letter = rename(sci, e + e)
+    for exp in range(-3, 4):
+        # Exponent notation is mandatory for %e. For %g the remaining
+        # numbers are integers rounded to a power of ten.
+        p = U[exp + 3]
+        if exp >= 1:
+            trim_whole = {v: U[len(str(i).rstrip("0")) or 1] for i, v in enumerate(U)}
+            move(
+                ["sigExp", p, sig, g, "false", U, U[0]],
+                ["sigExp", p, (6, trim_whole), (4, letter), 5, 6, 7],
+            )
+        move(["sigExp", p, sig, sci, alternate, U, frac], ["sigDigits", p, 3, 5, 6, 7, (4, letter)])
+        for n in range(1, 10):
+            # The first digit seeds the string builder, even for zero.
+            for sharp in (["false", "true"],) if n > 1 else (["false"], ["true"]):
+                point = n > 1 or sharp == ["true"]
+
+                def insert(x, point=point):
+                    return [ch(c) for c in x[:1] + ("." if point else "") + x[1:]]
+
+                if exp < 0:
+                    part = {
+                        v: insert(f"{i:03d}"[-1 - exp :].ljust(n, "0")[:n])
+                        for i, v in enumerate(frac)
+                    }
+                    r(
+                        ["sigDigits", p, U[n], sharp, U[0], frac, e],
+                        ["fmtDigits", (6, part), "fmtStop", "sigSuffix", 7, p],
+                    )
+                else:
+                    wset = U[0:10] if exp == 0 else U[10**exp : 10 ** (exp + 1)]
+                    whole = {v: insert(str(U.index(v))[:n]) for v in wset}
+                    count = max(0, n - 1 - exp)
+                    part = {
+                        v: [ch(c) for c in f"{i:03d}".ljust(count, "0")[:count]]
+                        for i, v in enumerate(frac)
+                    }
+                    r(
+                        ["sigDigits", p, U[n], sharp, wset, frac, e],
+                        ["fmtDigits", (5, whole), (6, part), "fmtStop", "sigSuffix", 7, p],
+                    )
+        suffix = {s: [s, ch("-" if exp < 0 else "+"), ch("0"), ch(str(abs(exp)))] for s in e}
+        r(
+            ["fmtPart", text, "sigSuffix", e, p],
+            ["fmtDigits", 2, (4, suffix), "fmtStop", "fmtTrailing", U[0]],
+        )
     move(["fmtRounded", U[:1000], number], ["call", COUNT[1], 3, "tostring", "fmtPoint", 2])
     r(["got", text, "fmtPoint", U, U[0], "false"], ["fmtWhole", 2])
     for digits_count in range(4):

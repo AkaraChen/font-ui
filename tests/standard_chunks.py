@@ -3751,6 +3751,528 @@ def matrix(workers=1):
         1,
         fuel=8192,
     )
+    check(
+        "loader-boundary-1",
+        'local c=string.char(0) local a,b=load(c.."=1") assert(a==nil and type(b)=="string")',
+        1,
+        fuel=8192,
+    )
+    check(
+        "loader-boundary-2",
+        'local c=string.char(255) local a,b=load("a"..c.."1 = 1") assert(a==nil and type(b)=="string")',
+        1,
+        fuel=8192,
+    )
+    check(
+        "loader-boundary-3",
+        'local c=string.char(4) assert(not load("return "..c)) assert(assert(load("return 2"))()==2)',
+        3,
+        fuel=8192,
+    )
+    check(
+        "loader-boundary-4",
+        'assert(not load("return @")) assert(not load("!")) assert(not load("local q=?")) assert(not load("a=3$"))',
+        4,
+        fuel=8192,
+    )
+    check(
+        "loader-boundary-5",
+        'local a=string.char(127) assert(not load("if true then return "..a.." end")) assert(assert(load("return 4"))()==4)',
+        3,
+        fuel=8192,
+    )
+    check(
+        "loader-boundary-6",
+        'local c=string.char(255,0,9) assert(assert(load("return \'"..c.."\'"))()==c)',
+        2,
+        fuel=8192,
+    )
+    check(
+        "loader-boundary-7",
+        'local c=string.char(9,10,11,12,13,32) assert(assert(load("return"..c.."5"))()==5)',
+        2,
+        fuel=8192,
+    )
+    check(
+        "loader-boundary-8",
+        'local c=string.char(0) assert(assert(load("--"..c.."\\nreturn 8"))()==8)',
+        2,
+        fuel=8192,
+    )
+    check(
+        "loader-boundary-9",
+        'for i=1,26 do local a,b=load("1+2") assert(a==nil and type(b)=="string") end assert(assert(load("return 7"))()==7)',
+        28,
+        fuel=16384,
+    )
+    check(
+        "loader-boundary-10",
+        'local x=assert(load("return 1")) for i=1,26 do assert(not load("return +")) end local y=assert(load("return 2")) assert(x()==1 and y()==2)',
+        29,
+        fuel=16384,
+    )
+    check(
+        "loader-boundary-11",
+        'for i=1,26 do assert(not load("return unfinished +")) end',
+        26,
+        fuel=32768,
+    )
+    check(
+        "loader-boundary-12", 'for i=1,26 do assert(not load("return \'\\\\")) end', 26, fuel=16384
+    )
+    check(
+        "loader-boundary-14",
+        'local function f(n) return load("return "..n) end local a,b=f(1),f(2) assert(a()~=b() and a()==1 and b()==2)',
+        1,
+        fuel=8192,
+    )
+    check("loader-boundary-15", 'local ok=load("return !") assert(ok)', 0, status=FAILED, fuel=8192)
+    check("loader-boundary-16", 'assert(load("z$ = 3"))', 0, status=FAILED, fuel=8192)
+    check(
+        "loader-boundary-17",
+        'local s=string.char(255) assert(load("a"..s.."1 = 1"))',
+        0,
+        status=FAILED,
+        fuel=8192,
+    )
+    check(
+        "loader-boundary-18",
+        'local v=string.char(10) assert(not load("return 1"..v.."@"))',
+        1,
+        fuel=8192,
+    )
+    check(
+        "loader-boundary-19",
+        'local f=load("return 37") for i=1,25 do assert(not load("..")) end assert(f()==37)',
+        26,
+        fuel=16384,
+    )
+    check(
+        "loader-boundary-20",
+        'local f=load("a=2",nil,"t",{}) local s=string.char(3) for i=1,24 do assert(not load("a"..s.."z=2")) end assert(pcall(f))',
+        25,
+        fuel=16384,
+    )
+    check(
+        "main-frame-1",
+        'local t=debug.getinfo(1) assert(t.isvararg==true and t.nparams==0 and t.nups==1 and debug.getupvalue(t.func,1)=="_ENV")',
+        1,
+        fuel=8192,
+    )
+    check(
+        "main-frame-2",
+        'local t=debug.getinfo(1) assert(t.what=="main" and t.name==nil and t.linedefined==0 and t.lastlinedefined==0 and not t.istailcall)',
+        1,
+        fuel=8192,
+    )
+    check(
+        "main-frame-3",
+        'local f=debug.getinfo(1).func local g=debug.getinfo(1,"f").func assert(f==g) assert(type(f)=="function") assert(debug.getinfo(f,"u").nups==1)',
+        3,
+        fuel=8192,
+    )
+    check(
+        "main-frame-4",
+        'local f=debug.getinfo(1).func local n,v=debug.getupvalue(f,1) assert(n=="_ENV" and v==_ENV) assert(debug.getupvalue(f,2)==nil)',
+        2,
+        fuel=8192,
+    )
+    check(
+        "main-frame-5",
+        'local f=debug.getinfo(1,"f").func local function env()return _ENV end assert(debug.upvalueid(f,1)==debug.upvalueid(env,1))',
+        1,
+        fuel=8192,
+    )
+    check(
+        "main-frame-6",
+        'local f=debug.getinfo(1,"f").func local check=assert local d=debug local saved=_ENV local t={x=2} d.setupvalue(f,1,t) check(_ENV==t and x==2) d.setupvalue(f,1,saved) assert(_ENV==saved)',
+        2,
+        fuel=8192,
+    )
+    check(
+        "main-frame-7",
+        "local f=debug.getinfo(1).func local check=assert local d=debug local saved=_ENV local _ENV={} local n,v=d.getupvalue(f,1) check(v==saved and v~=_ENV)",
+        1,
+        fuel=8192,
+    )
+    check(
+        "main-frame-8",
+        'local t=debug.getinfo(1,"u") assert(t.isvararg and t.nparams==0 and t.nups==1 and t.func==nil)',
+        1,
+        fuel=8192,
+    )
+    check(
+        "main-frame-9",
+        'if ... then return ... end local f=debug.getinfo(1,"f").func assert(f(72)==72) assert(f("hello")=="hello")',
+        2,
+        fuel=8192,
+    )
+    check(
+        "main-frame-10",
+        "if _G.entered then return 42 end _G.entered=true local f=debug.getinfo(1).func assert(f()==42)",
+        1,
+        fuel=8192,
+    )
+    check(
+        "main-frame-11",
+        'local f=debug.getinfo(1,"f").func collectgarbage() assert(f==debug.getinfo(1).func)',
+        1,
+        fuel=8192,
+    )
+    check(
+        "main-frame-12", "local t=debug.getinfo(1) assert(t.nups==0)", 0, status=FAILED, fuel=8192
+    )
+    check(
+        "main-frame-13",
+        "local t=debug.getinfo(1) assert(t.func==print)",
+        0,
+        status=FAILED,
+        fuel=8192,
+    )
+    check(
+        "main-frame-14",
+        'local t=debug.getinfo(1) assert(debug.getupvalue(t.func,1)=="wrong")',
+        0,
+        status=FAILED,
+        fuel=8192,
+    )
+    check(
+        "main-frame-computed-debug",
+        'local get=debug["get".."info"] local f=get(1).func assert(type(f)=="function" and f==get(1).func)',
+        1,
+        fuel=8192,
+    )
+    check(
+        "main-frame-computed-env",
+        'local d=require("debug") local get=d["get".."info"] local f=get(1).func local g=d["get".."upvalue"] local n,v=g(f,1) assert(v==_G and n=="_ENV")',
+        1,
+        fuel=8192,
+    )
+    check(
+        "main-frame-computed-rebind",
+        'local d=require("debug") local get=d["get".."info"] local check=assert local f=get(1).func local set=d["set".."upvalue"] set(f,1,{x=76}) check(x==76)',
+        1,
+        fuel=8192,
+    )
+    check(
+        "main-frame-loaded-global",
+        'local t={x=99} local f=assert(load("global x;return x",nil,"t",t)) assert(f()==99)',
+        2,
+        fuel=8192,
+    )
+    check(
+        "main-frame-root-loaded-read",
+        'local stub=_G local t={x=99} local f=assert(load("global x;return x",nil,"t",t)) assert(f()==99)',
+        2,
+        fuel=8192,
+    )
+    check(
+        "main-frame-root-loaded-write",
+        'local stub=_G local t={x=99} local f=assert(load("global x;x=17",nil,"t",t)) f() assert(t.x==17 and stub.x==nil)',
+        2,
+        fuel=8192,
+    )
+    check(
+        "main-frame-shadow-env",
+        "local g=_G local check=assert local a=45 local _ENV={a=3,b=5} check(a==45 and b==5)",
+        1,
+        fuel=8192,
+    )
+    check(
+        "main-frame-shadow-wrong",
+        "local g=_G local check=assert g.x=16 local _ENV={x=17} check(x==16)",
+        0,
+        status=FAILED,
+        fuel=8192,
+    )
+    check(
+        "main-frame-computed-cell",
+        'local d=debug local get=d["get".."info"] local f=get(1).func local g=d["get".."upvalue"] local n,v=g(f,1) assert(type(v)=="table" and n=="_ENV")',
+        1,
+        fuel=8192,
+    )
+    check(
+        "main-frame-rebind-wrong",
+        'local g=_G local save=assert local d=g.debug local f=d["get".."info"](1).func d["set".."upvalue"](f,1,{z=30}) save(z==31)',
+        0,
+        status=FAILED,
+        fuel=8192,
+    )
+    check(
+        "concat-bound-last",
+        'local m=math.maxinteger local t={[m]="xyz"} assert(table.concat(t," / ",m,m)=="xyz")',
+        1,
+        fuel=8192,
+    )
+    check(
+        "concat-bound-first",
+        'local m=math.mininteger local t={[m]="x",[m+1]="y"} assert(table.concat(t,"|",m,m+1)=="x|y")',
+        1,
+        fuel=8192,
+    )
+    check(
+        "concat-bound-less",
+        'local m=math.mininteger local t=setmetatable({},{__index=function()error("no")end}) assert(table.concat(t," ",m+1,m)=="")',
+        1,
+        fuel=8192,
+    )
+    check(
+        "concat-bound-signed",
+        'local t={[-1]="x",[0]=3,"z"} assert(table.concat(t,"!",-1,1)=="x!3!z")',
+        1,
+        fuel=8192,
+    )
+    check(
+        "concat-bound-sparse",
+        'local t={[4095]="x",[4096]="y"} assert(table.concat(t,":",4095,4096)=="x:y")',
+        1,
+        fuel=8192,
+    )
+    check("concat-bound-same", 'local t={1,2,3} assert(table.concat(t,"-",2,2)=="2")', 1, fuel=8192)
+    check(
+        "concat-bound-nil",
+        'local t={"x"} local ok,e=pcall(table.concat,t,"/",1,2) assert(not ok and string.find(e,"at index 2"))',
+        1,
+        fuel=8192,
+    )
+    check(
+        "concat-bound-false",
+        'local t={"x",false} local ok,e=pcall(table.concat,t) assert(not ok and string.find(e,"boolean") and string.find(e,"at index 2"))',
+        1,
+        fuel=8192,
+    )
+    check(
+        "concat-bound-meta",
+        'local m=math.maxinteger local a={} local t=setmetatable({},{__index=function(_,k) a[#a+1]=k return #a end}) assert(table.concat(t,".",m-1,m)=="1.2") assert(a[1]==m-1 and a[2]==m)',
+        2,
+        fuel=8192,
+    )
+    check(
+        "concat-bound-bad",
+        'local m=math.maxinteger local t={[m]="xyz"} assert(table.concat(t," / ",m,m)=="xy")',
+        0,
+        status=FAILED,
+        fuel=8192,
+    )
+    check(
+        "concat-bound-wrong-type",
+        'local ok,e=pcall(table.concat,{2,{}},":") assert(not ok and string.find(e,"boolean"))',
+        0,
+        status=FAILED,
+        fuel=8192,
+    )
+    check(
+        "concat-bound-wrong-index",
+        'local m=math.mininteger local ok,e=pcall(table.concat,{},"|",m,m) assert(not ok and string.find(e,"at index 1"))',
+        0,
+        status=FAILED,
+        fuel=32768,
+    )
+    check(
+        "concat-bound-cross",
+        'local t={[1279]="a",[1280]="b"} assert(table.concat(t,":",1279,1280)=="a:b")',
+        1,
+        fuel=8192,
+    )
+    check(
+        "concat-bound-long",
+        'local m=math.maxinteger local t={[m]=m} assert(table.concat(t,"",m,m)==tostring(m))',
+        1,
+        fuel=32768,
+    )
+    check("script-arguments-1", 'assert(select("#",...)==0)', 1, fuel=8192)
+    check("script-arguments-2", "assert(...==nil)", 1, fuel=8192)
+    check("script-arguments-3", "local t={...} assert(#t==0)", 1, fuel=8192)
+    check(
+        "script-arguments-5",
+        'local inspect=debug["get".."info"] local f=inspect(1).func assert(type(f)=="function" and debug.getupvalue(f,1)=="_ENV")',
+        1,
+        fuel=8192,
+    )
+    check(
+        "script-arguments-6",
+        'local inspect=require("debug")["get".."info"] local f=inspect(1).func assert(type(f)=="function" and inspect(1).func==f)',
+        1,
+        fuel=8192,
+    )
+    check(
+        "script-arguments-7",
+        'local t=_G["deb".."ug"]["get".."info"](1) assert(type(t.func)=="function")',
+        1,
+        fuel=8192,
+    )
+    check(
+        "script-arguments-8",
+        'local x=assert(load("return ...")) assert(x(1)==1 and x()==nil)',
+        2,
+        fuel=8192,
+    )
+    check("script-arguments-9", 'assert(select("#",...)==1)', 0, status=FAILED, fuel=8192)
+    check(
+        "script-arguments-10",
+        "local function f()return ... end",
+        0,
+        "syntax.error.vararg",
+        REJECTED,
+        fuel=8192,
+    )
+    check(
+        "script-validity-1",
+        "local function f(...) return ... end local a,b=f(1,2) assert(a==1 and b==2)",
+        1,
+        fuel=8192,
+    )
+    check(
+        "script-validity-2",
+        "local function f(...) local function g() return ... end end",
+        0,
+        "syntax.error.vararg",
+        REJECTED,
+        fuel=8192,
+    )
+    check(
+        "script-validity-3",
+        "local function f(...) local function g() return 7 end return ... end assert(f(41)==41)",
+        1,
+        fuel=8192,
+    )
+    check(
+        "script-validity-4",
+        "local function f(x) return ... end",
+        0,
+        "syntax.error.vararg",
+        REJECTED,
+        fuel=8192,
+    )
+    check(
+        "script-validity-5",
+        "if false then local function f()return ... end end",
+        0,
+        "syntax.error.vararg",
+        REJECTED,
+        fuel=8192,
+    )
+    check("script-validity-6", 'assert(not load("return function()return ... end"))', 1, fuel=8192)
+    check(
+        "script-validity-7",
+        'assert(assert(load("return function(...)return ... end"))()(9)==9)',
+        2,
+        fuel=8192,
+    )
+    check(
+        "script-validity-8",
+        'local function f(x,...t) return select("#",...),t.n end local a,b=f(1,2,3) assert(a==2 and b==2)',
+        1,
+        fuel=8192,
+    )
+    check(
+        "script-validity-9",
+        "local function f(x,...t) if false then return ... end return t.n end assert(f(1,2,3)==2)",
+        1,
+        fuel=8192,
+    )
+    check(
+        "script-validity-10",
+        'local function f(...) local g=load("return ...") return g(...) end assert(f(17)==17)',
+        1,
+        fuel=8192,
+    )
+    check("script-validity-11", 'assert(not load("a 2 = 4"))', 1, fuel=8192)
+    check("script-validity-12", 'assert(not load("a=1 = 1"))', 1, fuel=8192)
+    check("script-validity-13", 'assert(not load("a(1=1"))', 1, fuel=8192)
+    check("script-validity-14", 'assert(not load("=2"))', 1, fuel=8192)
+    check("script-validity-15", 'assert(not load("a:1=3"))', 1, fuel=8192)
+    check(
+        "script-validity-16",
+        'local a=assert(load("return \'hi\'")) local b=load("local a=?") assert(b==nil and a()=="hi")',
+        2,
+        fuel=8192,
+    )
+    check("format-precision-1", 'assert(string.format("%+.3G",1.5)=="+1.5")', 1, fuel=8192)
+    check(
+        "format-precision-2",
+        'assert(string.match(string.format("% 1.0E",100),"^ 1E%+0+2$"))',
+        1,
+        fuel=8192,
+    )
+    check(
+        "format-precision-3",
+        'assert(string.match(string.format("% .1g",2^10),"^ 1e%+0+3$"))',
+        1,
+        fuel=8192,
+    )
+    check("format-precision-4", 'assert(string.format("%e",0)=="0.000000e+00")', 1, fuel=8192)
+    check("format-precision-5", 'assert(string.format("%E",-2.5)=="-2.500000E+00")', 1, fuel=8192)
+    check("format-precision-6", 'assert(string.format("%.1e",123)=="1.2e+02")', 1, fuel=8192)
+    check("format-precision-7", 'assert(string.format("%.2E",999.5)=="1.00E+03")', 1, fuel=8192)
+    check("format-precision-8", 'assert(string.format("%.0e",9.5)=="1e+01")', 1, fuel=8192)
+    check("format-precision-9", 'assert(string.format("%#.0e",8.5)=="8.e+00")', 1, fuel=8192)
+    check("format-precision-10", 'assert(string.format("%.0G",9.5)=="1E+01")', 1, fuel=8192)
+    check("format-precision-11", 'assert(string.format("%.3g",.001)=="0.001")', 1, fuel=8192)
+    check("format-precision-12", 'assert(string.format("%#.3g",.005)=="0.00500")', 1, fuel=8192)
+    check("format-precision-13", 'assert(string.format("%g",1100)=="1100")', 1, fuel=8192)
+    check("format-precision-14", 'assert(string.format("%.2g",1100)=="1.1e+03")', 1, fuel=8192)
+    check("format-precision-15", 'assert(string.format("%#g",100)=="100.000")', 1, fuel=8192)
+    check("format-precision-16", 'assert(string.format("%.2g",100)=="1e+02")', 1, fuel=8192)
+    check("format-precision-17", 'assert(string.format("%.2g",105)=="1e+02")', 1, fuel=8192)
+    check("format-precision-18", 'assert(string.format("%.2g",115)=="1.2e+02")', 1, fuel=8192)
+    check("format-precision-19", 'assert(string.format("%.2g",105.5)=="1.1e+02")', 1, fuel=8192)
+    check("format-precision-20", 'assert(string.format("%#.3G",0)=="0.00")', 1, fuel=8192)
+    check("format-precision-21", 'assert(string.format("%.3G",0.125)=="0.125")', 1, fuel=8192)
+    check(
+        "format-precision-22", 'assert(string.format("%.6E",0.125)=="1.250000E-01")', 1, fuel=8192
+    )
+    check("format-precision-23", 'assert(string.format("%.1e",0.125)=="1.2e-01")', 1, fuel=8192)
+    check("format-precision-24", 'assert(string.format("%010.2e",1.5)=="001.50e+00")', 1, fuel=8192)
+    check("format-precision-25", 'assert(string.format("|%-8g|",1)=="|1       |")', 1, fuel=8192)
+    check("format-precision-26", 'assert(string.format("%+9G",1.312)=="   +1.312")', 1, fuel=8192)
+    check(
+        "format-precision-27",
+        'assert(string.format("%g %.1E",0.01,-50)=="0.01 -5.0E+01")',
+        1,
+        fuel=8192,
+    )
+    check("format-precision-28", 'assert(string.format("%.2g",0.999)=="1")', 1, fuel=8192)
+    check("format-precision-29", 'assert(string.format("%.2g",9.999)=="10")', 1, fuel=8192)
+    check("format-precision-30", 'assert(string.format("%#.2g",9.999)=="10.")', 1, fuel=8192)
+    check("format-precision-31", 'assert(string.format("%#.2e",9.999)=="1.00e+01")', 1, fuel=8192)
+    check(
+        "format-precision-32",
+        'assert(string.format("%.1g",125)=="2e+02")',
+        0,
+        status=FAILED,
+        fuel=8192,
+    )
+    check(
+        "format-precision-33",
+        'assert(string.format("%.1E",10)=="1.0E+00")',
+        0,
+        status=FAILED,
+        fuel=8192,
+    )
+    check(
+        "format-precision-34",
+        'assert(string.format("%.4g",0.1)=="0.1000")',
+        0,
+        status=FAILED,
+        fuel=8192,
+    )
+    check("format-precision-35", 'assert(string.format("%.2e",.001)=="1.00e-03")', 1, fuel=8192)
+    check("format-precision-36", 'assert(string.format("%+.1E",-.025)=="-2.5E-02")', 1, fuel=8192)
+    check("format-precision-37", 'assert(string.format("%.0E",.099)=="1E-01")', 1, fuel=8192)
+    check("format-precision-38", 'assert(string.format("%.0e",.999)=="1e+00")', 1, fuel=8192)
+    check("format-precision-39", 'assert(string.format("%#.0G",.005)=="0.005")', 1, fuel=8192)
+    check("format-precision-40", 'assert(string.format("%g",-.009)=="-0.009")', 1, fuel=8192)
+    check("format-precision-41", 'assert(string.format("%.2g",.075)=="0.075")', 1, fuel=8192)
+    check("format-precision-42", 'assert(string.format("%-#.3E",.08)=="8.000E-02")', 1, fuel=8192)
+    check(
+        "format-precision-43",
+        'assert(string.format("%.1e",.005)=="5.0e-02")',
+        0,
+        status=FAILED,
+        fuel=8192,
+    )
+    check("format-precision-44", 'assert(string.format("%.0g",.025)=="0.03")', 1, fuel=8192)
     # The unmodified cases are deliberately independent of the file driver.
     for category, file, first, last, passed, branches in [
         *(("language", "strings", n, n, 1, []) for n in range(21, 38)),

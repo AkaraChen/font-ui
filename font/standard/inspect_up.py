@@ -12,7 +12,7 @@ from machine import rename, reorder
 from runtime import BUILTINS, COUNT, DATA, ENV, KEY_STRINGS, NAMES, PTR, STRING, VAL
 
 
-def visit(m, register, promote, take, push, pop, remove, enter, look, copy, drop):
+def visit(m, register, promote, take, push, pop, remove, enter, look, copy, drop, main_function):
 
     r = m.rule
     move = reorder(m, *register("target", DATA), promote)
@@ -51,7 +51,10 @@ def visit(m, register, promote, take, push, pop, remove, enter, look, copy, drop
     )
     # The indirect binding stores the destination name separately from
     # the source cell. Reassigning it preserves the source's own name.
-    move(["found", ENV, "upAlias", PTR, PTR], ["read", 4, "aliasQuery", 2])
+    # Keep ordinary binding probes on the local stack dispatcher. Only an
+    # actual alias needs the register bus to reorder the address fields.
+    r(["found", ENV, "upAlias", PTR, PTR], ["indirectBinding", 2, 4])
+    move(["indirectBinding", ENV, PTR], ["read", 3, "aliasQuery", 2])
     for n in NAMES:
         r(
             ["aliasQuery", "upAlias", n, PTR, ENV, "readBinding", n],
@@ -69,7 +72,7 @@ def visit(m, register, promote, take, push, pop, remove, enter, look, copy, drop
     # Inspect the formal parameter list without invoking the function.
     # The body walk used by getupvalue counts distinct closed cells.
     inspect_builtin(m, register, promote)
-    inspect_names(m, register, take, push, pop, remove, look, copy, drop, promote)
+    inspect_names(m, register, take, push, pop, remove, look, copy, drop, promote, main_function)
     move(
         ["call", COUNT[2], [*STRING, *PTR], VAL, "debug.getinfo"],
         ["compare", 3, SINGLE[ord("u")], "infoOption", 4],
@@ -194,7 +197,7 @@ def visit(m, register, promote, take, push, pop, remove, enter, look, copy, drop
     r(["discardParam", "?"], [])
 
 
-def inspect_names(m, register, take, push, pop, remove, look, copy, drop, promote):
+def inspect_names(m, register, take, push, pop, remove, look, copy, drop, promote, main_function):
     """Read the lexical call site at the saved return cursor, without re-evaluating arguments."""
     from lex import PC, SINGLE, SOURCE, SPELL
     from runtime import DEPTH, MEMBER_NAMES, RET
@@ -233,6 +236,47 @@ def inspect_names(m, register, take, push, pop, remove, look, copy, drop, promot
     start = proj([(["H", SOURCE], [(1, a.change({t: [PC, t] for t in SOURCE}))])])
     erase = proj([(["H", fence], [(1, a.change({fence: []}))])])
     caller, recall = register("caller", ENV)
+    # A level lookup must distinguish the active script from a nested
+    # Lua frame. Field values are inserted through the same list format
+    # as table constructors. Line and source tracking are still partial.
+    r(
+        ["call", COUNT[1], U[1], "debug.getinfo"],
+        ["activeScript", "?", "defaultScript"],
+        after=[depth, copy, drop],
+    )
+    for flag in "fu":
+        r(
+            ["call", COUNT[2], SINGLE[ord(flag)], U[1], "debug.getinfo"],
+            ["activeScript", "?", SINGLE[ord(flag)]],
+            after=[depth, copy, drop],
+        )
+    r(["activeScript", "true"], ["unsupported.debugLevel"])
+    fields = {
+        "f": [(main_function, SPELL["func"])],
+        "u": [(U[1], SPELL["nups"]), (U[0], SPELL["nparams"]), ("true", SPELL["isvararg"])],
+        "t": [("false", SPELL["istailcall"]), (U[0], SPELL["extraargs"])],
+        "S": [
+            ("mainKind", SPELL["what"]),
+            (U[0], SPELL["linedefined"]),
+            (U[0], SPELL["lastlinedefined"]),
+        ],
+        "n": [("emptyString", SPELL["namewhat"])],
+        "r": [(U[0], SPELL["ftransfer"]), (U[0], SPELL["ntransfer"])],
+    }
+    for flags in ("f", "u", "futSnr"):
+        mask = "defaultScript" if len(flags) > 1 else SINGLE[ord(flags)]
+        entries = [item for flag in flags for item in fields[flag]]
+        r(
+            ["activeScript", "false", mask],
+            ["scriptFields", "nil", *[g for pair in entries for g in pair], "scriptEnd"],
+        )
+    move = reorder(m, *register("target", DATA), promote)
+    move(
+        ["scriptFields", ENV, VAL, [k for values in fields.values() for _, k in values]],
+        ["new", 3, 4, 2, "scriptField"],
+    )
+    r(["scriptField", PTR], ["scriptFields", 2])
+    r(["scriptFields", PTR, "scriptEnd"], ["new", "table", 2, U[0], "got"])
     option = SINGLE[ord("n")]
     r(
         ["call", COUNT[2], option, U[1], "debug.getinfo"],

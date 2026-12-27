@@ -69,6 +69,7 @@ def syntax(m, look, take, remove, ops):
         "untilCond",
         "inDo",
         "inFunc",
+        "restFunc",
         "loopCondition",
         "fromExpr",
         "toExpr",
@@ -87,8 +88,8 @@ def syntax(m, look, take, remove, ops):
     # validation cursor. No second buffer or shaper call.
     m.start[m.start.index("stmt")] = "validate"
     m.start.append("origin")
-    m.hide("origin", "syntax.valid", "syntax.unchecked")
-    reset = m.projection([(["H", "origin"], [(1, m.a.change({"origin": PC}))])])
+    m.hide("origin", "scriptStart", "syntax.valid", "syntax.unchecked")
+    reset = m.projection([(["H", "origin"], [(1, m.a.change({"origin": ["scriptStart", PC]}))])])
     # Give a chunk that can observe or replace its environment an ordinary
     # outer upvalue. This includes closures created before a reassignment.
     start = m.projection(
@@ -141,16 +142,15 @@ def syntax(m, look, take, remove, ops):
     look(["checkStmt", "blockDo"], ["checkStmt", "inDo"], [take])
     look(["checkStmt", "endDo", "inDo"], ["checkStmt"], [take])
     look(["checkStmt", NEXT, "inLoop"], ["checkStmt"], [take])
-    look(["checkStmt", END, "inFunc"], ["tailLiteral"], [take])
+    look(["checkStmt", END, ["inFunc", "restFunc"]], ["tailLiteral"], [take])
     look(["checkStmt", REPEAT], ["checkStmt", "inRepeat"], [take])
     look(["checkStmt", UNTIL, "inRepeat"], ["operand", "untilCond"], [take])
     r(["checkStmt", closing], ["syntax.error.block"])
     r(["checkStmt", literal], ["syntax.error.statement"])
-    r(
-        ["checkStmt", ["mul", "add", "divide", "comma", "eq", "lt", "gt"]],
-        ["syntax.error.statement"],
-    )
-    r(["checkStmt", "ls"], ["syntax.error.statement"])
+    # At statement boundaries a binary operator, unmatched closer, or
+    # unary operator cannot be the start of an assignment or call.
+    invalid = [*ops, "not", "length", "comma", "eq", "ls", "rs", "rb", "rp", "dot", "colon"]
+    r(["checkStmt", invalid], ["syntax.error.statement"])
     look(["checkStmt", WHILE], ["operand", "loopCondition"], [take])
     look(["checkStmt", FOR], ["forName"], [take])
     look(["forName", names], ["forSep", (2, fixed), "inLoop"], [take])
@@ -171,7 +171,7 @@ def syntax(m, look, take, remove, ops):
                 [(1, m.a.change({"syntax.error.break": "validate"}))],
             )
         ],
-        visible=["inFunc", "main"],
+        visible=["inFunc", "restFunc", "main", "checkLoaded"],
     )
     r(["checkStmt", "break"], ["syntax.error.break"], [take], [in_loop])
     look(["checkStmt", "global"], ["globalPolicy"], [take])
@@ -263,7 +263,15 @@ def syntax(m, look, take, remove, ops):
     r(["tailLiteral", TOKENS, "methodTable"], ["tailExpr", 2])
     r(["methodArgs", closing], ["syntax.error.arguments"])
     look(["operand", ["not", "length", "sub", "bitXor"]], ["operand"], [take])
-    look(["operand", "varargs"], ["tailLiteral"], [take])
+    # A chunk is variadic. Inside a nested function only its own
+    # parameter list controls whether an ellipsis can appear as a value.
+    variadic = m.projection([(["H", "inFunc"], [(1, m.a.change({"inFunc": "restFunc"}))])])
+    scope = m.projection(
+        [(["H", "tailLiteral", "inFunc"], [(1, m.a.change({"tailLiteral": "rejectVarargs"}))])],
+        visible=["restFunc", "main", "checkLoaded"],
+    )
+    look(["operand", "varargs"], ["tailLiteral"], [take], [scope])
+    r(["rejectVarargs", TOKENS], ["syntax.error.vararg"])
     look(["operand", "hexLong"], ["checkHexLong1"], [take])
     for i in range(1, 6):
         look(
@@ -284,7 +292,7 @@ def syntax(m, look, take, remove, ops):
     look(["paramsOpen", "lp"], ["params", "inFunc"], [take])
     r(["params", "comma"], ["syntax.error.params"])
     for stage in ("params", "nextParam"):
-        look([stage, "varargs"], ["varargParam"], [take])
+        look([stage, "varargs"], ["varargParam"], [take], [variadic])
     look(["varargParam", names], ["varargEnd", (2, fixed)], [take])
     for stage in ("varargParam", "varargEnd"):
         look([stage, "rp"], ["checkStmt"], [take])
@@ -414,6 +422,20 @@ def syntax(m, look, take, remove, ops):
     r(["tailLiteral", TOKENS, "untilCond"], ["checkStmt", 2])
     r(["tailLiteral", TOKENS, "skipUntil"], ["finishBreak"])
     r(["tailLiteral", TOKENS, "initializer"], ["checkStmt", 2])
+    # At this point calls, indexing, field access, and assignment have
+    # had first refusal. A number cannot name a field or a variable,
+    # and an assignment cannot appear inside an ordinary expression.
+    numeric = ["chunkValue", *INTEGERS]
+    r(
+        ["checkName", [*numeric, *ops, "length", "not", "rb", "rs", "rp"]],
+        ["syntax.error.statement"],
+    )
+    for state in ("methodName", "memberName", "memberExpr", "nextTarget"):
+        r([state, [*numeric, "eq", "comma", "rp", "rb", "rs"]], ["syntax.error.statement"])
+    r(
+        ["tailLiteral", "eq", ["paren", "argument", "stmtParen", "stmtIndex", "subscript"]],
+        ["syntax.error.statement"],
+    )
     for state in [
         "checkStmt",
         "checkLocal",

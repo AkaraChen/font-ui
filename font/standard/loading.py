@@ -7,7 +7,9 @@ from machine import bank, rename, reorder
 from runtime import COUNT, DATA, ENV, PTR, STRING, VAL
 
 
-def loader(m, register, promote, take, push, pop, remove, getenv, registry, copy, drop):
+def loader(
+    m, register, promote, take, push, pop, remove, getenv, registry, copy, drop, invalidate_outer
+):
     a = m.a
     r = m.rule
     proj = m.projection
@@ -16,17 +18,25 @@ def loader(m, register, promote, take, push, pop, remove, getenv, registry, copy
     stream = [*B, "close"]
     text, _ = register("text", stream)
     unlexed, get = register("chunkByte", stream)
-    labels = bank("chunkStart", len(ENTRIES))
-    slots = bank("chunkSlot", len(ENTRIES) + 1)
-    m.hide(labels, slots)
+    labels = bank("chunkStart", len(ENTRIES) - 1)
+    slots = bank("chunkSlot", len(ENTRIES))
+    # A rejected load never creates a callable object. Use one provisional
+    # cursor during lexing and syntax checking, then commit a permanent
+    # label only for a successfully validated chunk. The text reader
+    # finishes before this marker is created, so nested loads are safe.
+    pending = "checkingChunk"
+    m.hide(labels, slots, pending, "discardedChunk")
     m.start.append(slots[0])
+    clear = proj([(["H", pending], [(1, a.change({pending: "discardedChunk"}))])])
+    validate = proj([(["H", pending], [(1, a.change({pending: [pending, PC]}))])])
     select = proj(
         [
             (
-                ["H", "selectChunk", slot],
+                ["H", pending, "assignEntry", slot],
                 [
-                    (2, a.change({slot: dest})),
-                    (1, a.change({"selectChunk": [label, "chunkNext", entry]})),
+                    (3, a.change({slot: dest})),
+                    (2, a.change({"assignEntry": ["createLoaded", entry]})),
+                    (1, a.change({pending: label})),
                 ],
             )
             for label, entry, slot, dest in zip(labels, ENTRIES, slots, slots[1:])
@@ -73,31 +83,45 @@ def loader(m, register, promote, take, push, pop, remove, getenv, registry, copy
     )
     move(["readerConcat", PTR, VAL], ["readerBody", 3, 2])
     r(["got", VAL, "pieceType", VAL, VAL, S, ENV], ["received", COUNT[2], "readerError", "nil"])
-    r(["compileString", VAL], ["print", 2, text["close"], "collectSource"])
+    r(
+        ["compileString", VAL],
+        ["print", 2, text["close"], "collectSource"],
+        before=[clear, invalidate_outer],
+    )
     # Transfer the byte stream to a private register before number or
     # string conversions can reuse the output port.
     copyText = a.change({text[v]: unlexed[v] for v in stream})
-    finish = a.change({"collectSource": "selectChunk"})
+    finish = a.change({"collectSource": [pending, "chunkNext", "compileFrame"]})
     rows = [
         (["H", *[[text[v] for v in B]] * n], [(i, copyText) for i in range(1, n + 1)])
         for n in (16, 8, 4, 2, 1)
     ]
     rows.append((["H", text["close"], "collectSource"], [(1, copyText), (2, finish)]))
     transfer = proj(rows)
-    r(["collectSource"], ["collectSource"], after=[transfer, select])
+    r(["collectSource"], ["collectSource"], after=[transfer])
     r(["chunkNext"], ["chunkIn", "?"], after=get)
     r(["chunkIn", "close"], ["src.eof", "chunkCheck"])
+    r(
+        ["chunkCheck", "compileFrame"],
+        ["validate", "checkLoaded", "compileFrame"],
+        after=[push, validate],
+    )
     for label, entry in zip(labels, ENTRIES):
         seek = proj([(["H", label], [(1, a.change({label: [label, PC]}))])])
-        r(["chunkCheck", entry], ["validate", "checkLoaded", entry], after=[push, seek])
         r(["invoke", "closure", ENV, entry, PTR], ["chunkEnv", "?", 3], after=[push, seek, *getenv])
+    start = proj([(["H", "scriptStart"], [(1, a.change({"scriptStart": ["scriptStart", PC]}))])])
+    r(
+        ["invoke", "closure", ENV, "mainEntry", PTR],
+        ["chunkEnv", "?", 3],
+        after=[push, start, *getenv],
+    )
     env, _ = register("env", ENV)
     caller, _ = register("caller", ENV)
     r(["chunkEnv", ENV, ENV], [(2, caller), (3, env), "collectRest", "nil", U[0], "varargsRef"])
     r(
-        ["checkStmt", "eof", "checkLoaded", ENTRIES, ENV],
-        ["createLoaded", 4, 5],
-        after=[remove, pop],
+        ["checkStmt", "eof", "checkLoaded", "compileFrame", ENV],
+        ["assignEntry", 5],
+        after=[remove, pop, select],
     )
     move(["createLoaded", ENTRIES, ENV], ["new", "closure", 3, 2, "got"])
     # Literals stay with their tokens, using the existing collector root
@@ -164,7 +188,7 @@ def loader(m, register, promote, take, push, pop, remove, getenv, registry, copy
     r(["chunkBracket", stream, U[0], "textBlock"], ["src.ls", "chunkIn", 2])
     r(["chunkBracket", B, levels, "textBlock"], ["lexFail", "badString"])
     r(
-        ["chunkBracket", "close", levels, "textBlock", ENTRIES, ENV],
+        ["chunkBracket", "close", levels, "textBlock", "compileFrame", ENV],
         ["received", COUNT[2], "badString", "nil"],
     )
     for first, second, tag in [(10, 13, "longLF"), (13, 10, "longCR")]:
@@ -179,7 +203,7 @@ def loader(m, register, promote, take, push, pop, remove, getenv, registry, copy
         )
     r(["longStart", stream], ["longBody", 2])
     r(
-        ["longBody", "close", levels, modes, S, ENTRIES, ENV],
+        ["longBody", "close", levels, modes, S, "compileFrame", ENV],
         ["received", COUNT[2], "badString", "nil"],
     )
     r(["longBody", B[93], levels], ["longClose", "?", U[0], 3], after=get)
@@ -236,6 +260,14 @@ def loader(m, register, promote, take, push, pop, remove, getenv, registry, copy
     initial = chars(ascii_letters + "_")
     digit = chars(digits)
     word = initial + digit
+    # Non-ASCII bytes, controls and punctuation that cannot start a
+    # token are errors only outside quoted strings and comments. Drain
+    # the complete input, including a partial name and any open blocks.
+    illegal = [*B[:9], *B[14:32], *B[127:], *chars("!$?@\u005c\u0060")]
+    r(["chunkIn", illegal], ["lexFail", "badOperand"])
+    r(["chunkWord", illegal], ["badNameByte"])
+    r(["badNameByte", word], ["badNameByte"])
+    r(["badNameByte", "wordEnd"], ["lexFail", "badOperand"])
     r(["chunkIn", initial], ["chunkWord", "?", 2, "wordEnd"], after=get)
     r(["chunkWord", word], ["chunkWord", "?", 2], after=get)
     for k in ["return", "true", "false", "nil", "and", "or", "not"]:
@@ -326,13 +358,13 @@ def loader(m, register, promote, take, push, pop, remove, getenv, registry, copy
     for block in (cond, branches, done, LOOP, REPEAT, NEXT, "endDo"):
         r(["chunkCheck", block], ["unfinishedBlock"])
         r(["unfinishedBlock", block], ["unfinishedBlock"])
-    r([*kw("end"), ENTRIES], ["rejectEnd", 2, 7])
-    r(["rejectEnd", "close", ENTRIES, ENV], ["received", COUNT[2], "badOperand", "nil"])
+    r([*kw("end"), "compileFrame"], ["rejectEnd", 2, 7])
+    r(["rejectEnd", "close", "compileFrame", ENV], ["received", COUNT[2], "badOperand", "nil"])
     r(["rejectEnd", B], ["lexFail", "badOperand"])
     for f in functions:
         r(["chunkCheck", f], ["unfinishedBlock"])
         r(["unfinishedBlock", f], ["unfinishedBlock"])
-    r(["unfinishedBlock", ENTRIES, ENV], ["received", COUNT[2], "badOperand", "nil"])
+    r(["unfinishedBlock", "compileFrame", ENV], ["received", COUNT[2], "badOperand", "nil"])
     for k in [
         "local",
         "global",
@@ -415,7 +447,7 @@ def loader(m, register, promote, take, push, pop, remove, getenv, registry, copy
         ["src.chunkValue", (2, rename(PTR, registry)), "chunkIn", 4],
     )
     r(
-        ["got", "nil", "numericChunk", "close", ENTRIES, ENV],
+        ["got", "nil", "numericChunk", "close", "compileFrame", ENV],
         ["received", COUNT[2], "badNumeral", "nil"],
     )
     r(["got", "nil", "numericChunk", B], ["lexFail", "badNumeral"])
@@ -429,7 +461,7 @@ def loader(m, register, promote, take, push, pop, remove, getenv, registry, copy
             ["chunkStr", quote, quote, PTR],
             ["src.chunkString", (4, rename(PTR, registry)), "chunkNext"],
         )
-    r(["chunkStr", "close", q, S, ENTRIES, ENV], ["received", COUNT[2], "badString", "nil"])
+    r(["chunkStr", "close", q, S, "compileFrame", ENV], ["received", COUNT[2], "badString", "nil"])
     r(["chunkStr", B[92]], ["chunkEscape", "?"], after=get)
     r(["chunkStr", chars("\r\n"), q, S], ["lexFail", "badString"])
     r(["chunkStr", B], ["chunkAppend", (2, rename(B, SINGLE))])
@@ -484,7 +516,10 @@ def loader(m, register, promote, take, push, pop, remove, getenv, registry, copy
         )
         r([stage, "close", *tail, q, S], ["nearToken", SINGLE[39], *suffix, "sourceEnded"])
 
-    r(["chunkEscape", "close", q, S, ENTRIES, ENV], ["received", COUNT[2], "badString", "nil"])
+    r(
+        ["chunkEscape", "close", q, S, "compileFrame", ENV],
+        ["received", COUNT[2], "badString", "nil"],
+    )
     invalid("chunkEscape", "badEscape", "")
     invalid("escapeX", "badHexDigit", "x")
     invalid("escapeX2", "badHexDigit", "x", S)
@@ -497,7 +532,7 @@ def loader(m, register, promote, take, push, pop, remove, getenv, registry, copy
             ["nearToken", S, quote, S],
             ["new", "pair", 2, 4, "chunkPair", "nearJoined", literalByte[quote]],
         )
-    r(["nearToken", PTR, "sourceEnded", ENTRIES, ENV], ["received", COUNT[2], 2, "nil"])
+    r(["nearToken", PTR, "sourceEnded", "compileFrame", ENV], ["received", COUNT[2], 2, "nil"])
     r(["nearToken", PTR, "discardTail"], ["lexFail", 2])
     # Ignore leading zeros but require a digit. Never allow the base
     # converter to wrap a long Unicode escape modulo 2^64.
@@ -536,19 +571,30 @@ def loader(m, register, promote, take, push, pop, remove, getenv, registry, copy
     move(["chunkAppend", S, q, S], ["new", "pair", 2, 4, "chunkPair", "stringStep", 3])
     move(["chunkPair", PTR, "stringStep", q], ["chunkMore", 4, 2])
     r(["chunkMore"], ["chunkStr", "?"], after=get)
+    pending_blocks = [*cond, *branches, *done, *LOOP, *REPEAT, *NEXT, *functions, "endDo"]
+    r(
+        [
+            "dropSourceByte",
+            "close",
+            ["badString", "badNumeral", "badOperand", *PTR],
+            pending_blocks,
+        ],
+        ["dropSourceByte", "close", 3],
+    )
     for err in ["badString", "badNumeral", "badOperand"]:
         r(["lexFail", err], ["dropSourceByte", "?", err], after=get)
         r(["dropSourceByte", B, err], ["lexFail", err])
-        r(["dropSourceByte", "close", err, ENTRIES, ENV], ["received", COUNT[2], err, "nil"])
+        r(["dropSourceByte", "close", err, "compileFrame", ENV], ["received", COUNT[2], err, "nil"])
     r(["lexFail", PTR], ["dropSourceByte", "?", 2], after=get)
     r(["dropSourceByte", B, PTR], ["lexFail", 3])
-    r(["dropSourceByte", "close", PTR, ENTRIES, ENV], ["received", COUNT[2], 3, "nil"])
+    r(["dropSourceByte", "close", PTR, "compileFrame", ENV], ["received", COUNT[2], 3, "nil"])
     for err, msg in [
         ("syntax.error.statement", "badOperand"),
         ("syntax.error.return", "badOperand"),
         ("syntax.error.operand", "badOperand"),
         ("syntax.error.paren", "badGroup"),
         ("syntax.error.for", "badOperand"),
+        ("syntax.error.vararg", "badOperand"),
     ]:
         r(
             [
@@ -559,6 +605,7 @@ def loader(m, register, promote, take, push, pop, remove, getenv, registry, copy
                     "inThen",
                     "inElse",
                     "inFunc",
+                    "restFunc",
                     "initializer",
                     "argument",
                     "condition",
@@ -571,12 +618,19 @@ def loader(m, register, promote, take, push, pop, remove, getenv, registry, copy
                     "iterExpr",
                     "loopCondition",
                     "untilCond",
+                    "stmtParen",
+                    "stmtIndex",
+                    "subscript",
+                    "callStatement",
+                    "tableKey",
+                    "tableField",
+                    "methodTable",
                 ],
             ],
             [err],
         )
         r(
-            [err, "checkLoaded", ENTRIES, ENV],
+            [err, "checkLoaded", "compileFrame", ENV],
             ["received", COUNT[2], msg, "nil"],
             after=[remove, pop],
         )

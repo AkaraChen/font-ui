@@ -183,7 +183,7 @@ def output(m, proj, copy, drop, register, promote):
     # A separate cursor walks the literal's glyphs in the original code.
     r(["print", "builtinSource"], [char(c) for c in "=[C]"])
     r(["print", "builtinShort"], [char(c) for c in "[C]"])
-    for form in ("local", "global", "field", "method"):
+    for form in ("local", "global", "field", "method", "main"):
         r(["print", form + "Kind"], [char(c) for c in form])
     r(["print", "preloadOrigin"], [char(c) for c in ":preload:"])
     r(["print", "packageConfig"], [text[BYTES[b]] for b in b"/\n;\n?\n!\n-\n"])

@@ -221,11 +221,22 @@ def tables(m, look, take, register, get_target, target, promote, argc):
         after=get_target,
     )
     r(["sizeOf", ["string", "pair"], VAL, VAL, PTR], ["countBytes", 5])
-    r(["array", "table", ENV, INT], ["seekEntry", 3])
+    r(["array", "table", PTR, INT], ["read", 3, "entry"])
+    r(["array", "table", "nil", INT], ["seekEntry", 3])
     r(["seekEntry", "nil", keys], ["got", "nil"])
     r(["seekEntry", PTR], ["read", 2, "entry"])
     # The next link remains on the stack while general value equality
     # (including a string tree comparison) runs.
+    # Interned source names are equal exactly when their glyphs agree.
+    # Preserve the match continuation for next(), including shadowed
+    # entries. Dynamically loaded names keep the byte comparison path.
+    from lex import DYNAMIC
+
+    interned = [n for n in NAMES if n not in DYNAMIC]
+    for name in interned:
+        r(["entry", VAL, name, ENV, name], ["sameValue", "matched", 2, 4, 5])
+    r(["entry", VAL, interned, PTR, interned], ["read", 4, "entry", 5])
+    r(["entry", VAL, interned, "nil", interned], ["seekEntry", 4, 5])
     key, get_key = register("lookupKey", keys)
     r(
         ["entry", VAL, keys, ENV, keys],
@@ -238,8 +249,6 @@ def tables(m, look, take, register, get_target, target, promote, argc):
     strings = list(KEY_STRINGS.values())
     for name in strings:
         r(["compare", name, name], ["sameValue"])
-    from lex import DYNAMIC
-
     dynamic_keys = [KEY_STRINGS[n] for n in DYNAMIC]
     static_keys = [k for k in strings if k not in dynamic_keys]
     other_names = [k for k in names if k not in DYNAMIC]
@@ -253,7 +262,8 @@ def tables(m, look, take, register, get_target, target, promote, argc):
     r(["compare", "metaSlot", keys], ["different"])
     r(["compare", keys, "metaSlot"], ["different"])
     r(["sameValue", "matched", VAL, ENV, keys], ["got", 3])
-    r(["different", "matched", VAL, ENV, keys], ["seekEntry", 4, 5])
+    r(["different", "matched", VAL, PTR, keys], ["read", 4, "entry", 5])
+    r(["different", "matched", VAL, "nil", keys], ["seekEntry", 4, 5])
 
     # A non-nil append at the next consecutive integer extends a sequence.
     # Updating an existing field leaves its length and older entries intact.
@@ -292,7 +302,7 @@ def tables(m, look, take, register, get_target, target, promote, argc):
 
 def concatenate(m, register, promote):
     """Walk actual numeric keys, including ranges and separator values."""
-    from lex import SIGNED, SPELL
+    from lex import SIGNED, SPELL, TYPES
     from runtime import COUNT, STRING
 
     r = m.rule
@@ -301,7 +311,8 @@ def concatenate(m, register, promote):
     text = [*STRING, *PTR, *SIGNED]
     ptr, get_ptr = register("target", PTR)
     value, get_value = register("subject", [*STRING, *PTR])
-    index, get_index = register("position", INT)
+    num = [*SIGNED, *PTR]
+    index, get_index = register("target", num)
     step = rename(INT[:-1], INT[1:])
     # Reuse the dense-join path until a table acquires a metatable.
     # Otherwise ask the receiver for its length before indexing it.
@@ -312,7 +323,7 @@ def concatenate(m, register, promote):
     for n, args, rest in [
         (1, [PTR], [one, empty, 3]),
         (2, [text, PTR], [one, 3, 4]),
-        (3, [INT, text, PTR], [3, 4, 5]),
+        (3, [num, text, PTR], [3, 4, 5]),
     ]:
         r(
             ["call", COUNT[n], *args, "table.concat"],
@@ -321,7 +332,7 @@ def concatenate(m, register, promote):
         )
     r(["concatSize", "table", ENV, INT], ["concatRange", 4])
     r(
-        ["concatMeta", "table", ENV, INT, INT, text, PTR],
+        ["concatMeta", "table", ENV, INT, num, text, PTR],
         [
             "indexed",
             "metaSlot",
@@ -349,13 +360,13 @@ def concatenate(m, register, promote):
             ],
             ["raise", "tableExpected"],
         )
-    r(["got", INT, "concatSize"], ["concatRange", 2])
-    r(["call", COUNT[4], INT, INT, text, PTR, "table.concat"], ["concatRange", 3, 4, 5, 6])
-    r(["concatRange", INT, INT], ["le", 2, (2, index), 3, "canConcat", "?", 3], after=get_index)
-    r(["got", "false", "canConcat", INT, INT, text, PTR], ["got", empty])
+    r(["got", num, "concatSize"], ["concatRange", 2])
+    r(["call", COUNT[4], num, num, text, PTR, "table.concat"], ["concatRange", 3, 4, 5, 6])
+    r(["concatRange", num, num], ["le", 2, (2, index), 3, "canConcat", "?", 3], after=get_index)
+    r(["got", "false", "canConcat", num, num, text, PTR], ["got", empty])
     r(["got", "true", "canConcat"], ["partAdded", empty])
     r(
-        ["partAdded", [*STRING, *PTR], INT, INT, text, PTR],
+        ["partAdded", [*STRING, *PTR], num, num, text, PTR],
         ["metaRead", "?", "?2", "appendPart", 2, 3, 4, (4, index), 5, 6, (6, ptr)],
         after=[*get_index, promote("?2"), *get_ptr],
     )
@@ -365,28 +376,64 @@ def concatenate(m, register, promote):
     r(
         [
             "partType",
-            ["pair", "string", "decimalValue", "repetition", "delimited", "identityString"],
+            [
+                "pair",
+                "string",
+                "decimalValue",
+                "wideNumber",
+                "longBits",
+                "repetition",
+                "delimited",
+                "identityString",
+            ],
             DATA,
             DATA,
             PTR,
         ],
         ["joinPart", 5],
     )
-    r(["partType", DATA, DATA, DATA, PTR], ["badPart"])
+    r(["partType", DATA, DATA, DATA, PTR], ["badPart", 5])
     r(["got", [*STRING, *SIGNED], "appendPart"], ["joinPart", 2])
-    r(["got", VAL, "appendPart"], ["badPart"])
-    r(["badPart", [*STRING, *PTR], INT, INT, text, PTR], ["raise", "nil"])
+    r(["got", VAL, "appendPart"], ["badPart", 2])
+    # Report the actual element type and the current (possibly signed
+    # or machine-width) index. Keep the error as an ordinary Lua string.
+    r(
+        ["badPart", VAL, [*STRING, *PTR], num, num, text, PTR],
+        ["call", COUNT[1], 2, "type", "badPartType", 5],
+    )
+    r(["got", TYPES, "badPartType", num], ["new", "pair", 2, "badConcatPart", "badPartAt", 4])
+    r(["badPartAt", PTR, num], ["new", "pair", "badConcatIndex", 2, "badPartIndex", 3])
+    r(
+        ["badPartIndex", PTR, num],
+        ["call", COUNT[1], "?", "tostring", "badPartValue", 2, (3, index)],
+        after=get_index,
+    )
+    r(["got", text, "badPartValue", PTR], ["new", "pair", 2, 4, "badPartTail"])
+    r(["badPartTail", PTR], ["new", "pair", "badConcatEnd", 2, "badPartError"])
+    r(["badPartError", PTR], ["raise", 2])
     r(["joinPart", text, [*STRING, *PTR]], ["new", "pair", 2, 3, "endPart"])
     r(
-        ["endPart", PTR, INT, INT],
+        ["endPart", PTR, num, num],
         ["compare", "?", "?2", "moreConcat", 2, 3, (3, index), 4, (4, index)],
         after=[*get_index, promote("?2"), *get_index],
     )
-    r(["sameValue", "moreConcat", PTR, INT, INT, text, PTR], ["got", 3])
+    r(["sameValue", "moreConcat", PTR, num, num, text, PTR], ["got", 3])
     r(
-        ["different", "moreConcat", PTR, INT, INT[:-1], [*STRING, *PTR], PTR],
+        ["different", "moreConcat", PTR, num, INT[:-1], [*STRING, *PTR], PTR],
         ["new", "pair", "?", 3, "partAdded", 4, (5, step), 6, (6, value), 7],
         after=get_value,
+    )
+
+    # Test the endpoint before incrementing to avoid wrapping maxinteger.
+    r(
+        ["different", "moreConcat", PTR, num, num, [*STRING, *PTR], PTR],
+        ["add", one, "?", "nextConcat", 3, 4, (5, index), 6, 7],
+        after=get_index,
+    )
+    move = reorder(m, *register("target", DATA), promote)
+    move(
+        ["got", num, "nextConcat", PTR, num, [*STRING, *PTR], PTR],
+        ["new", "pair", 6, 4, "partAdded", 5, 2, 6, 7],
     )
 
 

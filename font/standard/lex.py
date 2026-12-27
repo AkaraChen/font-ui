@@ -12,7 +12,7 @@ KEYS = ascii_letters + digits
 LOADED_LOOPS = {"for": 3, "while": 2, "repeat": 2}
 DYNAMIC = bank("chunkID", 10)
 NAMES = bank("id", NAME_COUNT) + DYNAMIC
-ENTRIES = bank("chunkEntry", 16)
+ENTRIES = [*bank("chunkEntry", 16), "mainEntry"]
 FUN = bank("fn", 70)
 END = bank("end", len(FUN))
 IF_COUNT = 32
@@ -280,7 +280,7 @@ ENV_ACCESS = [
     *("debug." + field for field in UPVALUE_FIELDS),
     *(SPELL[field] for field in UPVALUE_FIELDS),
 ]
-ROOT_ACCESS = ["_G", "require", SPELL["require"], SPELL["package"]]
+ROOT_ACCESS = [SPELL["debug"], "_G", "require", SPELL["require"], SPELL["package"]]
 SPELLINGS = ["spell." + n for n in IDENTIFIERS[: -len(DYNAMIC)]]
 LETTERS = [BYTES[ord(c)] for c in ascii_letters + "_" + digits] + ["close"]
 PRESERVED = ["spelling." + g for g in LETTERS]
