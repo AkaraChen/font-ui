@@ -38,6 +38,15 @@ QUANT = ["rxOnce", "rxMaybe", "rxMany", "rxFew", "rxFence"]
 SPECIAL = ["rxAny", "rxEnd", *TESTS]
 CAPTURES = ["rxOpen", "rxClose", "rxPosition"]
 ERRORS = {
+    "badIdentifier": "<name> expected",
+    "badAttribute": "unknown attribute",
+    "badBreak": "break outside loop",
+    "badTable": "expected closing brace",
+    "badArguments": "function arguments expected",
+    "badThen": "'then' expected",
+    "badBlock": "unmatched block delimiter",
+    "badGlobal": "undeclared global variable",
+    "constPrefix": "attempt to assign to const variable '",
     "globalPrefix": "global '",
     "globalSuffix": "' already defined",
     **{

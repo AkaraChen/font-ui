@@ -176,6 +176,7 @@ SPELL = {
         "huge",
         "mininteger",
         "none",
+        "const",
         "charpattern",
         "collect",
         "stop",
@@ -287,7 +288,7 @@ PRESERVED = ["spelling." + g for g in LETTERS]
 STYLES += ["brand", "inverse", "badge"]
 COLORS += ["ink", "border", "accent", "graphite", "silver", "mutedPaint"]
 WORDS = (
-    ["local", "function", "return", "end", "global", "const", "if", "then", "else"]
+    ["local", "function", "return", "end", "global", "if", "then", "else"]
     + [
         "_VERSION",
         "and",

@@ -118,9 +118,29 @@ def syntax(m, look, take, remove, ops):
     policies = ["noGlobals", "readOnlyGlobals", "anyGlobals"]
     bindings = [*mutable.values(), *fixed.values(), *policies]
     pending.extend(bindings)
-    for reason in ["paren", "operand", "statement", "return", "for"]:
+    # A rejected subchunk must remove all of its open productions and
+    # lexical markers before returning to the caller. Never cross the
+    # main/checkLoaded delimiter. Keep the error class as the result.
+    for reason in (
+        "paren",
+        "operand",
+        "statement",
+        "return",
+        "for",
+        "vararg",
+        "local",
+        "attribute",
+        "break",
+        "params",
+        "table",
+        "delimiter",
+        "arguments",
+        "then",
+        "block",
+        "global",
+    ):
         error = "syntax.error." + reason
-        r([error, bindings], [error])
+        r([error, pending], [error])
     # Fuse token consumption and lookahead. Both use the same cursor
     # and this avoids an extra round trip to distant source tokens.
     look(["validate"], ["checkStmt"])
@@ -185,11 +205,11 @@ def syntax(m, look, take, remove, ops):
     look(["constName", "mul"], ["checkStmt", "readOnlyGlobals"], [take])
     look(["checkStmt", "local"], ["checkLocal"], [take])
     look(["checkLocal", "lt"], ["prefixAttr"], [take])
-    look(["prefixAttr", "const"], ["prefixClose"], [take])
+    look(["prefixAttr", SPELL["const"]], ["prefixClose"], [take])
     look(["prefixClose", "gt"], ["constName"], [take])
     look(["constName", names], ["fixedInit", (2, fixed)], [take])
     look(["fixedInit", "lt"], ["prefixRepeat"], [take])
-    look(["prefixRepeat", "const"], ["prefixEnd"], [take])
+    look(["prefixRepeat", SPELL["const"]], ["prefixEnd"], [take])
     look(["prefixEnd", "gt"], ["fixedInit"], [take])
     look(["fixedInit", "comma"], ["constName"], [take])
     r(["fixedInit", TOKENS], ["optionalInit", 2])
@@ -197,7 +217,7 @@ def syntax(m, look, take, remove, ops):
     freeze = {mutable[n]: fixed[n] for n in names}
     look(["optionalInit", "lt", list(freeze)], ["localAttr", (3, freeze)], [take])
     look(["optionalInit", "attrClose", list(freeze)], ["optionalInit", (3, freeze)], [take])
-    look(["localAttr", "const"], ["constClose"], [take])
+    look(["localAttr", SPELL["const"]], ["constClose"], [take])
     r(["localAttr", TOKENS], ["syntax.error.attribute"])
     look(["constClose", "gt"], ["optionalInit"], [take])
     r(["constClose", TOKENS], ["syntax.error.attribute"])
@@ -218,6 +238,16 @@ def syntax(m, look, take, remove, ops):
     look(["tailLiteral", "rp", "stmtParen"], ["checkName"], [take])
     r(["tailLiteral", "eof", "stmtParen"], ["syntax.error.paren"])
     look(["checkStmt", names], ["checkTarget", 2], [take])
+    from runtime import KEY_STRINGS
+
+    capture_name = m.a.change(
+        {
+            mark: [mark, "bus." + KEY_STRINGS[key]]
+            for key, mark in fixed.items()
+            if key in KEY_STRINGS
+        }
+    )
+    r(["syntax.error.const", list(KEY_STRINGS.values()), pending], ["syntax.error.const", 2])
     invalid = m.a.change({"checkName": "syntax.error.const"})
     denied = m.a.change({"checkName": "syntax.error.global"})
     # Policies are defaults. They must not hide a local declared before
@@ -233,7 +263,7 @@ def syntax(m, look, take, remove, ops):
     for n in NAMES + list(SPELL.values()) + ["self", "n", "_VERSION", "_G", "_ENV", *BUILTINS]:
         probe = m.a.context(
             [
-                (["H", "checkName", list(fixed.values())], [(1, invalid)]),
+                (["H", "checkName", list(fixed.values())], [(2, capture_name), (1, invalid)]),
                 (["H", ["checkName", "tailExpr"], [*mutable.values(), *fixed.values()]], []),
                 (["H", ["checkName", "tailExpr"]], [(0, policy)]),
             ],

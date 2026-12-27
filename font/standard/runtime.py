@@ -843,6 +843,8 @@ def runtime(m):
         "globalList",
         "baseField",
         "globalMessage",
+        "constMessage",
+        "constError",
         "globalError",
         "moduleList",
         "packageHead",
@@ -927,14 +929,14 @@ def runtime(m):
     r(["globalDecl", "mul"], ["stmt"], [take])
     r(["globalDecl", SPELL["none"]], ["stmt"], [take])
     look(["globalDecl", "lt"], ["attribute"], [take])
-    look(["attribute", "const"], ["bracket"], [take])
+    look(["attribute", SPELL["const"]], ["bracket"], [take])
     look(["bracket", "gt"], ["defaultGlobal"], [take])
     m.hide("constGlobals")
     r(["defaultGlobal", "mul"], ["constGlobals", "stmt"], [take])
     look(["defaultGlobal", NAMES], ["globalInit", 2, "globalTargets"], [take])
     look(["globalDecl", NAMES], ["globalInit", 2, "globalTargets"], [take])
     look(["globalInit", "lt"], ["globalAttribute"], [take])
-    look(["globalAttribute", "const"], ["globalClose"], [take])
+    look(["globalAttribute", SPELL["const"]], ["globalClose"], [take])
     look(["globalClose", "gt"], ["globalInit"], [take])
     # Explicit globals are lexical aliases to _ENV fields. Evaluate the
     # entire RHS in the previous scope before installing the aliases.
@@ -989,15 +991,15 @@ def runtime(m):
     r(["globalResults", "endResults", "globalTargets"], ["stmt"])
     look(["statement", "local"], ["localName"], [take])
     look(["localName", "lt"], ["prefixLocal"], [take])
-    look(["prefixLocal", "const"], ["prefixLocalClose"], [take])
+    look(["prefixLocal", SPELL["const"]], ["prefixLocalClose"], [take])
     look(["prefixLocalClose", "gt"], ["localName"], [take])
     for state in ("pairEq", "tripleEq"):
         look([state, "lt"], [state + "Attr"], [take])
-        look([state + "Attr", "const"], [state + "Close"], [take])
+        look([state + "Attr", SPELL["const"]], [state + "Close"], [take])
         look([state + "Close", "gt"], [state], [take])
     look(["localName", NAMES], ["equals", 2], [take])
     look(["equals", "lt", NAMES], ["localAttribute", 3], [take])
-    look(["localAttribute", "const"], ["finishAttr"], [take])
+    look(["localAttribute", SPELL["const"]], ["finishAttr"], [take])
     look(["finishAttr", "gt"], ["equals"], [take])
     r(["equals", "eq", NAMES], ["expr", "let", 3], [take])
     look(["equals", "comma", NAMES], ["secondName", 3], [take])

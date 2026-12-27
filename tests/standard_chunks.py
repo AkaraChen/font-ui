@@ -2296,6 +2296,305 @@ def matrix(workers=1):
         2,
         fuel=8192,
     )
+    # The identifier const is contextual. Both malformed and successfully
+    # loaded declarations must preserve earlier closures and their labels.
+    check(
+        "load-const-1",
+        'local f,e=load("local a<const> = 1; a=2") assert(not f and string.find(e,"attempt to assign to const variable \'a\'"))',
+        1,
+    )
+    check(
+        "load-const-2",
+        'local f,e=load("local a<const> = 1; if false then a=2 end") assert(not f and string.find(e,"\'a\'"))',
+        1,
+        fuel=8192,
+    )
+    check(
+        "load-const-3",
+        'local f,e=load("local x, y <const>, z = 10, 20, 30; x = 11; y = 12") assert(not f and string.find(e,"\'y\'"))',
+        1,
+        fuel=8192,
+    )
+    check(
+        "load-const-4",
+        'local f,e=load("local a, b<const> = 2,3; b,a=3,7") assert(not f and string.find(e,"\'b\'"))',
+        1,
+        fuel=8192,
+    )
+    check(
+        "load-const-5",
+        'local f,e=load("local<const> x = 1; function x() end") assert(not f and string.find(e,"\'x\'"))',
+        1,
+        fuel=8192,
+    )
+    check(
+        "load-const-6",
+        'local f,e=load("local x<const> = 2; local function f() x=3 end") assert(not f and string.find(e,"\'x\'"))',
+        1,
+        fuel=8192,
+    )
+    check(
+        "load-const-7",
+        'local f,e=load("local a<const> = 1; do local a=2 a=3 end return a") assert(f and f()==1)',
+        1,
+    )
+    check(
+        "load-const-8",
+        'local f=load("local a<const> = {}; a.x=2 return a.x") assert(f and f()==2)',
+        1,
+    )
+    check(
+        "load-const-9",
+        'local f=load("local a<const> = 2; local function x(a) a=a+4 return a end return x(5)") assert(f and f()==9)',
+        1,
+        fuel=8192,
+    )
+    check("load-const-10", 'local f=load("local a<const> = 2; return a") assert(f and f()==2)', 1)
+    check(
+        "load-const-11",
+        'local f=load("function f(x) return x+1 end return f(4)") assert(f and f()==5)',
+        1,
+    )
+    check(
+        "load-const-12",
+        'local f=load("local function f(y) return y*2 end return f(6)") assert(f and f()==12)',
+        1,
+    )
+    check("load-const-13", 'local f,e=load("local x <const> = 2 x=3") assert(f)', 0, status=FAILED)
+    check(
+        "load-const-14",
+        'local f,e=load("local x <const> = 2 x=3") assert(e and string.find(e,"\'y\'"))',
+        0,
+        status=FAILED,
+        fuel=8192,
+    )
+    check(
+        "load-const-15",
+        'local f=load("local a<const> = 8; return a") assert(f and f()==7)',
+        0,
+        status=FAILED,
+    )
+    check(
+        "load-const-16",
+        'local f,e=load("global XX <const>; XX = 10") assert(not f and string.find(e,"\'XX\'"))',
+        1,
+        fuel=8192,
+    )
+    check(
+        "load-const-17",
+        'local f,e=load("local _ENV; global XX <const>; XX = 10") assert(not f and string.find(e,"\'XX\'"))',
+        1,
+        fuel=8192,
+    )
+    check(
+        "load-const-18",
+        "local a=load(\"return 'x'\") local b=load(\"local c <const> = 3 c=2\") local c=load(\"return 'y'\") assert(a()=='x' and not b and c()=='y')",
+        1,
+    )
+    check("load-const-19", "local f=load(\"return 'const'\") assert(f()=='const')", 1)
+    check(
+        "load-const-20",
+        'local f,e=load("local code<const> = 2; code=5") assert(e and string.find(e,"\'code\'"))',
+        1,
+        fuel=8192,
+    )
+    check(
+        "load-reuse-1",
+        'local old=load("return function(n) return n+3 end")() for i=1,10 do local f=load("local a<const> = 3; function x() a=1 end") assert(not f) end local newer=load("return function(x) return x*5 end")() assert(old(8)==11 and newer(8)==40)',
+        11,
+        fuel=8192,
+    )
+    check(
+        "load-reuse-2",
+        'for i=1,10 do local f=load("return function() return + end") assert(not f) end local a=load("return function(n) return n end")() assert(a(6)==6)',
+        11,
+        fuel=8192,
+    )
+    check(
+        "load-reuse-3",
+        'for i=1,10 do local f=load("return function()") assert(not f) end local a=load("return function(n) return n+6 end")() assert(a(6)==12)',
+        11,
+        fuel=8192,
+    )
+    check(
+        "load-reuse-4",
+        'local f=load("return function(n) return n end")() for i=1,9 do local b=load("local y<const> = 1; function foo() function g() y=0 end end") assert(not b) end local h=load("return function(x) return x-1 end")() assert(h(8)==7 and f(8)==8)',
+        10,
+        fuel=8192,
+    )
+    check(
+        "load-reuse-5",
+        'for i=1,10 do local f=load("local function f(n) return \'\\\\xQ\' end") assert(not f) end local h=load("return function() return 7 end")() assert(h()==7)',
+        11,
+        fuel=8192,
+    )
+    check(
+        "load-reuse-6",
+        'local f=load("return function(x) return x+1 end")() for i=1,8 do local a=load("function z()") assert(not a) end collectgarbage() local g=load("return function(x) return x*3 end")() assert(f(5)==6 and g(5)==15)',
+        9,
+        fuel=8192,
+    )
+    check(
+        "load-reuse-7",
+        'local f=load("return function(x) return x+1 end")() for i=1,8 do local a=load("function z()") assert(not a) end local g=load("return function(x) return x*3 end")() assert(f(5)==15)',
+        8,
+        status=FAILED,
+        fuel=8192,
+    )
+    check(
+        "load-reuse-8",
+        'local f=load("local function a(x) return x+10 end return function(y) return a(y) end")() assert(f(8)==18)',
+        1,
+        fuel=8192,
+    )
+    check(
+        "load-reuse-9",
+        'local f,e=load("local a<const> = 1; function h() a=3 end") assert(not f and string.find(e,"\'a\'"))',
+        1,
+        fuel=8192,
+    )
+    check(
+        "load-reuse-10",
+        'local a=load("local a<const> = 1; function h() a=3 end") assert(a)',
+        0,
+        status=FAILED,
+    )
+    check(
+        "load-reuse-11",
+        'local a=load("local y<const> = 1; return function(x) return x+y end")() local b=load("local y<const> = 2; return function(x) return x+y end")() assert(a(1)==2 and b(1)==3 and a(2)==3)',
+        1,
+        fuel=8192,
+    )
+    check(
+        "load-reuse-12",
+        'local f=load("local function inc(y) return y+1 end return inc(6)") assert(f()==7 and f()==7)',
+        1,
+        fuel=8192,
+    )
+    check(
+        "load-reuse-13",
+        'local f=load("return function() return function() return 17 end end")() local t=load("local y<const> = 1; function f() y=2 end") local h=load("return function() return 9 end")() assert(not t and f()()==17 and h()==9)',
+        1,
+    )
+    check("load-reuse-14", 'local f=load("local const=4 return const") assert(f and f()==4)', 1)
+    check(
+        "load-reuse-15",
+        'local f=load("local x=1; local const=3; return x<const") assert(f and f())',
+        1,
+    )
+    check("load-labels-1", "local const=4 local a=2 assert(const==4 and a<const)", 1)
+    check("load-labels-2", "local const<const> = 4 assert(const==4)", 1)
+    check(
+        "load-labels-3",
+        'local k="const" local t={const="ok"} assert(t[k]=="ok" and t.const=="ok")',
+        1,
+    )
+    check(
+        "load-labels-4",
+        'local f=load("local const=5 local t={const=3} return const+t.const") assert(f()==8)',
+        1,
+    )
+    check(
+        "load-labels-5",
+        'local f,e=load("local const<const> = 1; const=3") assert(f==nil and string.find(e,"\'const\'"))',
+        1,
+        fuel=8192,
+    )
+    check(
+        "load-labels-6",
+        'local foo=3 local c=load("local <const> foo=10; return foo") assert(c()==10 and foo==3)',
+        1,
+    )
+    check("load-labels-7", 'local f,e=load("local a<foo> = 1;return a") assert(not f and e)', 1)
+    check(
+        "load-labels-9",
+        'local f=load("if true then return 42 else return 47 end") for i=1,8 do local g=load("if true then return + else return 0 end") assert(not g) end local h=load("if false then return 1 else return 2 end") assert(f()==42 and h()==2)',
+        9,
+        fuel=8192,
+    )
+    check(
+        "load-labels-10",
+        'for i=1,10 do local a=load("if true then") assert(not a) end assert(load("if 1 then return true end")())',
+        11,
+        fuel=8192,
+    )
+    check(
+        "load-labels-11",
+        'for i=1,9 do local f=load("for i=1,8 do return + end") assert(not f) end assert(load("for i=2,4 do return i end")()==2)',
+        10,
+        fuel=8192,
+    )
+    check(
+        "load-labels-12",
+        'for i=1,10 do local f=load("while true do local end") assert(not f) end assert(load("while 1 do return 6 end")()==6)',
+        11,
+        fuel=8192,
+    )
+    check(
+        "load-labels-13",
+        'for i=1,8 do local f=load("repeat local until true") assert(not f) end assert(load("local n=0 repeat n=n+1 until n==4 return n")()==4)',
+        9,
+        fuel=8192,
+    )
+    check(
+        "load-labels-14",
+        'local q=load("if false then return 1 else return 2 end") for i=1,8 do local f=load("if true then return function() return + end end") assert(not f) end local h=load("if true then return function() return 3 end end") assert(q()==2 and h()()==3)',
+        9,
+        fuel=8192,
+    )
+    check(
+        "load-labels-15",
+        'local b=load("if true then return 7 end")() assert(b==8)',
+        0,
+        status=FAILED,
+    )
+    check(
+        "load-labels-16",
+        'local f=load("if false then local a<const> = 1; a=2 end") assert(f)',
+        0,
+        status=FAILED,
+    )
+    check(
+        "load-labels-17",
+        'local f,e=load("local a<const> = 1; if false then a=2 end") assert(not f and not string.find(e,"\'a\'"))',
+        0,
+        status=FAILED,
+        fuel=8192,
+    )
+    check(
+        "load-labels-18",
+        'local f,e=load("local <const> x=2; x=1") assert(not f and e and string.find(e, "\'x\'"))',
+        1,
+        fuel=8192,
+    )
+    check(
+        "load-labels-19",
+        'local n=0 for i=1,8 do n=n+1 local f,e=load("local v<const> = 2;for i=1,3 do v=i end") assert(not f and string.find(e,"\'v\'")) end assert(n==8 and load("for i=10,12 do return i end")()==10)',
+        9,
+        fuel=32768,
+    )
+    check(
+        "load-labels-20",
+        'local f=load("local function add(a,b) return a+b end return add(2,3)") assert(f()==5)',
+        1,
+        fuel=8192,
+    )
+    check(
+        "load-labels-21",
+        'local f=load("local a<const> = 1;do local a=2;a=4 end return a") assert(f()==1)',
+        1,
+    )
+    check(
+        "load-labels-22",
+        'local f=load("local a<const> = 1;local f=function(a) a=a+1 return a end return f(4)") assert(f and f()==5)',
+        1,
+        fuel=8192,
+    )
+    check(
+        "load-labels-23",
+        'local f=load("local a<const> = 1;for a=1,2 do local t=1 end return a") assert(f and f()==1)',
+        1,
+    )
     check("load-text-1", 'assert(type(load)=="function")', 1)
     check("load-text-2", 'assert(type(load("return true"))=="function")', 1)
     check("load-text-3", 'local f=load("return true") assert(f() and f()==true)', 1)

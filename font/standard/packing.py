@@ -34,9 +34,11 @@ class PackedAssembler(Assembler):
                         self.unsafe.add(lookup)
                     else:
                         self.used.add(lookup)
-                # A nested context can even edit a previous slot via
-                # another projection. Only trust the first action.
-                untouched = 0
+                # A direct substitution can edit or expand only its own
+                # glyph. Earlier input slots still have their original
+                # coverage. A nested context may edit even earlier slots
+                # through a projection, so it ends that guarantee.
+                untouched = min(untouched, slot) if lookup in self.candidates else 0
 
     def context(self, rules, **opts):
         self._inspect(rules)

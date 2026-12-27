@@ -136,6 +136,23 @@ SYNTAX_RANGES = [
 RANGES = [
     (
         "library",
+        "locals",
+        184,
+        220,
+        12,
+        "loaded declarations report the actual constant name through nested scopes",
+    ),
+    (
+        "library",
+        "errors",
+        699,
+        701,
+        1,
+        "failed nested load returns nil and the surrounding chunk still runs",
+        [(19, 24), (699, 701)],
+    ),
+    (
+        "library",
         "strings",
         397,
         397,

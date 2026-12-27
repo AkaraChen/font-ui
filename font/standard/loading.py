@@ -27,7 +27,67 @@ def loader(
     pending = "checkingChunk"
     m.hide(labels, slots, pending, "discardedChunk")
     m.start.append(slots[0])
-    clear = proj([(["H", pending], [(1, a.change({pending: "discardedChunk"}))])])
+    from lex import (
+        BODY,
+        ELSE,
+        END,
+        FI,
+        FOR,
+        FUN,
+        IF,
+        LOADED_LOOPS,
+        LOOP,
+        NEXT,
+        REPEAT,
+        SOURCE,
+        UNTIL,
+        WHILE,
+    )
+
+    functions = FUN[-6:]
+    fslots = bank("dynamicFunction", len(functions) + 1)
+    m.hide(fslots, "sourceBoundary")
+    m.start.append(fslots[0])
+    # On a failed compilation the provisional entry remains in the source.
+    # Roll back its paired labels before the next load. Keep both the outer
+    # program and labels of earlier closures outside the scan.
+    cond, branches, done = IF[-4:], ELSE[-4:], FI[-4:]
+    marks = bank("chunkCondition", len(cond))
+    remaining = bank("dynamicIf", len(cond) + 1)
+    loops = {
+        name: heads[-LOADED_LOOPS[name] :]
+        for name, heads in [("for", FOR), ("while", WHILE), ("repeat", REPEAT)]
+    }
+
+    def forms(names):
+        return [prefix + g for g in names for prefix in ("src.", "peek.")]
+
+    starts = [(forms(functions), fslots), (forms(cond), remaining)]
+    other = forms([*END[-len(functions) :], *branches, *done]) + marks
+    for name, heads in loops.items():
+        starts.append((forms(heads), bank("chunkLoop" + name, len(heads) + 1)))
+        if name == "repeat":
+            other.extend(forms(UNTIL[-len(heads) :]))
+        else:
+            for head in heads:
+                i = LOOP.index(head)
+                other.extend(forms([BODY[i], NEXT[i]]))
+    labels_used = [*other, *[g for first, _ in starts for g in first]]
+    retire = a.change({g: "discardedChunk" for g in labels_used + [pending]})
+    cleanup = [([pending, other], [(1, retire)])]
+    for first, slots_used in starts:
+        rewind = a.change(rename(slots_used[1:], slots_used[:-1]))
+        give_back = a.context(
+            [([pending, slots_used[1:]], [(1, rewind)])], visible=[pending, *slots_used]
+        )
+        cleanup.append(([pending, first], [(1, retire), (0, give_back)]))
+    clean = a.context(cleanup, visible=[pending, "sourceBoundary", *labels_used])
+    limit = (
+        2 * len(functions)
+        + 4 * len(cond)
+        + sum((2 if k == "repeat" else 3) * len(v) for k, v in loops.items())
+    )
+    clear = proj([(["H", pending], [(1, clean)] * limit + [(1, retire)])])
     validate = proj([(["H", pending], [(1, a.change({pending: [pending, PC]}))])])
     select = proj(
         [
@@ -51,7 +111,10 @@ def loader(
     r(["withEnv", PTR, [*S, "nil"], VAL], ["loadMode", 2, 3, 4])
     r(["call", COUNT[3], [*S, "nil"], [*S, "nil"], VAL, "load"], ["loadMode", "nil", 3, 5])
     r(["call", COUNT[2], [*S, "nil"], VAL, "load"], ["loadInput", "nil", 4])
-    r(["call", COUNT[1], VAL, "load"], ["loadInput", "nil", 3])
+    # The one-argument form already has the source first. A string
+    # value needs neither a reader type check nor stack reordering.
+    r(["call", COUNT[1], STRING, "load"], ["compileString", 3, "nil"])
+    r(["call", COUNT[1], VAL, "load"], ["loadType", 3, "nil"])
     r(["loadMode", ENV, "nil", VAL], ["loadInput", 2, 4])
     move(
         ["loadMode", ENV, S, VAL],
@@ -111,7 +174,21 @@ def loader(
         [
             (
                 ["H", "cloneLiteral", unlexed["close"]],
-                [(1, a.change({"cloneLiteral": [pending, "chunkNext", "compileFrame"]}))],
+                [
+                    (
+                        1,
+                        a.change(
+                            {
+                                "cloneLiteral": [
+                                    pending,
+                                    "chunkNext",
+                                    "sourceBoundary",
+                                    "compileFrame",
+                                ]
+                            }
+                        ),
+                    )
+                ],
             )
         ]
     )
@@ -124,7 +201,7 @@ def loader(
     # Transfer the byte stream to a private register before number or
     # string conversions can reuse the output port.
     copyText = a.change({text[v]: unlexed[v] for v in stream})
-    finish = a.change({"collectSource": [pending, "chunkNext", "compileFrame"]})
+    finish = a.change({"collectSource": [pending, "chunkNext", "sourceBoundary", "compileFrame"]})
     rows = [
         (["H", *[[text[v] for v in B]] * n], [(i, copyText) for i in range(1, n + 1)])
         for n in (16, 8, 4, 2, 1)
@@ -134,10 +211,31 @@ def loader(
     r(["collectSource"], ["collectSource"], after=[transfer])
     r(["chunkNext"], ["chunkIn", "?"], after=get)
     r(["chunkIn", "close"], ["src.eof", "chunkCheck"])
+    from runtime import NAMES
+
+    named = ["src." + n for n in NAMES]
+    # Normalize only a simple declaration beginning in this chunk.
+    # A previous load (or an outer closure) may use the same spelling.
+    normalize = []
+    for f in functions:
+        fn = "src." + f
+        bind = a.context(
+            [
+                (
+                    [fn, named, "src.lp"],
+                    [(1, a.change({n: [n, "src.eq", fn] for n in named})), (0, a.change({fn: []}))],
+                )
+            ],
+            visible=SOURCE,
+        )
+        normalize.append(
+            a.context([([pending, fn], [(1, bind)])], visible=[pending, fn, "sourceBoundary"])
+        )
+    declarations = proj([(["H", pending], [(1, step) for step in normalize])])
     r(
         ["chunkCheck", "compileFrame"],
         ["validate", "checkLoaded", "compileFrame"],
-        after=[push, validate],
+        after=[declarations, push, validate],
     )
     for label, entry in zip(labels, ENTRIES):
         seek = proj([(["H", label], [(1, a.change({label: [label, PC]}))])])
@@ -311,13 +409,9 @@ def loader(
     r(["chunkWord", word], ["chunkWord", "?", 2], after=get)
     for k in ["return", "true", "false", "nil", "and", "or", "not"]:
         r(["chunkWord", stream, *chars(k)[::-1], "wordEnd"], ["src." + k, "chunkIn", 2])
-    from lex import DYNAMIC, END, FUN, SPELL
+    from lex import DYNAMIC, SPELL
     from runtime import KEY_STRINGS
 
-    functions = FUN[-6:]
-    fslots = bank("dynamicFunction", len(functions) + 1)
-    m.hide(fslots)
-    m.start.append(fslots[0])
     pickfn = proj(
         [
             (
@@ -332,16 +426,10 @@ def loader(
         return ["chunkWord", stream, *chars(s)[::-1], "wordEnd"]
 
     r(kw("function"), ["assignDynamic", 2], after=[pickfn])
-    for f, e in zip(functions, END[-6:]):
+    for f, e in zip(functions, END[-len(functions) :]):
         r(["activate" + f, stream], ["src." + f, "chunkIn", 2, f])
         r([*kw("end"), f], ["src." + e, "chunkIn", 2])
-    from lex import ELSE, FI, IF
 
-    cond = IF[-4:]
-    branches = ELSE[-4:]
-    done = FI[-4:]
-    marks = bank("chunkCondition", len(cond))
-    remaining = bank("dynamicIf", len(cond) + 1)
     m.hide(remaining, marks)
     m.start.append(remaining[0])
     pickIf = proj(
@@ -367,12 +455,10 @@ def loader(
         r([*kw("then"), branch], [mark, "src.then", "chunkIn", 2, alt])
         r([*kw("else"), alt], ["src." + alt, "chunkIn", 2, end], after=[attach])
         r([*kw("end"), [alt, end]], ["src." + end, "chunkIn", 2])
-    from lex import BODY, FOR, LOADED_LOOPS, LOOP, NEXT, REPEAT, UNTIL, WHILE
 
     r(kw("in"), ["src.in", "chunkIn", 2])
     r(kw("break"), ["src.break", "chunkIn", 2])
-    for name, heads in [("for", FOR), ("while", WHILE), ("repeat", REPEAT)]:
-        heads = heads[-LOADED_LOOPS[name] :]
+    for name, heads in loops.items():
         flags = bank("chunkLoop" + name, len(heads) + 1)
         m.hide(flags)
         m.start.append(flags[0])
@@ -454,6 +540,14 @@ def loader(
     r(["chunkIn", digit], ["chunkNumber", "?", (2, rename(digit, SINGLE[48:58]))], after=get)
     r(["chunkNumber", chars("xX"), SINGLE[48]], ["appendHex", 2, 3, "chunkBody"])
     digitsBody = word + chars(".")
+    # A single decimal digit at the end of a numeral already selects
+    # an exact integer token. Keep consuming any letters, digits or dot
+    # so malformed and non-decimal forms reach the full converter.
+    for number in range(10):
+        r(
+            ["chunkNumber", [g for g in stream if g not in digitsBody], SINGLE[48 + number]],
+            ["src." + U[number], "chunkIn", 2],
+        )
     for mode, app, expo in [
         ("chunkNumber", "appendDecimal", "eE"),
         ("chunkHex", "appendHex", "pP"),
@@ -627,6 +721,15 @@ def loader(
     r(["lexFail", PTR], ["dropSourceByte", "?", 2], after=get)
     r(["dropSourceByte", B, PTR], ["lexFail", 3])
     r(["dropSourceByte", "close", PTR, "compileFrame", ENV], ["received", COUNT[2], 3, "nil"])
+    r(["syntax.error.const", ["eq", "comma"]], ["syntax.error.const", "?"], after=[copy, drop])
+    r(
+        ["syntax.error.const", list(KEY_STRINGS.values()), "checkLoaded", "compileFrame", ENV],
+        ["new", "pair", 2, "constPrefix", "constMessage"],
+        after=[remove, pop],
+    )
+    r(["constMessage", PTR], ["new", "pair", SINGLE[39], 2, "constError"])
+    r(["constError", PTR], ["received", COUNT[2], 2, "nil"])
+    r(["syntax.error.global", ["eq", "comma"]], ["syntax.error.global"])
     for err, msg in [
         ("syntax.error.statement", "badOperand"),
         ("syntax.error.return", "badOperand"),
@@ -634,40 +737,17 @@ def loader(
         ("syntax.error.paren", "badGroup"),
         ("syntax.error.for", "badOperand"),
         ("syntax.error.vararg", "badOperand"),
+        ("syntax.error.local", "badIdentifier"),
+        ("syntax.error.attribute", "badAttribute"),
+        ("syntax.error.break", "badBreak"),
+        ("syntax.error.params", "badIdentifier"),
+        ("syntax.error.table", "badTable"),
+        ("syntax.error.delimiter", "badOperand"),
+        ("syntax.error.arguments", "badArguments"),
+        ("syntax.error.then", "badThen"),
+        ("syntax.error.block", "badBlock"),
+        ("syntax.error.global", "badGlobal"),
     ]:
-        r(
-            [
-                err,
-                [
-                    "returns",
-                    "paren",
-                    "inThen",
-                    "inElse",
-                    "inFunc",
-                    "restFunc",
-                    "initializer",
-                    "argument",
-                    "condition",
-                    "inLoop",
-                    "inRepeat",
-                    "inDo",
-                    "fromExpr",
-                    "toExpr",
-                    "stepExpr",
-                    "iterExpr",
-                    "loopCondition",
-                    "untilCond",
-                    "stmtParen",
-                    "stmtIndex",
-                    "subscript",
-                    "callStatement",
-                    "tableKey",
-                    "tableField",
-                    "methodTable",
-                ],
-            ],
-            [err],
-        )
         r(
             [err, "checkLoaded", "compileFrame", ENV],
             ["received", COUNT[2], msg, "nil"],
