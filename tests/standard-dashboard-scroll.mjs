@@ -40,8 +40,8 @@ async function act(name, action) {
 }
 const key = k => act(k, () => page.keyboard.press(k))
 const resize = (width, height) => act(width + 'x' + height, () => page.setViewportSize({ width, height }))
-const click = (x, y, touch = false) => act([touch ? 'tap' : 'click', x, y],
-  () => touch ? page.touchscreen.tap(x, y) : page.mouse.click(x, y))
+const press = (x, y, touch) => touch ? page.touchscreen.tap(x, y) : page.mouse.click(x, y)
+const click = (x, y, touch = false) => act([touch ? 'tap' : 'click', x, y], () => press(x, y, touch))
 async function tap(k, touch) {
   const t = target(await frame(), k)
   const y = t.y + t.h / 2 - await at()
@@ -227,12 +227,25 @@ try {
   log.during = []
   for (const [y, route] of [[200, '20'], [802, '90']]) {
     await go(120)
-    await page.evaluate(() => {
-      addEventListener('pointerdown', () => { window.pressY = scrollY }, { once: true })
-      scrollTo({ top: 460, behavior: 'smooth' })
+    // Sample the commit count before starting the scroll. A second
+    // round trip after movement can miss the entire gesture under load.
+    const touch = y === 802
+    const moved = await act([touch ? 'tap' : 'click', 100, y], async () => {
+      await page.evaluate(() => new Promise((resolve, reject) => {
+        const timer = setTimeout(() => reject(Error('Scroll did not start')), 10000)
+        const firstMove = () => {
+          if (scrollY <= 120) return
+          removeEventListener('scroll', firstMove)
+          clearTimeout(timer)
+          resolve()
+        }
+        addEventListener('pointerdown', () => { window.pressY = scrollY }, { once: true })
+        addEventListener('scroll', firstMove)
+        scrollTo({ top: 460, behavior: 'smooth' })
+      }))
+      await press(100, y, touch)
     })
-    await page.waitForFunction(() => scrollY > 120)
-    assert.equal((await click(100, y, y === 802)).route, route)
+    assert.equal(moved.route, route)
     const position = await page.evaluate(() => pressY)
     log.during.push({ y, position, route })
     assert.ok(position > 120 && position < 460)
