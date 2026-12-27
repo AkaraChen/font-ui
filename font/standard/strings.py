@@ -43,11 +43,6 @@ def library(m, register, text, read_text, promote):
 
     subject, read_subject = register("subject", STRINGLIKE)
     r(["call", argc[1], PTR, "string.len"], ["read", 3, "sizeOf", 3])
-    r(
-        ["sizeOf", "repetition", UINT, STRINGLIKE, PTR],
-        ["countBytes", "?", "multiplyLength", 3, (4, subject)],
-        after=read_subject,
-    )
     r(["call", argc[1], STRINGLIKE, "string.len"], ["countBytes", 3])
     r(["countBytes", STRINGLIKE], ["print", 2, text["close"], "countNext", ZERO])
     r(["countNext"], ["countByte", "?"], after=read_text)
@@ -265,17 +260,24 @@ def wide_repetition(m, register, promote):
     r(["wideRep", "wideNumber", PTR, PTR, STRINGLIKE], ["unpackWord", 3, 4, "wideCopies", 5])
     r(["digits", D, D, D, D, D, D[32:], "wideCopies", STRINGLIKE], ["got", EMPTY])
     move(
-        ["digits", D, D, D[:20], Z, Z, Z, "wideCopies", STRINGLIKE],
-        ["packWord", 3, 4, Z, Z, Z, Z, "copies64", 2, 9],
+        ["digits", D, D, D, D, D, D[:32], "wideCopies", STRINGLIKE],
+        ["packWord", 3, 4, 5, 6, 7, Z, "copies64", 2, 9],
     )
     move(
-        ["got", UINT, "copies64", D, STRINGLIKE],
+        ["got", [*UINT, *PTR], "copies64", D, STRINGLIKE],
         ["call", COUNT[2], UINT[64], 5, "string.rep", "copyBlock", 2, 4, 5],
     )
     move(
         ["got", PTR, "copyBlock", UINT, D, STRINGLIKE],
         ["new", "repetition", 4, 2, "copyTail", 5, 6],
     )
+    # The quotient can itself span more than one immediate. Recursion
+    # consumes a base-64 limb on each descent, keeping the remainder.
+    move(
+        ["got", PTR, "copyBlock", PTR, D, STRINGLIKE],
+        ["call", COUNT[2], 4, 2, "string.rep", "copyRemainder", 5, 6],
+    )
+    r(["got", PTR, "copyRemainder"], ["copyTail", 2])
     r(["copyTail", PTR, Z, STRINGLIKE], ["got", 2])
     move(["copyTail", PTR, D, STRINGLIKE], ["new", "repetition", 3, 4, "copyJoin", 2])
     r(["copyJoin", PTR, PTR], ["new", "pair", 2, 3, "got"])

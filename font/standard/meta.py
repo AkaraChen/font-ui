@@ -277,7 +277,7 @@ def operators(m, register, promote, args):
     Raw comparisons used by the table implementation never enter here."""
     from lex import METHODS, SPELL, TOKENS
     from machine import reorder
-    from runtime import TRUTHY
+    from runtime import KEY_STRINGS, TRUTHY
 
     r = m.rule
     bus, fetch = register("target", DATA)
@@ -380,6 +380,48 @@ def operators(m, register, promote, args):
             ["got", methods, side + "Method", ops, VAL, VAL],
             ["call", COUNT[2], 5, 6, 2, "hookValue", 4],
         )
+        r(
+            ["got", [*SIGNED, *SPECIAL], side + "Method", ops, VAL, VAL],
+            ["failedBinary", 4, "callNumber"],
+        )
+    # A rejected binary handler has its own function name. Recover
+    # it from the dispatched metamethod, even if > reversed operands.
+    method_name = {op: KEY_STRINGS[key] for op, key in names.items()}
+    call_errors = ["callNumber", "callTable"]
+    r(
+        ["failedBinary", ops, call_errors],
+        ["call", COUNT[2], INTEGERS[3], (2, method_name), "string.sub", "failedBinaryName", 3],
+    )
+    r(
+        ["got", [*STRING, *PTR], "failedBinaryName", call_errors],
+        ["new", "pair", 2, "metamethodCall", "badCallMid", 4],
+    )
+    # After declining __concat, reject invalid values at reduction
+    # time, before a lazy pair can escape to user code.
+    text = [*STRING, *SIGNED, *SPECIAL]
+    both = ["kind.string", "kind.number"]
+    bad_kind = {
+        "kind." + kind.lower(): "concat" + kind
+        for kind in ["Function", "Table", "Thread", "Boolean", "Nil"]
+    }
+    err = list(bad_kind)
+    move(["concat", VAL, PTR], ["call", COUNT[1], 3, "type", "checkConcatLeft", 2, 3])
+    r(["got", both, "checkConcatLeft", VAL, PTR], ["concatRight", 4, 5])
+    invalid = [
+        ("Boolean", ["true", "false"]),
+        ("Nil", "nil"),
+        ("Function", BUILTINS),
+        ("Thread", "mainThread"),
+    ]
+    for kind, glyphs in invalid:
+        r(["concat", VAL, glyphs], ["raise", "concat" + kind])
+    for state in ("concat", "concatRight"):
+        r([state, PTR, VAL], ["call", COUNT[1], 2, "type", "checkConcatRight", 2, 3])
+        for kind, glyphs in invalid:
+            r([state, glyphs, VAL], ["raise", "concat" + kind])
+    r(["got", both, "checkConcatRight", PTR, VAL], ["new", "pair", 4, 5, "got"])
+    r(["concatRight", text, PTR], ["new", "pair", 2, 3, "got"])
+    r(["got", err, ["checkConcatLeft", "checkConcatRight"], VAL, VAL], ["raise", (2, bad_kind)])
     # These states are reached only after the metamethod lookup has
     # declined the operation, or when no metatable was installed.
     for state in ("decimalLeftOp", "decimalOp"):
@@ -492,6 +534,7 @@ def operators(m, register, promote, args):
     # Drop every saved argument before a protected call can catch the
     # error and invoke a new closure.
     r(["badMethod", VAL], ["clearMethod", "?", 2], after=getarg)
+    r(["clearMethod", "?", "callTable", "hookValue", ops], ["failedBinary", 5, "callTable"])
     r(["clearMethod", "?"], ["raise"])
     r(["clearMethod", VAL], ["badMethod"])
     return enabled

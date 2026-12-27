@@ -747,6 +747,7 @@ def runtime(m):
         "rightKind",
         "eqLeft",
         "eqRight",
+        "unpackObject",
         "unaryReceiver",
         "sortObject",
         "rxOp",
@@ -1098,6 +1099,7 @@ def runtime(m):
         "closeFailure",
         "constMessage",
         "finishDiagnostic",
+        "rangeErrorEnd",
         "badCallMid",
         "badCallSuffix",
         "badCallEndMsg",
@@ -1664,6 +1666,15 @@ def runtime(m):
     concatenate(m, register, promote)
     r(["got", [*INTEGERS, *PTR], "byteCarry"], ["add", 2, INTEGERS[-1], "lastByte"])
     r(["got", [*INTEGERS, *PTR], "lastByte"], ["add", 2, INTEGERS[1]])
+    # Resolve a repetition's own count before the outer multiply.
+    # Shared concatenations and repeated substrings can nest.
+    move(
+        ["sizeOf", "repetition", INTEGERS, PTR, PTR], ["read", 4, "sizeOf", 4, "multiplyLength", 3]
+    )
+    move(["sizeOf", "repetition", INTEGERS, STRING, PTR], ["countBytes", 4, "multiplyLength", 3])
+    size = [*INTEGERS, *PTR]
+    move(["got", size, "lengthRest", PTR], ["read", 4, "sizeOf", 4, "lengthSum", 2])
+    r(["got", size, "lengthSum", size], ["add", 2, 4])
     r(["got", [*INTEGERS, *PTR], "multiplyLength", INTEGERS], ["mul", 2, 4])
     r(["got", PTR, "bareArg"], ["call", COUNT[1], 2])
     r(

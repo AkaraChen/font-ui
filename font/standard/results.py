@@ -315,30 +315,30 @@ def unpack(m, register, promote):
             ["unpackLength", n if n >= 3 else "nil", n + 1 if n >= 2 else "nil", n + 2],
         )
     args = [bound, bound, VAL]
-    move(
-        ["unpackLength", bound, bound, PTR],
-        ["read", 4, "unaryReceiver", SPELL["__len"], 4, "unpackFrom", 2, 3, 4],
+    # table.unpack requires a table or the corresponding read operations.
+    # Check that contract before invoking the ordinary length path.
+    move(["unpackLength", bound, bound, PTR], ["read", 4, "unpackObject", 4, "unpackFrom", 2, 3, 4])
+    r(["unpackObject", "table", DATA, DATA, PTR], ["unaryReceiver", 2, 3, 4, SPELL["__len"], 5])
+    r(
+        ["unpackObject", DATA, DATA, DATA, PTR],
+        ["call", COUNT[1], 5, "debug.getmetatable", "unpackMeta", 5],
     )
     move(
         ["unpackLength", *args],
-        [
-            "call",
-            COUNT[1],
-            4,
-            "debug.getmetatable",
-            "unaryMeta",
-            SPELL["__len"],
-            4,
-            "unpackFrom",
-            2,
-            3,
-            4,
-        ],
+        ["call", COUNT[1], 4, "debug.getmetatable", "unpackMeta", 4, "unpackFrom", 2, 3, 4],
     )
-    r(
-        ["got", "nil", ["unaryMeta", "unaryMethod"], SPELL["__len"], VAL, "unpackFrom", *args],
-        ["raise", "tableExpected"],
+    r(["got", PTR, "unpackMeta"], ["indexed", "__index", 2, "unpackIndex", 2])
+    r(["got", "nil", "unpackMeta", VAL, "unpackFrom", *args], ["raise", "tableExpected"])
+    r(["got", "nil", "unpackIndex", PTR, VAL, "unpackFrom", *args], ["raise", "tableExpected"])
+    # As in Lua 5.5 checktab(TAB_R | TAB_L), strings still need
+    # __index, but always use their own byte length, even with __len.
+    move(
+        ["got", VAL, "unpackIndex", PTR, VAL], ["call", COUNT[1], 5, "type", "unpackReceiver", 4, 5]
     )
+    r(["got", "kind.string", "unpackReceiver", PTR, VAL], ["call", COUNT[1], 5, "string.len"])
+    r(["got", VAL, "unpackReceiver", PTR, VAL], ["indexed", SPELL["__len"], 4, "unpackLen", 5])
+    r(["got", "nil", "unpackLen", VAL, "unpackFrom", *args], ["raise", "tableExpected"])
+    r(["got", VAL, "unpackLen"], ["got", 2, "unaryMethod", SPELL["__len"]])
     r(["got", SIGNED, "unpackFrom", "nil"], ["unpackStart", 2])
     r(["got", SIGNED, "unpackFrom", num], ["unpackStart", 4])
     r(["got", PTR, "unpackFrom"], ["call", COUNT[1], 2, "math.tointeger", "unpackSize"])

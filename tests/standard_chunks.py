@@ -4414,7 +4414,7 @@ def cases_by_name():
         ),
         (
             "array-unpack-text",
-            'local s,e=pcall(table.unpack,"abc") assert(not s and e:find("table expected"))',
+            'local t=table.pack(table.unpack("abc")) assert(t.n==3 and t[1]==nil and t[2]==nil and t[3]==nil)',
             1,
         ),
         (
@@ -10634,6 +10634,371 @@ def cases_by_name():
         fuel=8192,
     )
     check("fraction-mismatch-16", "assert(.987654+.01234567==.99999967)", 1)
+
+    # The count crosses both an immediate and several base-64 limbs.
+    check("wide-length-1", 'assert(#string.rep("abc",81919)==245757)', 1, fuel=8192)
+    check("wide-length-2", 'assert(#string.rep("abc",81920)==245760)', 1, fuel=8192)
+    check("wide-length-3", 'assert(#string.rep("abc",81921)==245763)', 1, fuel=8192)
+    check("wide-length-4", 'assert(#string.rep("a",300000)==300000)', 1, fuel=8192)
+    check("wide-length-5", 'assert(string.len(string.rep("ab",300000))==600000)', 1, fuel=8192)
+    check("wide-length-6", 'assert(rawlen(string.rep("abc",300000))==900000)', 1, fuel=8192)
+    check("wide-length-7", 'assert(#string.rep("abc",300001)==900003)', 1, fuel=8192)
+    check("wide-length-8", 'assert(#string.rep("a",5000001)==5000001)', 1, fuel=8192)
+    check("wide-length-9", 'assert(#string.rep(string.rep("a",300000),3)==900000)', 1, fuel=8192)
+    check(
+        "wide-length-10",
+        'assert(#(string.rep("a",300000)..string.rep("ab",81921))==463842)',
+        1,
+        fuel=8192,
+    )
+    check(
+        "wide-length-11", 'local a=string.rep("1234",300000) assert(#(a..a)==2400000)', 1, fuel=8192
+    )
+    check("wide-length-12", 'assert(#string.rep("",300000)==0)', 1, fuel=8192)
+    check("wide-length-13", 'assert(#string.rep("a",-300000)==0)', 1)
+    check("wide-length-14", 'assert(#string.rep("a",300000)==299999)', 0, status=FAILED, fuel=8192)
+    check("wide-length-15", 'assert(#string.rep("x\\0y",123456)==370368)', 1, fuel=8192)
+    check("wide-length-16", 'assert(#string.rep(string.rep("abc",239),199)==142683)', 1, fuel=8192)
+    check("wide-length-17", 'assert(#string.rep("a",8192)==8192)', 1, fuel=8192)
+    check("wide-length-18", "assert(#(string.rep('x',10)..string.rep('ab',4))==18)", 1)
+    check("wide-length-19", "assert(#(string.rep('x',10)..string.rep('x',10))==20)", 1)
+    # Check the unpack receiver before evaluating the length operation.
+    check(
+        "unpack-operand-2",
+        'local s,e=pcall(table.unpack,print) assert(not s and e:find("table expected"))',
+        1,
+    )
+    check(
+        "unpack-operand-3",
+        'local s,e=pcall(table.unpack,false) assert(not s and e:find("table expected"))',
+        1,
+    )
+    check(
+        "unpack-operand-4",
+        'local s,e=pcall(table.unpack,nil) assert(not s and e:find("table expected"))',
+        1,
+    )
+    check(
+        "unpack-operand-5",
+        'local s,e=pcall(table.unpack,12,1,1) assert(not s and e:find("table expected"))',
+        1,
+    )
+    check(
+        "unpack-operand-7",
+        'local s,e=pcall(function() return #print end) assert(not s and e:find("length of a function value"))',
+        1,
+    )
+    check(
+        "unpack-operand-8",
+        'local s,e=pcall(function() return #12 end) assert(not s and e:find("length of a number value"))',
+        1,
+    )
+    check(
+        "unpack-operand-9",
+        'local u=table.unpack local x,e=pcall(u,-17) assert(not x and e:find("table expected"))',
+        1,
+    )
+    check(
+        "unpack-operand-10",
+        'local s,e=pcall(table.unpack,12) assert(not s and e:find("length of a number"))',
+        0,
+        status=FAILED,
+    )
+    check(
+        "unpack-operand-11",
+        'local s,e=pcall(function() return #12 end) assert(not s and e:find("table expected"))',
+        0,
+        status=FAILED,
+        fuel=8192,
+    )
+    check(
+        "unpack-operand-12",
+        "local t=setmetatable({},{__len=function() return 2 end,__index=function(_,k) return k*7 end}) local a,b=table.unpack(t) assert(a==7 and b==14)",
+        1,
+    )
+    check(
+        "unpack-operand-13",
+        "local t=setmetatable({},{__len=function() error(72) end}) local s,e=pcall(table.unpack,t) assert(not s and e==72)",
+        1,
+    )
+    check(
+        "unpack-operand-14",
+        "local t={1,false,3} local a,b,c=table.unpack(t) assert(a==1 and b==false and c==3)",
+        1,
+    )
+    check(
+        "unpack-operand-15",
+        "local t={1,false,3} local a,b,c=table.unpack(t,2,3) assert(a==false and b==3 and c==nil)",
+        1,
+    )
+    check(
+        "unpack-operand-16",
+        'local s,e=pcall(table.unpack,1.25) assert(not s and e:find("table expected"))',
+        1,
+    )
+    check(
+        "unpack-operand-17",
+        'local s,e=pcall(table.unpack,function() end) assert(not s and e:find("table expected"))',
+        1,
+    )
+    check(
+        "unpack-operand-18",
+        'local s,e=pcall(table.unpack,300000) assert(not s and e:find("table expected"))',
+        1,
+    )
+    # Lua 5.5 requires __index for strings, but uses the byte length even
+    # if __len exists. Keep the former table-only expectation as a negative.
+    check(
+        "array-unpack-text-wrong",
+        'local s,e=pcall(table.unpack,"abc") assert(not s and e:find("table expected"))',
+        0,
+        status=FAILED,
+        fuel=8192,
+    )
+    check(
+        "unpack-string-2",
+        'local a,b,c,d=table.unpack("abc") assert(a==nil and b==nil and c==nil and d==nil and select("#",table.unpack("abc"))==3)',
+        1,
+        fuel=8192,
+    )
+    check("unpack-string-4", 'local t=table.pack(table.unpack("")) assert(t.n==0)', 1)
+    check(
+        "unpack-string-5",
+        'local t=table.pack(table.unpack("ab".."cd")) assert(t.n==4)',
+        1,
+        fuel=8192,
+    )
+    check(
+        "unpack-string-6",
+        'local t=table.pack(table.unpack("abc",1,2)) assert(t.n==2)',
+        1,
+        fuel=8192,
+    )
+    check("unpack-string-7", 'local t=table.pack(table.unpack("abc",3,2)) assert(t.n==0)', 1)
+    check(
+        "unpack-string-8", 'local t=table.pack(table.unpack("\u00e9")) assert(t.n==2)', 1, fuel=8192
+    )
+    check(
+        "unpack-string-9",
+        'local m=debug.getmetatable("") debug.setmetatable("",{}) local ok,e=pcall(table.unpack,"abc") debug.setmetatable("",m) assert(not ok and e:find("table expected"))',
+        1,
+    )
+    check(
+        "unpack-string-10",
+        'local m=debug.getmetatable("") debug.setmetatable("",nil) local ok,e=pcall(table.unpack,"abc") debug.setmetatable("",m) assert(not ok and e:find("table expected"))',
+        1,
+    )
+    check(
+        "unpack-string-11",
+        'local m=debug.getmetatable("") debug.setmetatable("",{__index=function(_,k)return 12*k end,__len=function()error("bad")end}) local t=table.pack(table.unpack("ab")) debug.setmetatable("",m) assert(t.n==2 and t[1]==12 and t[2]==24)',
+        1,
+    )
+    check(
+        "unpack-string-12",
+        'local m=debug.getmetatable("") debug.setmetatable("",{__index={44,55,66}}) local t=table.pack(table.unpack("abc")) debug.setmetatable("",m) assert(t.n==3 and t[2]==55)',
+        1,
+    )
+    check(
+        "unpack-string-13",
+        'local t=table.pack(table.unpack("abc")) assert(t.n==4)',
+        0,
+        status=FAILED,
+        fuel=8192,
+    )
+    check(
+        "unpack-string-14",
+        'local ok,e=pcall(function()return false..{} end) assert(not ok and e:find("concatenate a boolean"))',
+        1,
+    )
+    check(
+        "unpack-string-15",
+        'local ok,e=pcall(function()return {}..false end) assert(not ok and e:find("concatenate a table"))',
+        1,
+    )
+    # Both operands, callable proxies, handler names and invalid operators.
+    check(
+        "binary-method-1",
+        'local n=0 debug.setmetatable(0,{__len=function() n=n+1 return 2 end}) local s,e=pcall(table.unpack,0) debug.setmetatable(0,nil) assert(not s and e:find("table expected") and n==0)',
+        1,
+    )
+    check(
+        "binary-method-2",
+        'local n=0 debug.setmetatable(0,{__index=function() n=n+1 return 2 end}) local s,e=pcall(table.unpack,0) debug.setmetatable(0,nil) assert(not s and e:find("table expected") and n==0)',
+        1,
+    )
+    check(
+        "binary-method-3",
+        "debug.setmetatable(0,{__len=function()return 2 end,__index=function(o,i)return i*3 end}) local a,b=table.unpack(2) debug.setmetatable(0,nil) assert(a==3 and b==6)",
+        1,
+    )
+    check(
+        "binary-method-4",
+        "debug.setmetatable(0,{__len=function()return 2 end,__index=function(o,i)return i*3 end}) local a,b=table.unpack(2.5) debug.setmetatable(0,nil) assert(a==3 and b==6)",
+        1,
+    )
+    check("binary-method-5", "local t={1,2} local x,y=table.unpack(t) assert(x==1 and y==2)", 1)
+    check(
+        "binary-method-6",
+        "local ok,e=pcall(function() return 'a'..{} end) assert(not ok and e:find(\"concatenate a table\"))",
+        1,
+    )
+    check(
+        "binary-method-7",
+        "local ok,e=pcall(function() return {}..'a' end) assert(not ok and e:find(\"concatenate a table\"))",
+        1,
+    )
+    check(
+        "binary-method-8",
+        "local ok,e=pcall(function() return 'x'..nil end) assert(not ok and e:find(\"concatenate a nil\"))",
+        1,
+    )
+    check(
+        "binary-method-9",
+        "local ok,e=pcall(function() return false..'x' end) assert(not ok and e:find(\"concatenate a boolean\"))",
+        1,
+    )
+    check(
+        "binary-method-10",
+        "local ok,e=pcall(function() return (function()end)..'a' end) assert(not ok and e:find(\"concatenate a function\"))",
+        1,
+    )
+    check(
+        "binary-method-11",
+        "local t=setmetatable({},{__concat=function(a,b)return 44 end}) assert(t..3==44 and 'x'..t==44)",
+        1,
+    )
+    check(
+        "binary-method-12",
+        "local ok,e=pcall(function() local a=setmetatable({},{__add=24}) return a+1 end) assert(not ok and e:find(\"metamethod 'add'\"))",
+        1,
+        fuel=8192,
+    )
+    check(
+        "binary-method-13",
+        "local ok,e=pcall(function() local a=setmetatable({},{__lt={}}) return a>a end) assert(not ok and e:find(\"metamethod 'lt'\"))",
+        1,
+    )
+    check(
+        "binary-method-14",
+        "local ok,e=pcall(function() local a=setmetatable({},{__mul=42}) return 7*a end) assert(not ok and e:find(\"metamethod 'mul'\"))",
+        1,
+        fuel=8192,
+    )
+    check(
+        "binary-method-15",
+        "local ok,e=pcall(function() local a=setmetatable({},{__mod={}}) return 7%a end) assert(not ok and e:find(\"metamethod 'mod'\"))",
+        1,
+        fuel=8192,
+    )
+    check(
+        "binary-method-16",
+        "local ok,e=pcall(function() local a=setmetatable({},{__add=42}) return 7+a end) assert(not ok and e:find(\"metamethod 'lt'\"))",
+        0,
+        status=FAILED,
+        fuel=8192,
+    )
+    check(
+        "binary-method-17",
+        "local ok,e=pcall(function() return 'a'..{} end) assert(not ok and e:find(\"a number\"))",
+        0,
+        status=FAILED,
+        fuel=8192,
+    )
+    check(
+        "binary-method-18",
+        "local t=setmetatable({},{__lt=function()return true end}) assert(t>t)",
+        1,
+    )
+    check(
+        "binary-method-19",
+        "local t=setmetatable({},{__add=setmetatable({},{__call=function(_,x,y)return y end})}) assert(t+7==7)",
+        1,
+    )
+    check(
+        "binary-method-20", 'local s="abcd" local n=13 assert(s..n=="abcd13" and n..s=="13abcd")', 1
+    )
+    # Skip method arguments without calling the receiver or evaluating the arguments.
+    check(
+        "skipped-call-1",
+        "local t={} function t:run()error(1)end assert((true or t:run())==true and (false and t:run())==false)",
+        1,
+    )
+    check(
+        "skipped-call-2", 'local t={} function t:run(s)error(1)end assert(true or t:run "bare")', 1
+    )
+    check("skipped-call-3", "local t=nil assert(not(false and t:custom{}))", 1)
+    check("skipped-call-4", 'local t=false assert(true or t:find("bad") and error(1))', 1)
+    check(
+        "skipped-call-5",
+        'local t=0 local function f() t=t+1 return "" end local s=true or f():gsub("","a"):match("a") assert(t==0 and s==true)',
+        1,
+    )
+    check(
+        "skipped-call-6",
+        'local t=0 local function f() t=t+1 return "" end local s=false or f():gsub("","a"):match("a") assert(t==1 and s=="a")',
+        1,
+    )
+    check(
+        "skipped-call-7",
+        'local x=nil assert(true or x:gsub("a",function() error(1) end):find("b"))',
+        1,
+    )
+    check("skipped-call-8", 'local x=nil assert((false and x:find"abc" or 8)==8)', 1)
+    check("skipped-call-9", "local x=false assert(1 or x.foo:bar({[1]=7})[2].x)", 1)
+    check(
+        "skipped-call-10",
+        "local t={} function t:f()return false end assert(false or t:f())",
+        0,
+        status=FAILED,
+    )
+    check("skipped-call-11", 'local s="abc" assert(false or s:find("z"))', 0, status=FAILED)
+    check("skipped-call-12", 'local t=nil assert(false and t:find("bad"))', 0, status=FAILED)
+    # Numeric loop conversions report the first incompatible operand.
+    check(
+        "loop-conversion-13",
+        'local s,e=pcall(function()for i = {},false,nil do end end) assert(not s and e:find("limit") and e:find("boolean"))',
+        1,
+    )
+    check(
+        "loop-conversion-14",
+        'local s,e=pcall(function()for i = {},4,nil do end end) assert(not s and e:find("step") and e:find("nil"))',
+        1,
+    )
+    check(
+        "loop-conversion-15",
+        'local s,e=pcall(function()for i = {},4,1 do end end) assert(not s and e:find("initial value") and e:find("table"))',
+        1,
+    )
+    check(
+        "loop-conversion-16",
+        'local s,e=pcall(function()for i = 3,false,0 do end end) assert(not s and e:find("zero"))',
+        1,
+    )
+    check(
+        "loop-conversion-17",
+        'local s,e=pcall(function()for i = 4,nil,1 do end end) assert(not s and e:find("initial value"))',
+        0,
+        status=FAILED,
+    )
+    check("loop-conversion-18", 'local n=0 for i = "3",7,2 do n=n+i end assert(n==15)', 1)
+    check(
+        "loop-conversion-19",
+        'local n=0 for i = 6,"2","-2" do n=n+i end assert(n==12)',
+        1,
+        fuel=8192,
+    )
+    check("loop-conversion-20", "local n=0 for i = 3,1,-1 do n=n+i end assert(n==6)", 1)
+    check("loop-conversion-21", 'local n=0 for i = "0.5","2","0.5" do n=n+1 end assert(n==4)', 1)
+    check(
+        "loop-conversion-22",
+        'local s,e=pcall(function()for i = "3",10,"0" do end end) assert(not s and e:find("zero"))',
+        1,
+    )
+    check(
+        "loop-conversion-23",
+        'local s,e=pcall(function()for i = false,10,"bad" do end end) assert(not s and e:find("step") and e:find("string"))',
+        1,
+    )
 
     # The unmodified cases are deliberately independent of the file driver.
     for category, file, first, last, passed, branches in [

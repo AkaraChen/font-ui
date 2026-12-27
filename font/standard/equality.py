@@ -26,10 +26,10 @@ def equality(m, register, text, read_text, promote):
     # zero fractional part. String pointers keep the byte comparison path.
     for v in [*SIGNED, *CONSTANTS, *BUILTINS, *PTR]:
         r(["compare", v, v], ["sameValue"])
-    # The length walker only needs pointer identity. If the two
-    # children differ, count the original bytes instead of comparing
-    # their contents. Equal pointers took the rule immediately above.
-    r(["compare", PTR, PTR, "sharedLength", PTR, PTR], ["countBytes", 6])
+    # Distinct links contribute their own sizes, even when two
+    # different ropes represent the same bytes. Identity was handled
+    # above and does not require the second walk.
+    r(["compare", PTR, PTR, "sharedLength", PTR, PTR], ["read", 2, "sizeOf", 2, "lengthRest", 3])
     r(["classify", "decimalValue", zero, PTR, PTR, [*PTR, *SIGNED]], ["compare", 4, 6])
     # Compare ratios by cross-multiplication, under the integer bound.
     r(

@@ -379,7 +379,7 @@ def inspect_names(m, register, take, push, pop, remove, look, copy, drop, promot
     # Inspect the same balanced token stream as debug.getinfo, after all
     # arguments have run. Never re-evaluate them to discover the name.
     here = proj([(["H", PC], [(1, a.change({PC: [fence, PC]}))])])
-    bad = ["callNumber", "callNil"]
+    bad = ["callNumber", "callNil", "callTable"]
     r(["badCall", bad], ["nameFirst", "errorRoot", 2], after=[here, push, start])
     r(["priorLevel", "true"], ["nameFirst", "priorRoot"], after=[previous, push, start])
     r(["infoLevel", "false"], ["nameUnknown"])

@@ -1,6 +1,6 @@
 """Short circuit operators skip only their own RHS, respecting precedence."""
 
-from lex import BUILTINS, CONSTANTS, FUN, SIGNED, TOKENS
+from lex import BUILTINS, CONSTANTS, FUN, METHODS, SIGNED, TOKENS
 from runtime import FALSY, MEMBER_NAMES, NAMES, OP, STRING, TRUTHY, VAL
 
 
@@ -25,7 +25,10 @@ def logic(m, look, take, skip, remove):
     for f, jump in zip(FUN, skip):
         look(["skipAtom", f], ["skipMore"], [remove, jump])
     look(["skipMore", "decimalPart"], ["skipAtom"], [take])
-    look(["skipMore", "dot"], ["skipName"], [take])
+    # Both a fused string method and a colon followed by a member name
+    # continue the skipped prefix. A bare string is also an argument list.
+    look(["skipMore", [*METHODS, *STRING, "chunkString"]], ["skipMore"], [take])
+    look(["skipMore", ["dot", "colon"]], ["skipName"], [take])
     look(["skipName", MEMBER_NAMES], ["skipMore"], [take])
     for left, right in [("lp", "rp"), ("lb", "rb"), ("ls", "rs")]:
         for state in ["skipAtom", "skipMore", "skipInside"]:

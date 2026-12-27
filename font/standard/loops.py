@@ -1,7 +1,19 @@
 """Loop headers are paired in the font. Each iteration gets a fresh
 binding chain, so a captured counter survives the back edge."""
 
-from lex import BODY, BUILTINS, FOR, INTEGERS, LOOP, NEXT, SIGNED, SPELL, TOKENS, WHILE
+from lex import (
+    BODY,
+    BUILTINS,
+    FOR,
+    INTEGERS,
+    LOOP,
+    NEXT,
+    SIGNED,
+    SINGLE,
+    SPELL,
+    TOKENS,
+    WHILE,
+)
 from machine import rename, reorder
 from runtime import COUNT, DATA, ENV, FALSY, NAMES, PTR, RESULTS, SPECIAL, TRUTHY, VAL
 
@@ -48,12 +60,25 @@ def loops(m, look, take, jump, remove, env, getenv, register, promote):
         r(["post", BODY, values, "stride", values, values], [target, 3, 5, 6], [take])
     r(["post", "comma", VAL, "to", VAL], ["expr", "stride", 3, 5], [take])
     zero = INTEGERS[0]
-    r(["convertRange", VAL, VAL, VAL], ["rangeNumber", 2, "stepValue", 3, 4])
+    # On a non-integer path Lua checks the limit before the stride,
+    # then the initial value. Retain the original value across tonumber
+    # so a conversion error describes the receiver rather than nil.
+    r(["convertRange", zero, VAL, SIGNED, NAMES, FOR], ["raise", "zeroStepError"])
+    move(["convertRange", VAL, VAL, VAL], ["call", COUNT[1], 3, "tonumber", "limitValue", 3, 2, 4])
+    move(["got", BOUNDS, "limitValue", VAL, VAL, VAL], ["rangeNumber", 5, "stepValue", 5, 2, 6])
     move(
-        ["got", BOUNDS, "stepValue", VAL, VAL],
-        ["call", COUNT[1], 4, "tonumber", "limitValue", 2, 5],
+        ["got", BOUNDS, "stepValue", VAL, BOUNDS, VAL], ["rangeNumber", 6, "initialValue", 6, 2, 5]
     )
-    move(["got", BOUNDS, "limitValue", BOUNDS, VAL], ["rangeNumber", 5, "initialValue", 4, 2])
+    r(["got", BOUNDS, "initialValue", VAL, BOUNDS, BOUNDS], ["got", 2, "rangeReady", 5, 6])
+    errors = {
+        "limitValue": "badForLimit",
+        "stepValue": "badForStep",
+        "initialValue": "badForInitial",
+    }
+    r(["got", "nil", list(errors), VAL, VAL, VAL, NAMES, FOR], ["rangeType", (3, errors), 4])
+    move(["rangeType", list(errors.values()), VAL], ["call", COUNT[1], 3, "type", "rangeError", 2])
+    r(["got", VAL, "rangeError", list(errors.values())], ["new", "pair", 2, 4, "rangeErrorEnd"])
+    r(["rangeErrorEnd", PTR], ["new", "pair", SINGLE[41], 2, "badCallEndMsg"])
     # String initial values and strides select Lua's floating loop
     # even when tonumber can read the entire text as an integer.
     r(["rangeNumber", SIGNED], ["got", 2])
@@ -62,11 +87,9 @@ def loops(m, look, take, jump, remove, env, getenv, register, promote):
     r(["got", VAL, "rangeKindOf", VAL], ["call", COUNT[1], 4, "tonumber"])
     r(["got", "nil", "rangeFloat"], ["got", "nil"])
     r(["got", BOUNDS, "rangeFloat"], ["got", 2, "asFloat"])
-    for stage in ("stepValue", "limitValue", "initialValue"):
-        r(["got", "nil", stage, VAL, VAL, NAMES, FOR], ["raise", "nil"])
-    move(["got", BOUNDS, "initialValue", SIGNED, BOUNDS], ["testBounds", 4, 5, 2])
+    move(["got", BOUNDS, "rangeReady", SIGNED, BOUNDS], ["testBounds", 4, 5, 2])
     move(
-        ["got", BOUNDS, "initialValue", BOUNDS, BOUNDS],
+        ["got", BOUNDS, "rangeReady", BOUNDS, BOUNDS],
         ["call", COUNT[1], 4, "math.type", "stepType", 4, 5, 2],
     )
     r(["got", "kind.integer", "stepType"], ["testBounds"])
