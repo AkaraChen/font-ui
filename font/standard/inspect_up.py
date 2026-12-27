@@ -362,6 +362,12 @@ def inspect_names(m, register, take, push, pop, remove, look, copy, drop, promot
     r(["frameCaller", "?", COUNT[2]], ["unsupported.debugLevel"])
     r(["outerLevel", "nil"], ["got", "nil"])
     r(["outerLevel", "false"], ["nameUnknown"])
+    # On a failed Lua call the return boundary is still the live cursor.
+    # Inspect the same balanced token stream as debug.getinfo, after all
+    # arguments have run. Never re-evaluate them to discover the name.
+    here = proj([(["H", PC], [(1, a.change({PC: [fence, PC]}))])])
+    bad = ["callNumber", "callNil"]
+    r(["badCall", bad], ["nameFirst", "errorRoot", 2], after=[here, push, start])
     r(["outerLevel", "true"], ["nameFirst", "outerRoot"], after=[previous, push, start])
     r(["infoLevel", "false"], ["nameUnknown"])
     r(["infoLevel", "true"], ["nameFirst", "nameRoot"], after=[mark, push, start])
@@ -403,6 +409,23 @@ def inspect_names(m, register, take, push, pop, remove, look, copy, drop, promot
         r(["infoScope", ENV, VAL, n, n], ["nameResult", 4, "localKind"])
     r(["infoScope", ENV, [*VAL, "globalRef"], NAMES, NAMES], ["nameScope", 2, 5])
     r(["nameScope", "nil", NAMES], ["nameResult", 3, "globalKind"])
+    active, read_active = register("env", ENV)
+    r(
+        ["nameSaved", NAMES, "directName", "errorRoot"],
+        ["callScope", "?", 2, "errorRoot"],
+        after=read_active,
+    )
+    r(["callScope", ENV, NAMES], [(2, active), "nameScope", 2, 3])
+    r(["nameSaved", MEMBER_NAMES, kinds, "errorRoot"], ["nameResult", 2, 3, 4])
+    r(["nameSaved", "nil", kinds, "errorRoot", bad], ["raise", 5])
+    prefixes = {k + "Kind": k + "Call" for k in ("global", "local", "field", "method")}
+    r(
+        ["nameResult", MEMBER_NAMES, list(prefixes), "errorRoot", bad],
+        ["new", "pair", (2, KEY_STRINGS), (3, prefixes), "badCallMid", 5],
+    )
+    r(["badCallMid", PTR, bad], ["new", "pair", "badCallEnd", 2, "badCallSuffix", 3])
+    r(["badCallSuffix", PTR, bad], ["new", "pair", 2, 3, "badCallEndMsg"])
+    r(["badCallEndMsg", PTR], ["raise", 2])
     r(["nameSaved", MEMBER_NAMES, kinds, "nameRoot"], ["nameResult", 2, 3])
     r(["nameSaved", "nil", kinds, "nameRoot"], ["nameUnknown"])
     r(["nameUnknown"], ["new", "emptyString", SPELL["namewhat"], "nil", "infoHead"])

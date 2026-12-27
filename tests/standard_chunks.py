@@ -10233,6 +10233,88 @@ def cases_by_name():
     check("fraction-carries-34", "assert(-.125/2==-.0625)", 1, fuel=8192)
     check("fraction-carries-35", "assert(.125/(-2)==.0625)", 0, status=FAILED, fuel=8192)
 
+    # Call diagnostics.
+    check(
+        "call-diagnostics-1",
+        "local ok,e=pcall(function() local a={} a.bbb(1) end) assert(not ok and e:find(\"field 'bbb'\"))",
+        1,
+    )
+    check(
+        "call-diagnostics-2",
+        "local ok,e=pcall(function() local a={} return a.bbb(1) end) assert(not ok and e:find(\"field 'bbb'\"))",
+        1,
+    )
+    check(
+        "call-diagnostics-3",
+        "local ok,e=pcall(function() local a={} return a:bbb(1) end) assert(not ok and e:find(\"method 'bbb'\"))",
+        1,
+    )
+    check(
+        "call-diagnostics-4",
+        "local ok,e=pcall(function() local a=nil a(1) end) assert(not ok and e:find(\"local 'a'\"))",
+        1,
+        fuel=8192,
+    )
+    check(
+        "call-diagnostics-5",
+        "local ok,e=pcall(function() a(1) end) assert(not ok and e:find(\"global 'a'\"))",
+        1,
+    )
+    check(
+        "call-diagnostics-6",
+        'local ok,e=pcall(function() a=4 a(1) end) assert(not ok and e:find("global \'a\'") and e:find("number"))',
+        1,
+    )
+    check(
+        "call-diagnostics-7",
+        'local ok,e=pcall(function() local a={x=3} a.x() end) assert(not ok and e:find("field \'x\'") and e:find("number"))',
+        1,
+    )
+    check(
+        "call-diagnostics-8",
+        'local ok,e=pcall(function() local a={x=3} a:x() end) assert(not ok and e:find("method \'x\'") and e:find("number"))',
+        1,
+        fuel=8192,
+    )
+    check(
+        "call-diagnostics-9",
+        "local t={} local k=0 local function step() k=k+1 return 3 end local ok,e=pcall(function() t:bad(step(), step()) end) assert(not ok and k==2 and e:find(\"method 'bad'\"))",
+        1,
+    )
+    check(
+        "call-diagnostics-10",
+        'local ok,e=pcall(function() local a={} a.f(error(\'inner\')) end) assert(not ok and e:find("inner") and not e:find("field"))',
+        1,
+    )
+    check(
+        "call-diagnostics-11",
+        'local ok,e=pcall(function() local a={x=2} return a["x"]() end) assert(not ok and e:find("number") and not e:find("local \'a\'"))',
+        1,
+    )
+    check(
+        "call-diagnostics-12",
+        'local ok,e=pcall(nil,1) assert(not ok and e:find("nil") and not e:find("pcall"))',
+        1,
+    )
+    check(
+        "call-diagnostics-13",
+        "local ok,e=pcall(function() local a={} return a:zzz(1) end) assert(not ok and e:find(\"field 'zzz'\"))",
+        0,
+        status=FAILED,
+    )
+    check(
+        "call-diagnostics-14",
+        "local ok,e=pcall(function() local a=nil a(1) end) assert(not ok and e:find(\"global 'a'\"))",
+        0,
+        status=FAILED,
+    )
+    check(
+        "call-diagnostics-15",
+        "local ok,e=pcall(function() local a={} return a.x(1) end) assert(not ok and e:find(\"field 'y'\"))",
+        0,
+        status=FAILED,
+    )
+
     # The unmodified cases are deliberately independent of the file driver.
     for category, file, first, last, passed, branches in [
         *(("language", "strings", n, n, 1, []) for n in range(21, 38)),

@@ -51,21 +51,14 @@ def compiled_operator(line):
 # Remove an item from this set as soon as the real assertions succeed.
 OPEN_RANGES = [
     compiled_operator(312),
-    error_message(155),
-    error_message(156),
-    error_message(157),
     error_message(160),
     error_message(162, 163),
     error_message(166),
     error_message(169),
-    error_message(174),
     error_message(175, 178),
     error_message(179, 182),
-    error_message(185),
-    error_message(186),
     error_message(193),
     error_message(194),
-    error_message(195),
     error_message(196),
     (
         "library",
@@ -260,7 +253,10 @@ RANGES = [
         "integer conversion of the exact lower bound",
         [(14, 14), (318, 318), (346, 346)],
     ),
-    *(error_message(line) for line in (150, 151, 152, 153, 158, 159, 188, 189)),
+    *(
+        error_message(line)
+        for line in (150, 151, 152, 153, 155, 156, 157, 158, 159, 174, 185, 186, 188, 189, 195)
+    ),
     ("library", "all", 1, 57, 0, "entry banner through the first print, before seeding"),
     # Only the bodies and their lexical dependencies. The outer testamem
     # calls require the C harness to set and count allocation failures.

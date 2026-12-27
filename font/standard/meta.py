@@ -115,8 +115,14 @@ def meta(m, register, promote, remove, pop, env, getenv, getcaller):
     )
     r(["call", COUNT[2], VAL, CONSTANTS, "string.find"], ["raise", "stringExpected"])
     r(["got", VAL, "protected"], ["received", COUNT[2], 2, "true"])
-    for i, count in enumerate(COUNT):
-        r(["call", count, *([VAL] * i), [*SIGNED, *SPECIAL]], ["raise", "callNumber"])
+    for i, count in enumerate(RESULTS):
+        for callee, error in (([*SIGNED, *SPECIAL], "callNumber"), ("nil", "callNil")):
+            call = ["call", count, *([VAL] * i), callee]
+            # pcall and xpcall invoke their target inside the C frame.
+            # Its name cannot be inferred from the outer Lua call site.
+            r([*call, ["protected", "xprotected"]], ["raise", error, 4 + i])
+            r([*call, "methodReceiver", PTR], ["badCall", error])
+            r(call, ["badCall", error])
     r(["call", COUNT[0], "type"], ["raise", "nil"])
     r(["call", COUNT[0], "error"], ["raise", "noErrorObject"])
     r(["call", COUNT[2], INTEGERS[0], VAL, "error"], ["raise", 4])
@@ -130,6 +136,7 @@ def meta(m, register, promote, remove, pop, env, getenv, getcaller):
     from loops import BOUNDS
 
     r(["raise", VAL, ["ignore", "ret", "group", "negate", "firstHook", "ignoreHook"]], ["raise", 2])
+    r(["raise", VAL, "methodReceiver", PTR], ["raise", 2])
     # A failed right operand abandons the pending left operand too.
     r(
         [

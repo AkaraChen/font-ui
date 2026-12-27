@@ -960,11 +960,18 @@ def lex(a):
         ]
     )
     change({"hugeExponent": INTEGERS[-1], "discardExponent": []})
-    # Spelling cannot be observed without iteration or computed keys.
+    # Names can be observed through table keys, lexical introspection,
+    # or error objects returned to a protected caller.
     # Discard the private copies in that case, before the two cursor walks.
     dynamic = [
         *ENV_ACCESS,
         SPELL["debug"],
+        "pcall",
+        SPELL["pcall"],
+        "xpcall",
+        SPELL["xpcall"],
+        "coroutine.resume",
+        SPELL["coroutine"],
         "load",
         SPELL["load"],
         SPELL["close"],
