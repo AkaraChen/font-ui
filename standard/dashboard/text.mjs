@@ -18,7 +18,7 @@ export function measureText(n) {
   return n.measured
 }
 
-export function typeset(n, line) {
+export async function typeset(n, line, pause) {
   const { w, measured, leading, baseline, codes } = n
   const measure = (from, width) => layout(6, [w, codes.length - from, width, leading, baseline,
     ...codes.slice(from)], 4, 1024 + 24*codes.length)
@@ -33,6 +33,7 @@ export function typeset(n, line) {
   let start = 0
   while (start < codes.length) {
     const [fit, space] = measure(start, -1)
+    await pause()
     const r = line([start, fit, space, codes.length, n.h, leading, baseline].map(String))
     const box = [+r.column, +r.inset, +r.shift]
     const next = +r.initial
@@ -45,26 +46,76 @@ export function typeset(n, line) {
   }
 }
 
+function encode(g, left, top) {
+  let codes = ''
+  const x = Math.round((left + 8) * 16),
+    y = Math.round((top + 8) * 4)
+  if (!(x >= 0 && y >= 0 && x < 8192 * 16 && y < 8192 * 4)) throw Error('Position capacity')
+  const block = (x >> 14) + 8 * (y >> 12)
+  const fraction = (x & 15) + 16 * (y & 3)
+  if (block) codes += cp(0xf800 + block)
+  if (fraction) codes += cp(0xf340 + fraction)
+  if (x & 0x3e00) codes += cp(0xf440 + ((x >> 9) & 31))
+  if (y & 0xf80) codes += cp(0xf640 + ((y >> 7) & 31))
+  return codes + cp(0xf400 + ((x >> 4) & 31), 0xf600 + ((y >> 2) & 31)) + g
+}
+
+// Some engines shape source one word at a time and paint a horizontal
+// run on a single baseline. Use native preformatted lines there. Each
+// quarter pixel is a line, and each return upwards starts another column.
+// The one-pixel column step is cancelled in X by the same GPOS codec.
+// With symmetric metrics the baseline is at the line centre. Leave room
+// on either side for corners and outlines anchored outside their box.
+let lines = false
+export const gutter = 16
+export function useLines(face) {
+  face.ascentOverride = face.descentOverride = '50%'
+  lines = true
+}
+
+export function printLines(parts, height) {
+  const step = 4 * (height + 2 * gutter)
+  let column = 0, last = 0, indent = 0
+  for (const [,x,y] of parts) {
+    const row = Math.round((y + gutter) * 4)
+    if (row < 0 || row >= step) throw Error('Line capacity')
+    if (row < last) column++
+    indent = Math.max(indent, Math.ceil(column - x))
+    last = row
+  }
+  let text = ''
+  column = last = 0
+  for (const [g,x,y] of parts) {
+    const row = Math.round((y + gutter) * 4)
+    if (row < last) {
+      text += '\n'.repeat(step - last)
+      column++
+      last = 0
+    }
+    // A y operand of 50 cancels the typeface's own baseline offset.
+    text += '\n'.repeat(row - last) + encode(g, x + indent - column, 50)
+    last = row
+  }
+  return { text, indent }
+}
+
 export function compose(density = 1) {
   const scale = Math.round(density * 1024)
-  let text = '', recording
+  let text = lines ? [] : '', recording
   function glyph(x, y, bank, u, v) {
     const g = token(bank, u, v)
+    if (lines) return text.push([g, x, y])
     if (recording) recording.push([g, x, y])
     text += encode(g, x, y)
   }
-  function encode(g, left, top) {
-    let codes = ''
-    const x = Math.round((left + 8) * 16),
-      y = Math.round((top + 8) * 4)
-    if (!(x >= 0 && y >= 0 && x < 8192 * 16 && y < 8192 * 4)) throw Error('Position capacity')
-    const block = (x >> 14) + 8 * (y >> 12)
-    const fraction = (x & 15) + 16 * (y & 3)
-    if (block) codes += cp(0xf800 + block)
-    if (fraction) codes += cp(0xf340 + fraction)
-    if (x & 0x3e00) codes += cp(0xf440 + ((x >> 9) & 31))
-    if (y & 0xf80) codes += cp(0xf640 + ((y >> 7) & 31))
-    return codes + cp(0xf400 + ((x >> 4) & 31), 0xf600 + ((y >> 2) & 31)) + g
+  // Pack only pieces of one brush invocation into scanline order.
+  // Never move a glyph across a layer, text run or hit record.
+  function pack(start) {
+    if (lines) {
+      const group = text.splice(start)
+      group.sort((a,b) => a[2] - b[2])
+      for (const item of group) text.push(item)
+    }
   }
   // WORD JOINER gives the shaper a zero-width boundary on either side
   // of a replaceData edit. Keep the rest of the long run intact.
@@ -72,12 +123,16 @@ export function compose(density = 1) {
     if (recording) throw Error('Nested sticky regions')
     const glyphs = []
     recording = glyphs
-    text += '\u2060'
+    if (!lines) text += '\u2060'
     const start = text.length
     await paint()
     const length = text.length - start
-    text += '\u2060'
+    if (!lines) text += '\u2060'
     recording = undefined
+    if (lines) {
+      const parts = text.slice(start)
+      return { start, length, at: dy => parts.map(([g,x,y]) => [g,x,y+dy]) }
+    }
     return { start, length, at: dy => glyphs.map(([g, x, y]) => encode(g, x, y + dy)).join('') }
   }
   function line(n, x, y) {
@@ -95,7 +150,10 @@ export function compose(density = 1) {
     } while (cursor)
     return result
   }
-  const axis = (span, dim, end) => pieces(10, [span, dim, scale, end < 8184], 2)
+  // A line renderer may discard an anchor above the viewport. Prefer
+  // the font's short vertical tiles on those runs.
+  const vertical = lines ? Math.max(scale, 4096) : scale
+  const axis = (span, dim, end) => pieces(10, [span, dim, dim ? vertical : scale, end < 8184], 2)
   function solid(x, y, w, h, bank, u) {
     if (!w && !h) return glyph(x, y, bank, u)
     const rows = axis(h, 1, y + h)
@@ -105,19 +163,27 @@ export function compose(density = 1) {
   function paint(n, x, y, paper, focus) {
     const layers = layout(8, [n.w,n.h,n.parameter,n.shadow,focus,n.outline,n.ink,paper,n.icon ?? -1,n.px], 24)
     for (const [dx,dy,w,h,r,ink] of tuples(layers, 6)) {
+      const start = text.length
       if (!w && !h) glyph(x+dx, y+dy, ink, r)
       else for (const [i,j,...piece] of tuples(layout(9, [w,h,r,ink], 42), 6))
         solid(x+dx+i, y+dy+j, ...piece)
+      pack(start)
     }
   }
   function path(x, y, points, ink, fill) {
+    const start = text.length
     for (const [dx,dy,h,index] of points) {
       if (fill) for (const [at,key] of axis(h, 2, 0)) glyph(x+dx, y+at, fill, key)
       glyph(x+dx, y+dy/4, ink, index)
     }
+    pack(start)
   }
   function plane(kind, x, y, w, h, ink) {
-    if (kind === -1) return solid(x, y, w, h, ink)
+    if (kind === -1) {
+      const start = text.length
+      solid(x, y, w, h, ink)
+      return pack(start)
+    }
     if (kind !== -2) throw Error('Invalid plane')
     const cols = pieces(12, [w, ...layout(11, [scale], 2, 1024)], 3)
     for (const [dy, shade] of tuples(layout(18, [h], 96, 1024), 2))
@@ -130,5 +196,5 @@ export function compose(density = 1) {
     return { key:cp(code), x, y, w:right-x, h:bottom-y }
   }
   return { line, hit, path, plane, paint, record, finish: () => text,
-    append: part => { text += part }, get recording() { return !!recording } }
+    append: part => { text = text.concat(part) }, get recording() { return !!recording } }
 }

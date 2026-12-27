@@ -123,6 +123,34 @@ try {
   await tap('5','edit')
   await tap('c','uncheck')
   assert.deepEqual((await tap('V','review-one')).slice(-4), ['3','12 of 15','Table of contents','Eddie Lake'])
+  // Rebind paths without changing any samples, styles or layer order.
+  // Leave the page offline and change only Lua for all three policies.
+  const invert = changed.replaceAll('Trace(1,1,curve), Trace(0,0,curve)',
+    'Trace(0,1,curve), Trace(1,0,curve)')
+  await paste(invert)
+  current = await check('rebound')
+  const original = log.frames.find(f => f.name === 'thirteen')
+  assert.deepEqual(current.runs,original.runs)
+  assert.notEqual(readFileSync(dir+'thirteen.txt','utf8'),readFileSync(dir+'rebound.txt','utf8'))
+  const rotated = invert.replace('inset=slot','inset=cols+1-slot')
+    .replace('Range(stop - days + 1, stop)',
+      'Range(stop - days + 2, stop), Range(stop - days + 1, stop - days + 1)')
+    .replaceAll('for i = 1, #keys do','for pos = 1, #keys do local i = #keys + 1 - pos')
+  writeFileSync(dir+'tracks-bundle.txt',rotated)
+  await paste(rotated)
+  current = await check('rotated')
+  assert.equal(key(current,'A').x,key(original,'B').x)
+  assert.equal(key(current,'B').x,key(original,'A').x)
+  assert.equal(key(current,'A').w,key(original,'B').w)
+  const dates = current.runs.map(r=>r.text)
+  const heading = dates.indexOf('Total Visitors')
+  assert.deepEqual(dates.slice(heading+1,heading+4), ['Dec 20',' - ','Dec 19'])
+  assert.ok((await tap('A','rebound-click')).includes('$1,111.11'))
+  await tap('5','rotated-docs')
+  await tap('c','rotated-first')
+  await tap('i','rotated-second')
+  assert.deepEqual((await tap('V','rotated-report')).slice(-6),
+    ['7','20 of 27','Table of contents','Eddie Lake','Cover page','Eddie Lake'])
   // The same column field can be an index or a sequence of measures.
   // The final measure deliberately exceeds the scalar wire capacity.
   const record = (name, a, b, color, label) => `${name}\x1freturn function()
@@ -172,6 +200,10 @@ try {
   assert.ok(args.some(r => r.source.includes('local function Review(') && r.args.join() === '20,27,1367'))
   assert.ok(args.some(r => r.args.join() === 'V20,r'))
   assert.ok(args.some(r => r.args[0] === 'stroke' && r.source.includes('Path(0,height,1,-1), Path(1,height,1,-1)')))
+  assert.ok(args.some(r => r.source.includes('inset=cols+1-slot') && r.args[1] === '4'))
+  assert.ok(args.some(r => r.source.includes('Trace(0,1,curve)') && r.args[0] === 'paths'))
+  assert.ok(args.some(r => r.source.includes('Range(stop - days + 2') && r.args[1] === '92'))
+  assert.ok(args.some(r => r.source.includes('#keys + 1 - pos') && r.args[1] === 'ic'))
   writeFileSync(dir + 'layout-inputs.json', JSON.stringify(trace))
   writeFileSync(dir + 'layout-frames.json', JSON.stringify(log, null, 2))
 } finally {

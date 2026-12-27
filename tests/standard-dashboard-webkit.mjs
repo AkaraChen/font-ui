@@ -45,6 +45,15 @@ async function capture(page, label) {
   const file = 'webkit-' + label + '.png'
   const png = PNG.sync.read(await page.screenshot({ path: dir + '/' + file }))
   report.captures.push(file)
+  if (label !== 'progress') {
+    const { frame, text, indent, height, pitch, top } = await page.evaluate(() => {
+      const main = document.querySelector('main'), style = getComputedStyle(main)
+      return { frame:seen.at(-1), text:main.firstChild.data, indent:parseFloat(style.textIndent),
+        height:parseFloat(style.height), pitch:parseFloat(style.lineHeight), top:main.getBoundingClientRect().top }
+    })
+    writeFileSync(dir+'/'+label+'.txt',text)
+    writeFileSync(dir+'/'+label+'.json',JSON.stringify({frame,indent,height,pitch,top}))
+  }
   return png
 }
 // A Range can cause WebKit to shape the entire module again for every
@@ -152,9 +161,29 @@ try {
       if (before.data[i] < 160) ink++
       if (Math.abs(before.data[i] - after.data[i]) > 50) changed++
     }
+  function regions({ width, data }) {
+    function pixels(x0, y0, x1, y1, threshold=180) {
+      let total = 0
+      for (let y=2*y0; y<2*y1; y++)
+        for (let x=2*x0; x<2*x1; x++)
+          if (data[4*(y*width+x)] < threshold) total++
+      return total
+    }
+    return {
+      title:pixels(30,30,176,58), badge:pixels(280,30,364,63),
+      trend:pixels(25,111,250,142), caption:pixels(25,144,260,173),
+      top:pixels(40,9,355,15,250), bottom:pixels(40,185,355,193,250),
+      gaps:pixels(20,56,260,60)+pixels(25,102,260,112)
+    }
+  }
+  report.regions = [regions(before),regions(after)]
   report.amount = { ink, changed }
   console.log('WebKit', report.version, report.clicked.screens, report.amount)
   assert.ok(ink > 500 && changed > 400, 'Card amount must be painted and change after click')
+  for (const r of report.regions) {
+    assert.ok(r.title>400 && r.badge>200 && r.trend>800 && r.caption>600, JSON.stringify(r))
+    assert.ok(r.gaps === 0 && r.top>500 && r.bottom>500, JSON.stringify(r))
+  }
 } finally {
   save()
   await browser.close()

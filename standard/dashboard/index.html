@@ -17,6 +17,14 @@ main {
   user-select: none;
   -webkit-text-size-adjust: none;
 }
+body:has(> main.lines) { display: flow-root; overflow: clip }
+main.lines {
+  column-width: 1px;
+  column-gap: 0;
+  column-fill: auto;
+  line-height: .25px;
+  margin-block: -16px;
+}
 main.status {
   box-sizing: border-box;
   min-height: 100vh;
@@ -116,7 +124,7 @@ addEventListener('DOMContentLoaded', async () => {
       dependency('font', font)
     ])
     document.fonts.add(face)
-    await start(program, probe, status)
+    await start(program, probe, status, face)
     document.title = 'Dashboard · Ready'
   } catch (e) {
     failed = true

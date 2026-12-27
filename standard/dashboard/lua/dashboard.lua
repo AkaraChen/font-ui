@@ -1,7 +1,7 @@
 local function Metrics(width, count)
   local style = {grid="262", gap=16}
   local cols = Columns(width, tonumber(count), tonumber(style.grid), style.gap)
-  return Column { port="metrics", grid=cols, gap=style.gap, Column { slot="cards" } }
+  return Tracks("metrics", "cards", tonumber(count), cols, style.gap)
 end
 
 local function Page()

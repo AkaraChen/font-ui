@@ -50,10 +50,23 @@ review/page: framework/view ../examples/review/page
 - [Columns](../standard/dashboard/lua/framework/grid.lua) 用数量、最小列宽和间距均衡行列。[Line](../standard/dashboard/lua/framework/lines.lua) 在文字溢出时取可容纳字数和空格位置，选择断点、跳过分隔符并返回下一起点、基线和高度。[Target](../standard/dashboard/lua/framework/frame.lua) 明确给出相对命中框和子框，十个文档行均以 44 px 响应区容纳 18 px 的勾选符号。
 - [Samples](../standard/dashboard/lua/graph/window.lua) 用窗口表和实际样本数求截取长度。[Analytics](../standard/dashboard/lua/graph/analytics.lua) 与 [Share](../standard/dashboard/lua/graph/share.lua) 用 Lua 整数运算求均值和占比，显式处理零分母。[Layers](../standard/dashboard/lua/framework/layers.lua) 把参考线、填充、渐变和描边拆成多条记录，每次由 Lua 指定下一阶段。宿主只按返回的顺序解引用。同一条路径可以多次使用。
 
+### 对照 bee18f3 继续用 Lua 改整页
+
+以下改动可直接应用到上述 Review 示例。用 `SKIP_FONT=1 bash standard/dashboard/build.sh` 重新打包后，只粘贴新的 `app.txt`。浏览器测试将结果保存在 `tracks-bundle.txt`。原版、额外路由和新变体都由已经加载的同一字体和脚本执行。
+
+| 修改点 | bee18f3 中的调用 | 现在的选择与可见效果 |
+|---|---|---|
+| [Tracks](../standard/dashboard/lua/framework/tracks.lua) | 由脚本依次打开 cards，用 3 号端口分配每个子项，再按需要展开 | Lua 分开指定来源和轨道。`inset=slot` 改为 `inset=cols+1-slot` 可左右镜像。按镜像位置点 A 仍切换 A。宿主只取一次字体给的列坐标，按 Lua 引用在最终宽度下打开子项 |
+| [Range 和 Selected](../standard/dashboard/lua/framework/ranges.lua) | series 为每行编码尾序和所有选中键对，交给固定选择规则 | Lua 取得源键串及当前选择，返回一组从 1 开始、两端都包含的引用。将遍历改成 `for pos = 1, #keys do local i = #keys + 1 - pos`，选中前两行后 Review 先显示目录，再显示封面，合计仍为 20 和 27。不要在同一个选择器里引用自己 |
+| [Samples](../standard/dashboard/lua/graph/window.lua) | Lua 给出天数，脚本装配 tail 请求 | Lua 直接返回首尾。将最后一个区间替换为 `Range(stop-days+2,stop), Range(stop-days+1,stop-days+1)`，13 天窗口的首尾由 Dec 19、Dec 31 变成 Dec 20、Dec 19。这一改法要求至少两条样本 |
+| [Trace](../standard/dashboard/lua/framework/layers.lua) | 在首次着色时按调色板序号隐式生成同号路径 | Lua 分开发出建路径与使用路径的命令。交换两条 Trace 的第二个参数即可交换数据来源，保持文字、量程和绘制顺序。图层继续通过 initial 给出下一批工作，`cap` 控制每批的行数，行数乘以序列数不能超过 12 |
+
+宿主仍通过 `get → resolve → rows → mount` 递归解引用、读取度量并把独立实参交还给 Lua。列索引由端口 23 转换。朝向、内边距、字形度量、滑动邻点、插值、轮廓和命中矩形继续走原有通用 OpenType 原语。尝试过让 Lua 对每张卡做两次像素整除。在 1143 宽、四卡的实验里独立 ot 能结束，Chromium 对逐项算边界的版本读不到完整首格。改为让 Lua 传轨道引用，同一标尺可跨行复用。没有增加按页面识别的字体规则。
+
 ## 执行和显示
 
 1. [通用字体](standard.md)每次执行一个完整的多行 Lua chunk。一次使用一个独立的有界环境。[Metric](../standard/dashboard/lua/cards/metric.lua)、[Document](../standard/dashboard/lua/docs/row.lua)、分组、快捷入口等复用源码。组件使用函数、局部绑定和闭包。对照 [4189 源码](../shaper/browser/site/dashboard.lua)，这里把单文件重构为多个可独立求值的片段，保留四卡两期、92 天、十行记录及十个入口。大于 127 的原始读数和尺寸可以用十进制文本表示。
-2. `port` 注册同名片段，`slot` 按原顺序挂载。频道的 `listen` 给出事件键。命中时宿主将上次返回的状态和键送给 Lua。空状态使用 Action 入口。路由压栈、同页去重、快捷映射、切换、整组选择与空/半/全选信号由 Lua 实现。订阅 `bind` 的模块在激活时收到 Y，执行其 Lua 回调。每次换源重建模块缓存。旧程序显式请求栈或集合操作时仍可使用旧协议。测试在粘贴兼容用例前确认原应用从未请求端口 7、27。
+2. `port` 注册同名片段，`slot` 按原顺序挂载。频道的 `listen` 给出事件键。命中时宿主将上次返回的状态和键送给 Lua。空状态使用 Action 入口。路由压栈、同页去重、快捷映射、切换、整组选择与空/半/全选信号由 Lua 实现。订阅 `bind` 的模块在激活时收到 Y，执行其 Lua 回调。每次换源重建实例、状态和回调缓存。只沿用上一份成功程序中逐字相同的模块的冻结初始回读字节，重新解码成新节点。旧程序显式请求栈或集合操作时仍可使用旧协议。测试在粘贴兼容用例前确认原应用从未请求端口 7、27。
 3. [回读端口](../standard/dashboard/port.mjs)把原文、事件及控制码写入同一个 Text，用 Range 测量独立的前缀字符。每次回到浏览器事件循环之前都会把节点恢复成已提交的显示串。[应用入口](../standard/dashboard/app.mjs)在首次执行和替换程序时分批让出主线程。解析失败时保留上一次成功的文字、命中区、滚动位置及焦点。有效程序仅在排版完成后提交。
 4. [通用布局](../standard/dashboard/flow.mjs)接收视口及字体输出的边界条件、布局记录、图标号、事件键与标签。[字体内的排版规则](../font/standard/layout.py)用这些输入计算固有尺寸、间距、字形度量、绝对命中矩形和图元位置。宿主沿模块树回填这些结果。坐标在宿主侧与已显示的矩形比较。事件按输入顺序处理，提交时检查目标代次。中途消失的键即使再次出现，也不会接收旧点击。切换路由时同步把文字和滚动位置切到新页。
 5. 侧栏会压缩可用宽度，滚动条还可能占用额外空间。[标题栏](../standard/dashboard/lua/header.lua)在可用宽度小于 275 时省略分隔线。[图例](../standard/dashboard/lua/graph/legend.lua)在内宽小于 240 时上下排列标签与数值。两个判断均使用通用排版约束。
@@ -81,7 +94,7 @@ review/page: framework/view ../examples/review/page
 | 状态、行选择、商、格式化 | U+E811/E814 共 130 格，U+E800，操作码及操作数，U+E801 | 相同的起止符、索引或字符 |
 | 排版 | U+E811/E814 前缀，U+F9100 加端口号，U+F9000 加七位数位，U+E813 补位 | 同样的起止符，每两个输出字节组成一个有符号字段 |
 | 自然宽度和合计 | 字母、图标或 U+EA00 加单项量的字符序列 | Range 直接读 hmtx 累计推进量 |
-| 呈交 | 每个字形之前带定位码，所有记录首尾相接，无换行 | GPOS 二维偏移与 COLR/CPAL 彩色轮廓 |
+| 呈交 | 每个字形之前带定位码。默认连续排版，逐码传输用原生行列承载纵向位置 | GPOS 二维偏移与 COLR/CPAL 彩色轮廓 |
 
 换行、回车、制表、纵向制表和换页按顺序一对一传成 U+01A0–01A4，避免 HTML 分行。保留空格，用 `white-space:pre` 和 `text-rendering:geometricPrecision`。首个查找删除预算字符 U+01B0 和 U+E813。GSUB 计算产生的许多字形共享一个源簇，Range 无法直接逐一访问。[字体](../font/standard/native.py)让前缀的每个原字符轮流取走一个输出标记，保留各自的簇和独立推进量。容量不足时可增加前缀直至 4096 格，缺首尾标记或精度异常会拒绝整帧。实际可用长度仍受浏览器排版预算限制。
 
@@ -91,7 +104,7 @@ review/page: framework/view ../examples/review/page
 
 若探测原文的首格为零，使用第二种逐码传输重试。将可打印 ASCII 的码值统一加 512，字体 cmap 直接映射回相同字形，控制符和事件保持原样。此举避免 WebKit 对标点和空格的分段。宿主不分析任何关键字或字面量。
 
-逐码传输从 64 格起读。逐码模式的 Action 传输使用 256 格预算。以 256 格验证时，合计 45,724 和手机 20,514 的占比计算不能完成。读满后前缀翻倍并复核前缀。普通 HarfBuzz 独立检查各组输出。无起始格或无结束格均视为失败。Chromium 161 以 8,192 补位运行 replay.lua 的 24rr 时首格为 0。12,288 和 16,384 均有完整记录，显示页面 0。长读取在格子之间用唯一节点显示已读字节数。
+两种传输都从 320 格起读，避免在慢速排版器上反复读取 64 和 128 格的前缀。逐码模式的 Action 传输使用 256 格预算。以 256 格验证时，合计 45,724 和手机 20,514 的占比计算不能完成。读满后前缀翻倍并复核前缀。普通 HarfBuzz 独立检查各组输出。无起始格或无结束格均视为失败。Chromium 161 以 8,192 补位运行 replay.lua 的 24rr 时首格为 0。12,288 和 16,384 均有完整记录，显示页面 0。长读取在格子之间用唯一节点显示已读字节数。
 
 独立实参统一补位 27,648，给浏览器单次排版保留原文与读回前缀的空间。在 03faaa73 组合字体上，折叠侧栏会使内容宽度变为 1,345。以 app.txt 中的原文调用 `dashboard("1345", "4")`、`graph/analytics("3654", "7", "1345")` 和 `graph/analytics("45724", "90", "1345")`，Chromium 161 在 16,384 补位下首格均为 0，26,500 和 27,648 均读到完整帧。将网格除法改为循环又在宽度 1,096 和 5 个子项时失败。保留 Lua 计算，滚动测试逐次检查提交错误和折叠前后命中位置。更长的自定义模块仍有可能超出容量，此时拒绝不完整的帧并保留上次提交。
 
@@ -159,7 +172,7 @@ review/page: framework/view ../examples/review/page
 
 [Lua 数据源](../standard/dashboard/lua/docs/sources.lua)通过 `source` 引用上一个片段，`selectBy` 指定操作。宿主按列号绑定字体已经输出的字段。通用[记录规则](../font/standard/records.py)用 GSUB 把操作名、行号及操作数变成要挂载的行号序列。排版器只按返回的顺序装配行。
 
-- `tail` 比较末端序号与 Lua 的 `cap`。`first`、`last` 取首尾。`equal`、`except` 比较逐字节配对的文本。`member` 判断键是否属于回填的频道。项目筛选、选中汇总使用这一协议，团队分组与状态徽标使用 Lua 回调。
+- `first`、`last` 取首尾。`equal`、`except` 比较逐字节配对的文本。项目筛选使用这一协议，团队分组与状态徽标使用 Lua 回调。选中汇总和图表窗口使用下述行区间。旧的 `member` 与 `tail` 字体入口保留独立回放和浏览器对照，应用不再发送这些请求。
 - 单元格、坐标轴标签和文本筛选的 `column` 是完整列号，从 1 开始。[窄版文档](../standard/dashboard/lua/docs/narrow.lua)的 `column=10` 交给端口 21，返回单元格引用 `2, 9`。文本筛选把整列号作为一个操作数传给端口 23。
 - 度量的 `column` 按数字逐列引用，0 表示单位推进量。合计取对应度量字形串的排版宽度。[访问量片段](../standard/dashboard/lua/graph/reductions.lua)指定 `column="23"`，即测量第 2、3 列的堆叠。`highest` 按 12 个二进制位从高到低淘汰较小者，再取首个并列项。峰值数字、日期和坐标轴共用同一个返回行。
 - `divisor` 选择分母的度量列。`shift` 指定分子十进制移位。商来自字体内的[十进制标尺](../font/standard/ruler.py)。`summary` 指定 `number` 或 `percent`，千位分隔与百分号由字体输出。 Dashboard 的平均数和百分比已移入 Lua，标尺留给使用 divisor 的旧程序。
@@ -233,13 +246,27 @@ ENGINE=webkit SHOTS=test-results/full-webkit node tests/standard-dashboard-paint
 
 [接缝测试](../tests/standard-dashboard-seams.mjs)为每个倍率创建独立的触摸会话，检查 GPU 栅格状态、实际 DPR 与 PNG 宽度。DPR 覆盖 1.25、1.5、2.625、2.7625 和 3.125。按像素中心到圆角矩形的距离排除轮廓的抗锯齿过渡带与文字图标，内部及外侧取样区的红通道最大偏差不得超过 2。另查按钮底边、边框、阴影、图表、离线滚动和 1.25 倍双指缩放。原图及度量保存至 `test-results/paint/seams/`。Linux 无硬件设备时可用 `SWIFTSHADER=1` 做诊断，macOS CI 直接使用浏览器默认 GPU。
 
-完整 Dashboard 已在 Linux 和 macOS 的 Chromium、Firefox 实测。WebKit 27.2 不在完整通过范围内。macOS 上长串逐格读取非常慢，使用 320 格和 2048 个预算字符的版本在 1385 秒内只完成 19/98 个模块。[macOS WebKit 检查](../tests/standard-dashboard-webkit.mjs)验证完整应用至少读完第一个模块，再用同一入口单独挂载原有收入卡和月份回调，断网点击并断言金额区像素变化。检查还核对根模块原文和返回记录的起止格。首模块及单卡读取共用 300 秒无进展超时。只有完成更多模块、切到更长的回读前缀或在同一前缀下读到更多字节，才算读取前进。重复播报同一进度不会续期。此前首模块从导航结束起计时，可能在逐格读取期间超时。webkit.json 分开记录两阶段的进度。这个检查不代表全页通过。上述最后一条命令另跑全页断言。Linux WebKit 27.2 的 WPE 和 GTK 在小样里忽略纵向偏移，WPE 中收入卡各行叠在一处。建议使用 Chromium 或 Firefox。
+完整 Dashboard 已在 Linux 和 macOS 的 Chromium、Firefox 实测。WebKit 27.2 不在完整通过范围内。macOS 上长串逐格读取非常慢，使用 320 格和 2048 个预算字符的版本在 1385 秒内只完成 19/98 个模块。[macOS WebKit 检查](../tests/standard-dashboard-webkit.mjs)验证完整应用至少读完第一个模块，再用同一入口单独挂载原有收入卡和月份回调，断网点击并断言金额区像素变化。检查还核对根模块原文和返回记录的起止格。首模块及单卡读取共用 300 秒无进展超时。只有完成更多模块、切到更长的回读前缀或在同一前缀下读到更多字节，才算读取前进。重复播报同一进度不会续期。此前首模块从导航结束起计时，可能在逐格读取期间超时。webkit.json 分开记录两阶段的进度。这个检查不代表全页通过。上述最后一条命令另跑全页断言。Linux WPE 27.2 的同卡复现和分行协议见下文。完整页面优先使用 Chromium 或 Firefox。
 
-手机为触摸与 DPR 模拟。未验证实体手机、系统 Safari、系统缩放与辅助技术。可见内容是私用区排版串，原生复制和读屏无法直接还原语义。此路径要求支持 Range、自定义字体、GSUB、GDEF、GPOS 和 COLR/CPAL。字体加载失败时无备用渲染器。冷启和换源会逐个运行 98 个 Lua 模块，首次激活多项仍会停顿。加载后断网可继续操作，离线刷新需另行提供静态文件。
+手机为触摸与 DPR 模拟。未验证实体手机、系统 Safari、系统缩放与辅助技术。可见内容是私用区排版串，原生复制和读屏无法直接还原语义。此路径要求支持 Range、自定义字体、GSUB、GDEF、GPOS 和 COLR/CPAL。字体加载失败时无备用渲染器。冷启会逐个运行 98 个 Lua 模块，首次激活多项仍会停顿。加载后断网可继续操作，离线刷新需另行提供静态文件。
 
 保留标准 Lua 子集的词法、数值和调用边界。原始单文件 Dashboard 仍需要旧实现。新应用有独立的模块堆，通过显示记录和状态频道组合。坐标范围为 [−8, 8184) CSS px。单次投影至多 128 行，窗口上限 127，单项度量 0–1023，排名量 0–4095，整除结果限四位，事件键限大小写字母和数字。
 
 数值包使用有符号 14 位字段，寄存器中间值也受此约束。单次展开上限为 28,672 步，常规构建每轮 128 步，扩展语言构建每轮 512 步。当前设备倍率按 1024 倍定点传输，范围小于 8。图表的斜边覆盖 ±192 px，测试的高度是 144 和 192。超出覆盖的高度、极端文本长度或超过预算的输入不在验证范围内。没有 JS 几何求解器兜底。第一次处理新的窗口或曲线需要较多同步 Range 回读，交互可能停顿。
+
+### 复现 Linux WPE 的纵向定位
+
+在 WebKit 27.2 上，旧版与 Chromium 的收入卡提交相同的字形串，独立 ot 的二维位置正确。用同一字体在三个位置写 A，目标基线分别为 26、102、178 CSS px。DPR 2 时 Chromium 顶部墨迹行分别为 32、184、336，WPE 三处都在 80。加入空格、零宽空格和 WORD JOINER 仍会重叠。Range 能读到正确的 Lua 字节，不能证明最终像素正确。
+
+原文探测需要逐码传输时，同时选用原生行定位。这个决定不读取 UA。保持一个原生 Text 和原有字体，横向仍由 GPOS 定位，纵向操作数 50 将 GPOS 纵向偏移归零。每个换行前进 1/4 CSS px，向上回到下一列时补齐余下的行。列宽 1 px，行缩进与横向偏移相互抵消。上下各留 16 px 容纳圆角，滚动高度仍取原帧。只在同一次同色填涂内排序，保留跨层顺序。吸附区在该路径更新原始记录后再对同一个节点编码。普通路径仍用 replaceData。
+
+```sh
+npx playwright install --with-deps webkit
+node tests/standard-dashboard-webkit.mjs
+python tests/standard-dashboard-webkit.py
+```
+
+可用 `WK` 指定 Playwright 的 WPE 启动器。检查包括原页根模块、断网点击前后真实收入卡的标题、徽章、金额、趋势、底部文案、留白和边框，以及独立 ot 对字形、基线与命中矩形的重放。分行串会显著增加字符数。长页在可视区边缘仍可能裁掉锚点位于区外的色块，分行路径使用短纵向块缩小影响。WebKit 部分版本每次 Range 都重做整个排版，页面可见的模块和字节进度只表示读取进展。
 
 ### 排查与组合验证
 
