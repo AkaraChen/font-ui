@@ -119,10 +119,18 @@ async function click(before,key,name) {
 }
 try {
   reset()
+  // Hold only the large font request until the inspector has copied the
+  // actual source. A 60 MB response can evict even a small earlier body.
+  const sourceRead = Promise.withResolvers()
+  await page.route('**/Standard.ttf*', async route => {
+    await sourceRead.promise
+    await route.continue()
+  }, { times:1 })
   const raw = page.waitForResponse(r=>r.url().includes('/app.txt'))
   const face = page.waitForResponse(r=>r.url().includes('/Standard.ttf'))
   await page.goto(url,{waitUntil:'domcontentloaded'})
   const source = await (await raw).text()
+  sourceRead.resolve()
   result.modules = source.split('\x1e').length
   assert.equal(result.modules,98)
   result.source = hash(source)
