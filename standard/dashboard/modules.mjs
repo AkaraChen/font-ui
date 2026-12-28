@@ -1,5 +1,5 @@
 import { decode } from './decode.mjs'
-import { wire, measure, readSource, transition, layout } from './port.mjs'
+import { invoke, readSource, transition, layout } from './port.mjs'
 
 // Scalar extensions of the shared flow stream (controls.py). The names
 // are ordinal wire fields. No text from the source is inspected here.
@@ -34,7 +34,7 @@ function continuation(name, source) {
     if (!calls.has(key)) {
       let reply
       try {
-        reply = decode(measure(wire(source, input)), property, true)
+        reply = decode(invoke(source, input), property, true)
         if (!reply) throw Error('Truncated response')
       } catch (e) {
         throw Error(name + ' ' + key + ' · ' + e.message)
@@ -85,7 +85,7 @@ export async function load(bundle, pause, previous) {
     function shape(key = '', input) {
       const id = Array.isArray(key) ? JSON.stringify(key) : key
       if (!cache.has(id)) {
-        const node = decode(input ?? measure(wire(source, key)), property, true)
+        const node = decode(input ?? invoke(source, key), property, true)
         if (!node) throw Error('Truncated display list')
         cache.set(id, node)
       }

@@ -37,7 +37,8 @@ async function check(page) {
     ...await audit(page),
     ...await page.evaluate(() => ({
       stages, screens: seen.map(s => [s.at, s.targets?.length, s.error]),
-      starts: probes.map(p => [p.cells, p.fuel, p.start])
+      starts: probes.map(p => [p.cells, p.fuel, p.start]),
+      arguments: probes.filter(p => p.args)
     }))
   }
 }
@@ -105,6 +106,7 @@ try {
   await waitForLayout(full, 'startup')
   report.startup = await check(full)
   await capture(full, 'progress')
+  save()
   assert.ok(report.startup.starts.some(([, , w]) => w === 129))
   assert.ok(report.startup.stages.some(([, s]) => /[1-9]\d* \/ 98 modules/.test(s)))
   // The startup probe also returns a valid record. Require the actual
@@ -157,6 +159,7 @@ try {
   await page.mouse.click(100, 84)
   await page.waitForFunction(() => seen.length > 1, null, { timeout: report.clickBudget })
   report.clicked = await check(page)
+  save()
   assert.ok(await page.evaluate(() => seen[1]?.runs?.some(r => r.text === '$1,111.11')))
   const after = await capture(page, 'revenue-clicked')
   let ink = 0, changed = 0

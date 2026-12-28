@@ -3,7 +3,7 @@ let pad = '\u01b0'.repeat(2048)
 // Calls with runtime arguments can exhaust the ordinary Action budget
 // even on a short source. Keep space for the source and cell prefix in
 // a 32K browser run. No partial record is ever returned to the caller.
-const argumentPad = '\u01b0'.repeat(27 * 1024)
+let argumentPad = '\u01b0'.repeat(27 * 1024)
 // After the short transport probe, ask this face for its Lua run budget.
 export function readBudget() {
   const units = advance('\ue815')
@@ -102,6 +102,23 @@ function* read(input, count, incremental, packed = false) {
 
 export function measure(input, count) {
   return read(input, count, false).next().value
+}
+
+// Some engines accept the Latin alphabet but split long argument runs.
+// Only a missing start cell can trigger a shorter run. Replay the exact
+// source and arguments from cell zero and require a complete reply before
+// selecting this budget. Never resume from a partially measured record.
+export function invoke(source, events) {
+  const input = wire(source, events)
+  try {
+    return measure(input)
+  } catch (error) {
+    if (!latin || !Array.isArray(events) || !error.emptyPrefix || argumentPad.length <= 2048) throw error
+    const compact = argumentPad.slice(0, 2048)
+    const result = measure(input.slice(0, -argumentPad.length) + compact)
+    argumentPad = compact
+    return result
+  }
 }
 
 export async function readSource(source, progress) {

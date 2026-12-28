@@ -251,39 +251,44 @@ async function scrollDuringResize() {
   await tap('r')
   await home()
 }
-async function rollback() {
+async function rollback(scheduling) {
   const n = await count()
-  // Simulate a single failed font measurement. No substitute widths.
-  await page.evaluate(() => {
+  // Fail the Lua frame and the subsequent scope measurement separately.
+  // Both are real reads from this same Text. No substitute widths.
+  await page.evaluate(scheduling => {
     const read = Range.prototype.getBoundingClientRect
     Range.prototype.getBoundingClientRect = function () {
-      if (this.startContainer === document.querySelector('main').firstChild) {
+      const node = document.querySelector('main').firstChild
+      if (this.startContainer === node && this.startOffset === 0 &&
+          (scheduling ? node.data.includes('\u01b4') : node.data.includes('\u{f9101}'))) {
         Range.prototype.getBoundingClientRect = read
         throw Error('Interrupted resize measurement')
       }
       return read.call(this)
     }
-  })
-  await resize(1364)
+  }, scheduling)
+  await resize(scheduling ? 1363 : 1364)
   await page.waitForFunction((n) => seen.length > n, n)
   assert.match(
     await page.evaluate((n) => seen[n].error, n),
-    /^Layout 1 \(1349,1349,.*\) Interrupted resize measurement$/
+    scheduling ? /^frame \["1348"\] · Interrupted resize measurement$/ :
+      /^Layout 1 \(1349,1349,.*\) Interrupted resize measurement$/
   )
   assert.equal((await read()).width, 1425)
-  await shot('rolled-back')
+  await shot(scheduling ? 'frame-rolled-back' : 'rolled-back')
   assert.equal(await count(), n + 1)
   await page.mouse.click(124, 200)
   await page.waitForFunction((n) => seen.length >= n + 3, n, { timeout: 120000 })
-  const { inputs, commits } = await record('recovered', n)
+  const { inputs, commits } = await record(scheduling ? 'frame-recovered' : 'recovered', n)
   assert.ok(inputs[0].trusted && inputs[0].hit.key === '2' && !inputs[0].busy)
   assert.equal(inputs[0].width, 1425)
-  assert.equal(inputs[0].innerWidth, 1364)
+  assert.equal(inputs[0].innerWidth, scheduling ? 1363 : 1364)
+  const width = scheduling ? 1348 : 1349
   assert.deepEqual(
     commits.slice(1).map((c) => [c.width, c.route]),
     [
-      [1349, '0'],
-      [1349, '20']
+      [width, '0'],
+      [width, '20']
     ]
   )
   await tap('r')
@@ -391,7 +396,8 @@ try {
   await cancelAndGap()
   await disappear()
   await scrollDuringResize()
-  await rollback()
+  await rollback(true)
+  await rollback(false)
   await replaceSource()
   log.audit = await audit(page)
   assert.deepEqual(log.requests, [])
