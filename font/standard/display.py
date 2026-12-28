@@ -3,12 +3,11 @@ projects seven consecutive layout symbols onto four ink extents and one
 advance. Plain shaping keeps all out* markers for independent inspection.
 """
 
-import itertools
 import sys
 from pathlib import Path
 
 from fontTools.pens.ttGlyphPen import TTGlyphPen
-from lex import COLORS, KEY, QUERY, STYLES
+from lex import COLORS, KEY, QUERY, STYLES, numbered_actions
 from machine import bank
 
 OUT = bank("out", 128)
@@ -51,17 +50,20 @@ def display(a):
     req = bank("request", len(QUERY))
     # Duplicate registrations invalidate the entire frame, even before
     # the first input. Mark filtering compares each key independently.
-    for action in bank("action", len(KEY)):
-        a.context(
-            [([action, action], [(0, a.change({action: "duplicate"}))])], visible=[action], repeat=1
-        )
+    actions = bank("action", len(KEY))
+    invalidate = a.change(dict.fromkeys(actions, "duplicate"))
+    for action in actions:
+        a.context([([actions, actions], [(0, invalidate)])], visible=[action], repeat=1)
     a.context(
         [(["H", "halt"], [(0, a.change({"H": "complete"}))])],
         visible=["H", "halt", "duplicate"],
         repeat=1,
     )
+    # Share row and column lookups for the 128 selector values. The
+    # intermediate row exists only inside this contextual substitution.
+    selectors = numbered_actions(a, "complete", req)
     a.context(
-        [(["complete", q], [(0, a.change({"complete": v}))]) for q, v in zip(QUERY, req)],
+        [(["complete", q], [(0, row), (0, col)]) for q, (row, col) in zip(QUERY, selectors)],
         visible=["complete", *QUERY],
         repeat=1,
     )
@@ -71,17 +73,35 @@ def display(a):
         repeat=1,
     )
     a.change({q: [q, slots[0]] for q in req}, repeat=1)
+    # First delimit each complete seven-symbol group, then number
+    # only those boundaries. A selector past the end cannot wrap to
+    # zero. These marks have no width and leave each out glyph intact.
+    boundary = "pendingSlot"
     a.context(
         [
-            ([OUT], [(0, a.change({g: [g, n] for g in OUT}))], [*([OUT] * 6), p], [])
-            for p, n in itertools.pairwise(slots)
+            (
+                [OUT],
+                [(0, a.change({g: [g, boundary] for g in OUT}))],
+                [*([OUT] * 6), [slots[0], boundary]],
+                [],
+            )
         ],
-        visible=slots + OUT,
+        visible=[slots[0], boundary, *OUT],
+        repeat=1,
+    )
+    numbers = numbered_actions(a, boundary, slots[1:])
+    a.context(
+        [
+            ([boundary], [(0, row), (0, col)], [prev], [])
+            for prev, (row, col) in zip(slots, numbers)
+        ],
+        visible=[*slots, boundary],
         repeat=1,
     )
     actions = []
+    select = a.change(dict.fromkeys(slots, "selected"))
     for q, s in zip(req, slots):
-        k = a.context([([q, s], [(1, a.change({s: "selected"}))])], visible=[q, s])
+        k = a.context([([req, slots], [(1, select)])], visible=[q, s])
         actions.append(([q], [(0, k)]))
     a.context(actions, repeat=1)
     a.context(

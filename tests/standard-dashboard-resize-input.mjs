@@ -211,11 +211,30 @@ async function disappear() {
   assert.notEqual(target(await read(), '2').generation, down.hit.generation)
 }
 async function scrollDuringResize() {
-  const n = await busy(1380)
-  await go(240)
+  // Start the scroll at the first yield. Two animation frames can include
+  // the entire remaining resize, leaving us clicking the next layout.
+  const n = await page.evaluate(() => {
+    const main = document.querySelector('main')
+    const observer = new MutationObserver(() => {
+      if (!main.hasAttribute('aria-busy')) return
+      observer.disconnect()
+      window.scrollStarted = { n: seen.length, width: displayed.width, y: scrollY }
+      scrollTo(0, 240)
+    })
+    observer.observe(main, { attributeFilter: ['aria-busy'] })
+    return seen.length
+  })
+  await resize(1380)
+  // Allow the application scroll handler to move the actual sticky range.
+  await page.waitForFunction(() => {
+    const main = document.querySelector('main')
+    return window.scrollStarted && scrollY === 240 && main.style.translate.split(' ')[1] === '-240px'
+  })
   await page.mouse.click(124, 200)
   const { inputs, commits } = await barrier('scrolled', n, '8')
   const down = inputs[0]
+  assert.deepEqual(await page.evaluate(() => window.scrollStarted), { n, width: 1425, y: 0 })
+  assert.equal(down.width, 1425)
   assert.ok(down.busy && down.n === n && down.hit.key === '2')
   assert.equal(down.scrollY, 240)
   assert.equal(down.top, 240)

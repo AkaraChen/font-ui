@@ -4,6 +4,7 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
+import { observeFont } from './standard-font-response.mjs'
 import { chromium } from 'playwright'
 import { PNG } from 'pngjs'
 
@@ -37,6 +38,8 @@ context.on('requestfailed', req => failures.push(req.url()))
 context.on('response', r => responses.push(r))
 await page.addInitScript(() => {
   window.received = []
+  window.touches = []
+  addEventListener('pointerdown', e => touches.push([e.pointerType, e.isTrusted]))
   window.Worker = class extends Worker {
     constructor(...args) {
       super(...args)
@@ -46,8 +49,8 @@ await page.addInitScript(() => {
     }
   }
 })
-async function settled(n) {
-  await page.waitForFunction(count => received.length >= count, n, { timeout: 30000 })
+async function settled(n, timeout = 30000) {
+  await page.waitForFunction(count => received.length >= count, n, { timeout })
   return page.evaluate(() => new Promise(resolve => requestAnimationFrame(() =>
     requestAnimationFrame(() => resolve({ ...received.at(-1), now: performance.now() })))))
 }
@@ -85,6 +88,7 @@ function compare(name, trace) {
 }
 try {
   const workerReady = page.waitForEvent('worker')
+  const fontResponse = await observeFont(page, url + 'Standard.ttf', disk('Standard.ttf').length)
   await page.goto(url)
   const worker = await workerReady
   const initial = await settled(1)
@@ -98,7 +102,7 @@ try {
   for(const response of responses) {
     const file = response.url().slice(url.length) || 'index.html'
     assert.ok(files.includes(file),file)
-    const bytes = await response.body()
+    const bytes = file === 'Standard.ttf' ? await fontResponse() : await response.body()
     assert.equal(hash(bytes),hash(disk(file)),file)
     summary.assets[file] = { sha256:hash(bytes), bytes:bytes.length, status:response.status() }
   }
@@ -137,6 +141,39 @@ try {
     }
   })
   const trace = () => worker.evaluate(()=>self.trace)
+  // The actual page starts on the conditional program. Both instances
+  // cross the threshold independently. Replay exactly the same touches
+  // after changing only the Lua predicate, still offline.
+  const points = [[24,55],[365,134],[320,82],[52,126]]
+  assert.equal(cases['toggle-both'].source, disk('app.lua').toString())
+  assert.equal(cases['toggle-changed'].source,
+    cases['toggle-both'].source.replace('n == step','n == step * 2'))
+  for (const [name, expected] of [
+    ['toggle-both', [[1,0],[1,5],[0,5],[0,0]]],
+    ['toggle-changed', [[1,0],[1,5],[2,5],[2,10]]],
+  ]) {
+    if (name==='toggle-changed') {
+      assert.deepEqual(labels(await apply(name)),labels(initial))
+    }
+    results[name] = []
+    for (const [i,point] of points.entries()) {
+      const frame = await tap(point)
+      const raw = await trace()
+      const [a,b] = expected[i]
+      assert.equal(raw.input.replaceAll('\u01a0','\n'),cases[name].source)
+      assert.equal(raw.events,'ABAB'.slice(0,i+1))
+      assert.deepEqual(labels(frame),['Stars '+a,'Votes '+b])
+      assert.deepEqual(raw.draw.filter(g=>g.cp<0xe400).map(g=>g.text),['Stars',String(a),'Votes',String(b)])
+      if (i===3) compare(name,raw)
+      if (name==='toggle-both' && i===2) compare('toggle',raw)
+      results[name].push({...frame,raw})
+      await capture(name+'-'+raw.events)
+    }
+  }
+  summary.touches = await page.evaluate(()=>touches)
+  assert.deepEqual(summary.touches, Array(8).fill(['touch',true]))
+  // Repeat #1337 with its byte-identical original source.
+  assert.deepEqual(labels(await apply('original')),labels(initial))
   // Two misses ahead of a valid input act as a queue barrier.
   const baseline = await count()
   await page.touchscreen.tap(18,50)
@@ -163,11 +200,27 @@ try {
   const beforeBurst = await count()
   const start = Date.now()
   for (const key of 'ABA'.repeat(3)) await page.touchscreen.tap(150,key==='A'?46:130)
+  // The worker serializes all nine shapes. Apply the same stall deadline
+  // as a single tap to each response, keeping the total duration visible.
+  for (let i=1; i<9; i++) {
+    await page.waitForFunction(n => received.length >= n, beforeBurst+i, { timeout: 30000 })
+  }
   results.burst = { ...await settled(beforeBurst+9), elapsed: Date.now()-start }
+  const burst = await page.evaluate(n => received.slice(n).map(({ at, targets }) =>
+    ({ at, labels: targets.map(t => t.label) })), beforeBurst)
+  let a = 2, b = 5
+  assert.deepEqual(burst.map(frame => frame.labels), [...'ABA'.repeat(3)].map(key => {
+    if (key === 'A') a++
+    else b += 5
+    return ['Stars ' + a, 'Votes ' + b]
+  }))
+  results.burst.frames = burst
   assert.deepEqual(labels(results.burst),['Stars 8','Votes 20'])
   compare('burst',await trace())
+  console.log('nine queued touches', results.burst.elapsed, 'ms')
+  save()
   for(const name of ['rename','stride','swap','same','callback','parallel','equivalent','keys',
-    'padding','radius','fill','fixed','long']) {
+    'padding','radius','fill','fixed','wide-counter','long']) {
     let frame=await apply(name)
     assert.ok(frame.targets,name+' '+frame.error)
     for (const key of cases[name].events) {
@@ -178,6 +231,10 @@ try {
     assert.equal(raw.events,cases[name].events)
     compare(name,raw)
     const png=await capture(name)
+    if(name==='wide-counter') {
+      assert.deepEqual(labels(frame),['Stars 2558','Votes 0'])
+      assert.deepEqual(raw.draw.filter(g=>g.cp<0xe400).map(g=>g.text),['Stars','2558','Votes','0'])
+    }
     if(name==='fill') assert.equal(pixel(png,90,90),'fafafa')
     if(name==='radius') assert.equal(pixel(png,64,64),'f0f0f1')
     if(name==='padding') assert.equal(frame.targets[0].h,54)
@@ -215,7 +272,7 @@ try {
     c.font='64px Control'
     c.textRendering='geometricPrecision'
     return c.measureText(src+'\u0100ABA\u0101'+'\u01b0'.repeat(8192)).width
-  },[readFileSync(dir+'no-GSUB.ttf','base64'),raw.input])
+  },[readFileSync(dir+'no-GSUB.ttf','base64'),results['toggle-both'][2].raw.input])
   assert.equal(summary.noGSUB,0)
   console.log(summary.version,summary.wasm,summary.offlineRequests,'offline requests',
     labels(last),[first,results.AB,last].map(f=>f.toTwoFrames), 'ms', labels(results.burst))

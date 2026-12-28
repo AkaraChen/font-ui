@@ -107,9 +107,31 @@ async function exercise(channel) {
         width: png.width, height: png.height, initial: pixels(png, dpr)
       }
       if (dpr === 2.7625) {
-        await page.evaluate(() => scrollTo(0, document.documentElement.scrollHeight))
+        // A scroll updates scrollY synchronously. The compensating text
+        // transform and clip are committed in the following scroll event.
+        // Capture the stationary surface only after that commit has painted.
+        data.scroll = []
+        const scrollFrame = async top => {
+          const state = await page.evaluate(async top => {
+            const limit = document.documentElement.scrollHeight - innerHeight
+            const target = top ?? limit
+            scrollTo(0, target)
+            const frame = () => new Promise(requestAnimationFrame)
+            await frame()
+            await frame()
+            const { translate, clipPath } = document.querySelector('main').style
+            return { target, y: scrollY, translate, clipPath }
+          }, top)
+          data.scroll.push(state)
+          assert.equal(state.y, state.target)
+          if (state.clipPath) {
+            const offset = parseFloat(state.translate.split(' ')[1] ?? '0')
+            assert.equal(state.y + offset, 0)
+          }
+        }
+        await scrollFrame(null)
         await shot('-bottom')
-        await page.evaluate(() => scrollTo(0, 809))
+        await scrollFrame(809)
         const chart = await shot('-chart')
         // A horizontal slice below both curves must be one shade.
         const row = Array.from({ length: 1200 }, (_, i) => chart.data[(960 * chart.width + 824 + i) * 4])
@@ -118,7 +140,7 @@ async function exercise(channel) {
         const line = (y) => Array.from({ length: 252 }, (_, i) => png.data[(y * png.width + 1920 + i) * 4])
         data.edge = [Math.max(...line(123)), Math.min(...line(124))]
         data.wash = [Math.min(...row), Math.max(...row)]
-        await page.evaluate(() => scrollTo(0, 0))
+        await scrollFrame(0)
         const cdp = await page.context().newCDPSession(page)
         const count = await page.evaluate(() => seen.length)
         await cdp.send('Emulation.setPageScaleFactor', { pageScaleFactor: 1.25 })

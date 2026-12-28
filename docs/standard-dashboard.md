@@ -2,7 +2,7 @@
 
 ## 打开与操作
 
-在仓库根目录执行以下命令。验证环境为 Linux、Python 3.13、Node 24 和 Chromium。[隔离构建](../standard/dashboard/shared-font.sh)从 Git 只读导出语言版本 `03faaa73ebfe6835069ea6b5ba63d1661b161d0d` 的 font/standard，核对四个显示文件的原始对象哈希，再覆盖本分支的 compositor、layout、native 和 typeset。缺少对象时会从 origin 获取这个提交。字体构建不读应用。Dashboard 与计数器使用同一份 dist/standard/Standard.ttf。单独运行 standard/build.sh 会切回当前分支自带的语言版本，不能代替这次组合构建。
+在仓库根目录执行以下命令。验证环境为 Linux、Python 3.13、Node 24 和 Chromium。[共享构建](../standard/dashboard/shared-font.sh) 直接调用当前工作树的 `standard/build.sh`。语言与显示规则都来自同一提交，构建字体时不读取应用。Dashboard 与计数器使用字节一致的 `dist/standard/Standard.ttf`。
 
 ```sh
 python3 -m pip install -r requirements.txt
@@ -232,7 +232,7 @@ node tests/standard-dashboard-profile.mjs
 
 - [滚动测试](../tests/standard-dashboard-scroll.mjs)使用 1450×838、DPR 2，断网后以滚轮和触摸连续往返。对 Chrome 实际合成的 PNG 逐帧比较左栏像素，检查正文确实在移动。滚动中激活使用 CDP 连续原生滚轮手势。记录真实按下时的位置，须严格位于 120 和 460 之间。另测菜单与复选框拖出取消、控件内轻微移动、按住时滚动、触摸命中、Tab 焦点、切页返回、矮窗口、窄屏和缩放。`scroll/scroll.json` 记录每帧时间、滚动量、侧栏哈希及操作结果。设置 `SAVE_FILM=1` 可保存全部合成帧。
 - 改变视口会触发整页重新排版。`scroll/scroll.json` 的 `resizes` 记录每次变更后的累计读数和提交时间。累计值包括实际读到的 Lua 记录次数、不同排版请求数和不同测宽串数。连续 10 秒没有新增读数或提交即失败，单次等待上限 60 秒。提交后核对实际布局宽度和前两行的选择状态。点击、按键和缩放仍须在 10 秒内提交。
-- [重排中的输入](../tests/standard-dashboard-resize-input.mjs)使用带原生滚动条的 Chromium、1440×820 和 DPR 1。断网选七天和前两行，进入 Analytics、Team 并两次返回。分别切到 1370 和 1315 宽，在重排让出期间按下 Analytics，再按 Tab。检查可信事件与三次提交的顺序，随后覆盖跨帧移动、拖出、空隙、消失、滚动、换源和测量故障恢复。拖出与空隙用例在同一 CDP 会话内按序发出鼠标事件，两次按下之间不等待渲染进程逐条应答。两次按下都必须命中旧帧，第二次按下处必须是空隙。新帧中同一位置为 A，松开时不得激活它，后续 Tab 应聚焦到 8。等待指定焦点超时也保存事件和提交帧。唯一故障注入是让一次 Range 读取抛错，不提供替代宽度。`resize-input/input.json` 和同目录原图可对照按下时的命中、提交后的代次与焦点。
+- [重排中的输入](../tests/standard-dashboard-resize-input.mjs)使用带原生滚动条的 Chromium、1440×820 和 DPR 1。断网选七天和前两行，进入 Analytics、Team 并两次返回。分别切到 1370 和 1315 宽，在重排让出期间按下 Analytics，再按 Tab。检查可信事件与三次提交的顺序，随后覆盖跨帧移动、拖出、空隙、消失、滚动、换源和测量故障恢复。拖出与空隙用例在同一 CDP 会话内按序发出鼠标事件，两次按下之间不等待渲染进程逐条应答。两次按下都必须命中旧帧，第二次按下处必须是空隙。新帧中同一位置为 A，松开时不得激活它，后续 Tab 应聚焦到 8。等待指定焦点超时也保存事件和提交帧。滚动用例在首次进入重排忙碌状态时滚到 240 px。等浏览器位置和旧帧粘性区域都移动到位后发出真实鼠标点击，检查按下时仍显示 1425 px 的旧帧，提交新宽度后再切页并聚焦。唯一故障注入是让一次 Range 读取抛错，不提供替代宽度。`resize-input/input.json` 和同目录原图可对照按下时的命中、提交后的代次与焦点。
 - `browser.json` 记录 Chromium 版本、响应哈希、CDP 实际字体、输入点、状态、截图文件名和两次动画帧后的延迟。`recovery.json` 包含重排、滚动、切页时的错误粘贴和有效宽 305 px 的实测。
 - `initial.json` 和 `native.json` 保存原文、控制码、探测格数、预算字符数、回读结果与中间记录。`display.txt` 是初次呈交的完整文字。`operations.json`、`glyphs.json` 和 `advances.json` 是独立排版与删除 GSUB 对照。`replay.json`、`clusters.json`、`placements.json` 保存复算结果。
 - `boundaries.json` 复现混用脚本、长表和分页的差别。`controls.json` 记录关字体、去 GSUB、去 GPOS、去 COLR 时的首格宽度与实际字体。去 GSUB 后最终三字符记录不能合字，也不能执行新输入。去 GPOS 后首格仍可读，加权和二维定位失效。
@@ -283,6 +283,6 @@ python tests/standard-dashboard-webkit.py
 
 - 端口 16 的输入 `86 93 536 358 672 232 1` 在早期逐条运算实现中，Chromium 以 4096 补位回读第 0 格为 0，增加到 8192 才能完成。将加法拆成两组数位替换、分块展开并二分长段后，本版共享中点后使用 768 补位，测试检查首段 `0 172 -536 128 186`。端口 13 曾在窄轴长序列时超过 6144 步，现在允许 28,672 步。预算耗尽不会得到有效结束格。
 - 数值包扩容曾使监测器丢失此前读过的格子。端口 10 的 `248 0 1024 1` 只留下后 29 个输出字节。现在扩容重新验证每一格。空序列的端口 14 输出空表，单样本只给原点。端口 18 对 145 px 高的最后一个 4 px 色带限制为第 47 号，避免访问未分配的第 48 号。
-- 语言与显示的组合入口为 `bash standard/dashboard/shared-font.sh`。03faaa7 加本轮显示规则共 64,583 字形，距 65,535 还有 952 个。升级前对照受保护的四个 Git 对象，升级后记录实际 SHA-256、字形数和 LookupList 偏移，并对同一份字体运行完整应用和计数器。应用回归不代表语言官方套件的覆盖。
+- #19 联调时，固定语言版本 03faaa7 加四个显示文件共 64,583 字形。合流后可直接运行 `bash standard/dashboard/build.sh`，用 `cmp dist/standard/Standard.ttf dist/standard-dashboard/Standard.ttf` 核对两个入口使用的字体。修改共享字体时记录实际 SHA-256、字形数和 LookupList 偏移，并对同一份字体运行完整应用和计数器。应用回归与官方 Lua 用例分别计数。
 
 - 端口 16 输入 `0 28 552 244 552 182 1`，Chromium 以 1024 补位读得首对宽度 2，1536 时恢复。统一水平步长后，超过八个节距的请求预留 2048。端口 6 在 220 个宽字符换行时也需增加补位，现按长度预留。

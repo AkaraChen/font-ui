@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { chromium, firefox, webkit } from 'playwright'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { PNG } from 'pngjs'
-import { instrument } from './standard-dashboard-audit.mjs'
+import { firstFrame, instrument } from './standard-dashboard-audit.mjs'
 import { dashboardSite } from './standard-dashboard-site.mjs'
 
 const url = await dashboardSite(process.argv[2])
@@ -121,10 +121,8 @@ async function exercise(name, type) {
   try {
     await page.goto(url, { waitUntil: 'domcontentloaded' })
     await capture('open')
-    await page.waitForFunction(() => seen.length || !!document.querySelector('main.retry'), null, {
-      timeout: type === webkit ? 1050000 : 100000
-    })
-    if (await page.evaluate(() => seen[0]?.error || !seen.length)) throw Error('Startup failed')
+    if (type === webkit) await firstFrame(page, 1050000, 1050000)
+    else await firstFrame(page, 100000)
     const tap = async (key) => {
       const [x, y, index] = await page.evaluate((key) => {
         const t = seen.at(-1).targets.find((t) => t.key === key)
