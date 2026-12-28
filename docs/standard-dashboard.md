@@ -103,6 +103,10 @@ return Chart("workload", "160", {
 - 返回本地坐标的平面和轮廓数组，按序写入统一字体显示路径。平面给出偏移、宽高和颜色。轮廓点给出横向偏移、相对基线的四分之一像素纵向偏移、填充高度和笔形索引。纵轴端点包含基线，允许在基线上画一个像素的刻度。换宿主时可替换局部几何计算和平台画笔映射，调用方不需要浏览器、JS 或排版端口知识。
 - 断网示例保留原 98 模块的来源，只从 Dashboard 的零参构造中移除 `Page(),`，追加 workload-page 和按 layers、chart、workload 顺序连接的 Lua 源码。点 Toggle completed 通过原 Lua 事件 x 更新 projects。图表上限取第 5 列峰值，曲线分别显示第 4、5 列，样本随下方行数 10 → 6 → 10 变化。测试同时检查边界、真实点击、平台输入与返回记录和独立 ot 的最终字形位置。
 
+绘图区约束覆盖实际墨迹。两端各留 1 像素，零值离底边 2 像素。适配器检查每个两像素线段的两端、描边圆头、填充轮廓下沿的 1 像素接缝和整列填充。渐变按完整的 4 像素色带计入高度。只有明确请求的 1 像素基线刻度可落在底边上。任一画笔越界时，整批拒绝，界面保留上一次提交的程序、显示串、滚动位置和命中。
+
+[边界回归](../tests/standard-dashboard-bounds.mjs)在 390 × 844、DPR 2 下加载后断网。点选筛选后，只把追加模块的两处 `Path(1,height,` 改为 `Path(1,height + 96,`，应收到 `Invalid path bounds`，仍显示 6 行。再次点击恢复 10 行。该测试还比较无图形和合法图形两帧的像素差，用独立 HarfBuzz 回放核验实际字形范围。
+
 ### 对照 bee18f3 继续用 Lua 改整页
 
 以下改动可直接应用到上述 Review 示例。用 `SKIP_FONT=1 bash standard/dashboard/build.sh` 重新打包后，只粘贴新的 `app.txt`。浏览器测试将结果保存在 `tracks-bundle.txt`。原版、额外路由和新变体都由已经加载的同一字体和脚本执行。
@@ -276,6 +280,7 @@ node tests/standard-dashboard-reuse.mjs
 node tests/standard-dashboard-layout.mjs
 node tests/standard-dashboard-tracks.mjs
 node tests/standard-dashboard-schedule.mjs
+node tests/standard-dashboard-bounds.mjs
 node tests/standard-dashboard-composition.mjs
 node tests/standard-dashboard-feedback.mjs
 node tests/standard-dashboard-columns.mjs
@@ -286,7 +291,7 @@ node tests/standard-dashboard-columns.mjs
 ```sh
 python3 tests/standard-dashboard-native.py
 python3 tests/standard-dashboard-direct.py
-python3 tests/standard-dashboard-layout.py --tracks --schedule
+python3 tests/standard-dashboard-layout.py --tracks --schedule --bounds
 python3 tests/standard-dashboard-disable.py
 node tests/standard-dashboard-cost.mjs
 node tests/standard-dashboard-profile.mjs

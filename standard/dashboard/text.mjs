@@ -233,8 +233,11 @@ export function compose(density = 1) {
     if (kind !== -2) throw Error('Invalid plane')
     const cols = pieces(12, [w, ...layout(11, [scale], 2, 1024)], 3)
     for (const [dy, shade] of tuples(layout(18, [h], 96, 1024), 2))
-      for (const [dx, size, bank] of cols)
-        glyph(Math.round((x+dx)*density)/density, y+dy, bank, size, shade)
+      for (const [dx, size, bank] of cols) {
+        // Pixel snapping must not push an outer wash tile past its grant.
+        const left = Math.round((x+dx)*density)/density
+        glyph(Math.max(x, Math.min(left,x+w-size)), y+dy, bank, size, shade)
+      }
   }
   function hit(code, x, y, right, bottom) {
     glyph(x, y, 3986, code)
