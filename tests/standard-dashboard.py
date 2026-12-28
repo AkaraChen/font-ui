@@ -93,7 +93,16 @@ for module, source in records.items():
     if name == "events/period":
         verify(name, source, "A", True)
 verify("loading", (site / "loading.lua").read_bytes())
-verify("counter", Path("standard/app.lua").read_bytes(), "ABA", True)
+counter = Path("standard/app.lua").read_bytes()
+changed = counter.replace(b"n == step", b"n == step * 2")
+assert counter != changed
+for name, source, events in [
+    ("original", Path("tests/standard-1337.lua").read_bytes(), "ABA"),
+    ("counter", counter, "ABAB"),
+    ("changed", changed, "ABAB"),
+]:
+    for i in range(1, len(events) + 1):
+        verify(name, source, events[:i], True)
 
 
 def state(op, candidate, prior, expected):

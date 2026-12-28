@@ -543,12 +543,40 @@ async function exercise(width, dpr) {
     await tap('A', 'last valid state')
     has(frame, '$1,111.11')
     has(frame, '8,592')
-    await paste(readFileSync('standard/app.lua', 'utf8'), 'counter')
-    for (const k of 'ABA') await tap(k)
-    const counter = await page.evaluate(() => self.probes.at(-1))
-    assert.deepEqual(counter.marks, streams['counter:ABA'])
-    assert.deepEqual(frame.targets.map(t => t.label), ['Stars 2', 'Votes 5'])
-    await capture('counter')
+  }
+  // Exercise the same UTF-8 programs on the one Text node. The
+  // original only increments, while the two predicates reset at
+  // different local thresholds. Check every transition against ot.
+  if (mobile) await resize(390, 844)
+  const counter = readFileSync('standard/app.lua', 'utf8')
+  const changed = counter.replace('n == step', 'n == step * 2')
+  assert.notEqual(changed, counter)
+  await page.evaluate(() => {
+    window.counterInputs = []
+    addEventListener('pointerdown', e => counterInputs.push([e.pointerType, e.isTrusted]))
+  })
+  for (const [name, source, steps] of [
+    ['original', readFileSync('tests/standard-1337.lua', 'utf8'), [[1,0], [1,5], [2,5]]],
+    ['counter', counter, [[1,0], [1,5], [0,5], [0,0]]],
+    ['changed', changed, [[1,0], [1,5], [2,5], [2,10]]]
+  ]) {
+    await paste(source, name)
+    assert.deepEqual(frame.targets.map(t => t.label), ['Stars 0', 'Votes 0'])
+    for (const [i, [a, b]] of steps.entries()) {
+      const events = 'ABAB'.slice(0, i + 1)
+      await tap(events.at(-1), name + '-' + events)
+      const probe = await page.evaluate(() => self.probes.at(-1))
+      assert.equal(probe.source, source)
+      assert.equal(probe.event, events)
+      assert.deepEqual(probe.marks, streams[name + ':' + events])
+      assert.deepEqual(frame.targets.map(t => t.label), ['Stars ' + a, 'Votes ' + b])
+      assert.deepEqual(frame.runs.map(r => r.text), ['Stars', String(a), 'Votes', String(b)])
+      if (i >= 2) await capture(name + '-' + events)
+    }
+  }
+  report.counterInputs = await page.evaluate(() => counterInputs)
+  assert.deepEqual(report.counterInputs, Array(11).fill([mobile ? 'touch' : 'mouse', true]))
+  if (!mobile) {
     const actual = await page.evaluate(() => ({
       probes, queries: [...queries.values()], advances: Object.fromEntries(widths)
     }))

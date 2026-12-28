@@ -25,6 +25,14 @@ def seq(x):
     return [x] if isinstance(x, str) else x
 
 
+def anchor_context(inputs, actions, ahead):
+    # When all edits run at H, the rest of the input is read-only. Keep
+    # it in lookahead so a nested lookup returns just past the anchor.
+    if inputs[0] == "H" and len(inputs) > 1 and actions and all(i == 0 for i, _ in actions):
+        return inputs[:1], [*inputs[1:], *ahead]
+    return inputs, ahead
+
+
 class Assembler:
     def __init__(self):
         self.ids = {}
@@ -156,6 +164,7 @@ class Assembler:
         coverage = set()
         for inputs, actions, *context in rules:
             back, ahead = context or ([], [])
+            inputs, ahead = anchor_context(inputs, actions, ahead)
             row = []
             for item in [*inputs, *back, *ahead]:
                 key = tuple(seq(item))
@@ -172,7 +181,12 @@ class Assembler:
             ids[self.gid(g)] = classes.setdefault(sig, len(classes) + 1)
         options = {bit: [i for sig, i in classes.items() if sig & bit] for bit in sets.values()}
         groups = {}
-        budget = 14 * len(rules)
+        # Amortize the extension wrappers without exhausting the shaper's
+        # operation budget on expanded class combinations. The separate
+        # encoded-size check guards offsets within the subtable itself.
+        # Rows at the anchor also scan past hidden records. Limit
+        # duplicated tests there more strictly than in local groups.
+        budget = (18 if "H" in coverage else 24) * len(rules)
         # Include every rule and its offset before encoding any 16-bit
         # offsets. A small number of long, overlapping rows can exhaust
         # the subtable even when their expansion stays below the row cap.
@@ -229,15 +243,38 @@ class Assembler:
                 if any(isinstance(v, list) for r in rows for v in r[0]):
                     packed = self.classified(rows)
                     if packed:
-                        yield packed
+                        yield begin, end, packed
                         return
                     mid = (begin + end) // 2
                     yield from batches(begin, mid)
                     yield from batches(mid, end)
                     return
-            yield from rules[begin:end]
+            for pos in range(begin, end):
+                yield pos, pos + 1, rules[pos]
 
-        for rule in batches(0, len(rules)):
+        # A midpoint split can separate a run of compatible rows. Join
+        # adjacent small fragments only when the ordinary classifier
+        # accepts their union under the same expansion and offset limits.
+        def compact():
+            start = 0
+            saved = None
+            for first, last, part in batches(0, len(rules)):
+                if saved is not None:
+                    if last - start <= 16 and (
+                        isinstance(part, bytes)
+                        or isinstance(saved, bytes)
+                        or any(isinstance(v, list) for r in rules[start:last] for v in r[0])
+                    ):
+                        joined = self.classified(rules[start:last])
+                        if joined:
+                            saved = joined
+                            continue
+                    yield saved
+                start, saved = first, part
+            if saved is not None:
+                yield saved
+
+        for rule in compact():
             if isinstance(rule, bytes):
                 if exact:
                     tables.append(self.exact(exact))
@@ -246,12 +283,7 @@ class Assembler:
                 continue
             inputs, actions, *context = rule
             back, ahead = context or ([], [])
-            # A nested dispatch only reads the suffix. Matching it as
-            # lookahead avoids moving the shaper across hidden records
-            # and rewinding to H again for every parent invocation.
-            if inputs[0] == "H" and len(inputs) > 1 and actions and all(i == 0 for i, _ in actions):
-                ahead = [*inputs[1:], *ahead]
-                inputs = inputs[:1]
+            inputs, ahead = anchor_context(inputs, actions, ahead)
             if all(isinstance(t, str) for t in [*inputs, *back, *ahead]):
                 exact.append(rule)
                 if len(exact) >= 512:

@@ -5,7 +5,9 @@ permissions:
 jobs:
   standard:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    # The 115 minute limit interrupted the final two long probes before
+    # the whole-file checks. Keep every shaping attempt and assertion.
+    timeout-minutes: 180
     steps:
       - uses: actions/checkout@v4
         with:
@@ -19,17 +21,29 @@ jobs:
       - name: Build without an application or suite
         run: |
           python -m pip install -r requirements.txt
-          python font/standard/build.py
-          sha256sum dist/standard/Standard.ttf > dist/standard.sha256
-          bash standard/build.sh
-          sha256sum --check dist/standard.sha256
+          # Independent output directories keep the seed comparison parallel.
+          PYTHONHASHSEED=3 PYTHONPATH=font/standard python -c \
+            'from pathlib import Path; from build import build; build(out=Path("dist/reproducibility"))' &
+          comparison=$!
+          PYTHONHASHSEED=19 bash standard/build.sh
+          wait "$comparison"
+          cmp dist/reproducibility/Standard.ttf dist/standard/Standard.ttf
+          sha256sum dist/standard/Standard.ttf
       - name: Compare raw OT glyphs and record the first unsupported all.lua token
         run: |
           curl -fsSL https://www.lua.org/tests/lua-5.5.1-tests.tar.gz -o dist/tests.tar.gz
           echo "da07b543872dc0bb2ff12aabd0c248578d78df3eb6b67efdc537a46d455c7f31  dist/tests.tar.gz" | sha256sum --check
           mkdir -p dist/complete/suite
           tar xf dist/tests.tar.gz --strip-components=1 -C dist/complete/suite
+          python tests/standard_coverage.py --plan
           python tests/standard.py
+          python tests/standard_chunks.py --workers 4
+          python tests/standard_coverage.py --workers 4
+      - name: Record full script and isolated probe outcomes separately
+        # A verdict mismatch can fail the preceding step after the
+        # ledger is complete. Still collect independent whole-file data.
+        if: ${{ success() || (failure() && hashFiles('test-results/standard/coverage.json') != '') }}
+        run: python tests/standard_inventory.py --workers 4
       - name: Touch the real offline surface without WebAssembly
         run: |
           npm ci

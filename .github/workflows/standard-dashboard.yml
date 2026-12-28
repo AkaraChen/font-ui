@@ -105,6 +105,7 @@ jobs:
         run: |
           python -m pip install -r requirements.txt
           bash standard/dashboard/build.sh
+          cmp dist/standard/Standard.ttf dist/standard-dashboard/Standard.ttf
           npm ci
           npx playwright install --with-deps webkit
           node tests/standard-dashboard-webkit.mjs
@@ -138,6 +139,7 @@ jobs:
         run: |
           python -m pip install -r requirements.txt
           bash standard/dashboard/build.sh
+          cmp dist/standard/Standard.ttf dist/standard-dashboard/Standard.ttf
           npm ci
           npx playwright install chromium webkit firefox
           node tests/standard-dashboard-probe.mjs

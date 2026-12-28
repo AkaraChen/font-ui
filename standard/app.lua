@@ -1,6 +1,12 @@
 local function Counter(key, name, step)
   local n = 0
-  local tap = Action(key, function() n = n + step end)
+  local tap = Action(key, function()
+    if n == step then
+      n = 0
+    else
+      n = n + step
+    end
+  end)
   return function()
     return Row {
       onClick = tap, label = name .. " " .. n,

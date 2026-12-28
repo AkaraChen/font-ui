@@ -1,6 +1,20 @@
 import assert from 'node:assert/strict'
 import { readFileSync, writeFileSync } from 'node:fs'
 
+// A busy runner can still be advancing through layout at the usual
+// startup timeout. Limit both the gap between distinct progress messages
+// and the whole startup. A progress message is never a completed frame.
+export async function firstFrame(page, stall, timeout = 300000) {
+  const start = await page.evaluate(() => performance.now())
+  const ready = await page.waitForFunction(({ start, stall }) => {
+    if (seen.length || document.querySelector('main.retry')) return 'ready'
+    if (performance.now() - Math.max(start, window.lastAdvance || 0) >= stall) return 'stalled'
+    return false
+  }, { start, stall }, { timeout })
+  assert.equal(await ready.jsonValue(), 'ready', 'Startup stopped advancing')
+  assert.ok(await page.evaluate(() => seen.length > 0 && !seen[0].error), 'Startup failed')
+}
+
 // Install before navigation. Fail at the boundary of any new execution
 // realm, so a hidden/offscreen probe cannot run before a worker hook.
 export async function instrument(page) {
@@ -40,6 +54,7 @@ export async function instrument(page) {
     }
     if (typeof WebAssembly !== 'undefined') reject('WebAssembly available at load')
     window.seen = []
+    const milestones = new Set()
     window.probes = []
     window.queries = new Map()
     window.widths = new Map()
@@ -55,8 +70,13 @@ export async function instrument(page) {
         presented = n.data
         window.displayed = d
       }
-      if (d.pending) window.loading = performance.now()
-      else if (!d.repositioned) seen.push({ ...structuredClone(d), at: performance.now() })
+      if (d.pending) {
+        window.loading = performance.now()
+        if (!seen.length && !milestones.has(d.message ?? n.data)) {
+          milestones.add(d.message ?? n.data)
+          window.lastAdvance = loading
+        }
+      } else if (!d.repositioned) seen.push({ ...structuredClone(d), at: performance.now() })
     })
     requestAnimationFrame(function check() {
       if (first) {

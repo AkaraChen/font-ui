@@ -3,7 +3,7 @@
 import { chromium } from 'playwright'
 import { readFileSync, writeFileSync } from 'node:fs'
 import assert from 'node:assert/strict'
-import { audit, instrument } from './standard-dashboard-audit.mjs'
+import { audit, firstFrame, instrument } from './standard-dashboard-audit.mjs'
 import { dashboardSite } from './standard-dashboard-site.mjs'
 
 const url = await dashboardSite(process.argv[2])
@@ -32,7 +32,7 @@ try {
     await page.mouse.click(x,y)
   }
   await page.goto(url)
-  await wait(1)
+  await firstFrame(page, 120000)
   await page.context().setOffline(true)
   page.on('request', r => requests.push(r.url()))
   await shot('ready')
@@ -61,11 +61,13 @@ try {
   const a = await page.evaluate(() => displayed.targets.find(t => t.key === 'A'))
   await click('w')
   await busy()
-  await page.evaluate(source => {
+  const paste = path => page.evaluate(source => {
     const clipboardData = new DataTransfer()
     clipboardData.setData('text/plain', source)
     dispatchEvent(new ClipboardEvent('paste', {clipboardData}))
-  }, readFileSync('standard/app.lua', 'utf8'))
+  }, readFileSync(path, 'utf8'))
+  // Replay the original monotonic counter before exercising the branching one.
+  await paste('tests/standard-1337.lua')
   await page.mouse.click(a.x+a.w/2,a.y+a.h/2)
   await wait(6)
   await shot('remount')
@@ -81,6 +83,17 @@ try {
   assert.ok(log.seen[4].runs.some(r => r.text === '2,025'))
   assert.deepEqual(log.seen.slice(5).map(f => f.targets.map(t => t.label)), [
     ['Stars 0','Votes 0'], ['Stars 1','Votes 0'], ['Stars 1','Votes 5'], ['Stars 2','Votes 5']
+  ])
+  await paste('standard/app.lua')
+  await wait(10)
+  for (const k of 'ABA') await click(k)
+  await wait(13)
+  await shot('branch')
+  log.branch = await page.evaluate(() => ({inputs:inputs.slice(7), seen:seen.slice(9)}))
+  assert.equal(log.branch.inputs.length, 3)
+  assert.ok(log.branch.inputs.every(e => e.trusted))
+  assert.deepEqual(log.branch.seen.map(f => f.targets.map(t => t.label)), [
+    ['Stars 0','Votes 0'], ['Stars 1','Votes 0'], ['Stars 1','Votes 5'], ['Stars 0','Votes 5']
   ])
   assert.deepEqual(requests, [])
   log.audit = await audit(page)

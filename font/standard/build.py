@@ -4,23 +4,24 @@ from pathlib import Path
 
 from display import display
 from fontTools.colorLib.builder import populateCOLRv0
-from fontTools.ttLib.tables.otTables import PaintFormat
 from fontTools.fontBuilder import FontBuilder
 from fontTools.pens.ttGlyphPen import TTGlyphPen
+from fontTools.ttLib.tables.otTables import PaintFormat
 from lex import lex
 from machine import Machine
 from packing import PackedAssembler
 from runtime import runtime
 
 
-def build():
+def build(*, passes=320, out=Path("dist/standard")):
     a = PackedAssembler()
     a.gid(".notdef")
     lex(a)
     m = Machine(a)
-    runtime(m)
+    text_output = runtime(m)
     a.change({"init": m.start}, repeat=1)
-    m.run()
+    m.run(passes=passes)
+    a.change(text_output, repeat=1)
     display(a)
     for g in a.cmap.values():
         a.gid(g)
@@ -67,7 +68,6 @@ def build():
     fb.font["GPOS"] = a.gpos
     fb.font["head"].created = fb.font["head"].modified = 3800000000
     fb.font.recalcTimestamp = False
-    out = Path("dist/standard")
     out.mkdir(parents=True, exist_ok=True)
     fb.save(out / "Standard.ttf")
 
