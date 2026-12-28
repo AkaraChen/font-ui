@@ -1,6 +1,7 @@
 """Replay real page buffers with stock ot and disable only layout activation."""
 
 from collections import Counter
+import gzip
 import json
 from io import BytesIO
 from pathlib import Path
@@ -154,11 +155,37 @@ assert query(6, [144, 220, 5600, 22, 18] + [727] * 220, 512)[-1] > 22
 
 trace = json.loads((dest / "layout-inputs.json").read_text())
 frames = json.loads((dest / "layout-frames.json").read_text())
-if "--tracks" in sys.argv:
-    extra = json.loads((dest / "tracks/inputs.json").read_text())
+charts = {}
+for group in ("tracks", "schedule", "bounds"):
+    if "--" + group not in sys.argv:
+        continue
+    extra = json.loads((dest / group / "inputs.json").read_text())
     for kind in ("probes", "queries"):
         trace[kind].extend(extra[kind])
-    frames["frames"].extend(json.loads((dest / "tracks/frames.json").read_text())["frames"])
+    snapshots = json.loads((dest / group / "frames.json").read_text())["frames"]
+    frames["frames"].extend(snapshots)
+    if group == "tracks":
+        continue
+    for f in snapshots:
+        steps = dest / (f["name"] + ".json.gz")
+        if steps.exists():
+            log = json.loads(gzip.decompress(steps.read_bytes()))
+            charts[f["name"]] = [r for r in log if r["action"] == "chart"]
+if "--schedule" in sys.argv:
+    assert all(charts["schedule/" + name] for name in ("original", "week", "work", "filtered", "all"))
+if "--bounds" in sys.argv:
+    assert all(charts["bounds/" + name] for name in ("work", "filtered", "all", "inset", "clear"))
+
+
+def chart_family(code):
+    if 0xF0400 <= code < 0xF2C00:
+        return "stroke" if code & 512 else "fill"
+    if 0xF6010 <= code < 0xF60B0:
+        return "solid"
+    if 0xFE000 <= code < 0xFEC00 or 0xE920 <= code < 0xE950:
+        return "wash"
+
+
 selectors = Counter()
 samples = {}
 hits = set()
@@ -212,8 +239,21 @@ for f in frames["frames"]:
     display = (dest / (f["name"] + ".txt")).read_text()
     placements = []
     rectangles = []
+    grants = [(r["x"], r["y"], r["x"] + r["input"]["width"], r["y"] + r["input"]["height"])
+              for r in charts.get(f["name"], [])]
+    ink = Counter()
     for g, c, x, y in positions(font, display, shape(display)):
         placements.append([g.codepoint, x, y])
+        # Use the actual outlines after substitution and positioning, not
+        # the adapter's slope, bleed or cap constants. The baseline tick
+        # is a separate rectangular rule, checked in the pixel comparison.
+        if grants and (family := chart_family(c)):
+            dx, dy, w, h = font.get_glyph_extents(g.codepoint)
+            left, top = x + dx / 16, y - dy / 16
+            right, bottom = left + w / 16, top - h / 16
+            assert any(a <= left <= right <= b and t <= top <= bottom <= u
+                       for a, t, b, u in grants), (f["name"], hex(c), left, top, right, bottom, grants)
+            ink[family] += 1
         if 0xF9200 < c < 0xF9280:
             marker = (c - 0xF9200, x, y)
         if c == 0xF9200:
@@ -224,10 +264,28 @@ for f in frames["frames"]:
         (ord(t["key"]), t["x"], t["y"], t["x"] + t["w"], t["y"] + t["h"])
         for t in f["targets"]
     ]
+    # Trace the platform output all the way to native contour glyphs,
+    # including duplicate uses of a path for fill and stroke.
+    available = Counter(map(tuple, placements))
+    checked = 0
+    for chart in charts.get(f["name"], []):
+        for record in chart["records"]:
+            if record["kind"] == "path":
+                for dx, dy, depth, index in record["points"]:
+                    address = record["ink"] * 256 + index
+                    glyph = font.get_nominal_glyph(address)
+                    key = (glyph, chart["x"] + dx, chart["y"] + record["y"] + dy / 4)
+                    assert available[key], (f["name"], key)
+                    available[key] -= 1
+                    checked += 1
+    if f["name"] in ("bounds/work", "bounds/filtered", "bounds/all", "bounds/inset"):
+        assert set(ink) == {"fill", "stroke", "solid", "wash"} and checked == ink["fill"] + ink["stroke"]
+    if f["name"] == "bounds/clear":
+        assert not ink
     data = json.dumps(placements).encode()
     (dest / (f["name"] + "-glyphs.json")).write_bytes(data)
     summary["frames"][f["name"]] = dict(
-        hits=len(rectangles), glyphs=len(placements), sha256=sha(data)
+        hits=len(rectangles), glyphs=len(placements), sha256=sha(data), chartPoints=checked, chartInk=ink
     )
 for name, data in [("layout-replay", summary), ("layout-controls", samples)]:
     (dest / (name + ".json")).write_text(json.dumps(data, indent=2))

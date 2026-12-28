@@ -22,7 +22,7 @@ export async function typeset(n, line, pause) {
   const { w, measured, leading, baseline, codes } = n
   const measure = (from, width) => layout(6, [w, codes.length - from, width, leading, baseline,
     ...codes.slice(from)], 4, 1024 + 24*codes.length)
-  if (!line || measured <= w) {
+  if (!line) {
     const lines = measure(0, measured)
     n.h = lines.at(-1)
     n.lines = tuples(lines.slice(0, -1), 3)
@@ -110,9 +110,33 @@ export function printLines(parts, height) {
   return { text, indent }
 }
 
+// Gecko can split long runs between a selector and its two operands.
+// An isolated operand has a real advance. Keep each run short and put
+// the same zero-width boundary used for sticky edits after a full token.
+function segment(text) {
+  const end = /[\udbc0-\udbff][\udc00-\udfff][\uea00-\uedff]{2}/g
+  let start = 0, out = ''
+  while (start + 4096 < text.length) {
+    end.lastIndex = start + 4096
+    if (!end.test(text)) break
+    out += text.slice(start, end.lastIndex) + '\u2060'
+    start = end.lastIndex
+  }
+  return out + text.slice(start)
+}
+
 export function compose(density = 1) {
   const scale = Math.round(density * 1024)
-  let text = lines ? [] : '', recording
+  let text = lines ? [] : '', recording, sealed = 0
+  // Segment only once the immutable parts have been joined. Seal before
+  // taking any mutable range's offset so later edits keep it valid.
+  function seal() {
+    if (!lines) {
+      text = text.slice(0, sealed) + segment(text.slice(sealed))
+      sealed = text.length
+    }
+    return text
+  }
   function glyph(x, y, bank, u, v) {
     const g = token(bank, u, v)
     if (lines) return text.push([g, x, y])
@@ -130,13 +154,24 @@ export function compose(density = 1) {
   }
   // WORD JOINER gives the shaper a zero-width boundary on either side
   // of a replaceData edit. Keep the rest of the long run intact.
-  async function record(paint) {
+  function begin() {
     if (recording) throw Error('Nested sticky regions')
     const glyphs = []
     recording = glyphs
-    if (!lines) text += '\u2060'
+    if (!lines) {
+      text = seal() + '\u2060'
+      sealed = text.length
+    }
     const start = text.length
+    return () => end(start,glyphs)
+  }
+  async function record(paint) {
+    const stop = begin()
     await paint()
+    return stop()
+  }
+  function end(start,glyphs) {
+    seal()
     const length = text.length - start
     if (!lines) text += '\u2060'
     recording = undefined
@@ -144,7 +179,7 @@ export function compose(density = 1) {
       const parts = text.slice(start)
       return { start, length, at: dy => parts.map(([g,x,y]) => [g,x,y+dy]) }
     }
-    return { start, length, at: dy => glyphs.map(([g, x, y]) => encode(g, x, y + dy)).join('') }
+    return { start, length, at: dy => segment(glyphs.map(([g, x, y]) => encode(g, x, y + dy)).join('')) }
   }
   function line(n, x, y) {
     for (const [i,j,dy] of n.lines)
@@ -198,14 +233,17 @@ export function compose(density = 1) {
     if (kind !== -2) throw Error('Invalid plane')
     const cols = pieces(12, [w, ...layout(11, [scale], 2, 1024)], 3)
     for (const [dy, shade] of tuples(layout(18, [h], 96, 1024), 2))
-      for (const [dx, size, bank] of cols)
-        glyph(Math.round((x+dx)*density)/density, y+dy, bank, size, shade)
+      for (const [dx, size, bank] of cols) {
+        // Pixel snapping must not push an outer wash tile past its grant.
+        const left = Math.round((x+dx)*density)/density
+        glyph(Math.max(x, Math.min(left,x+w-size)), y+dy, bank, size, shade)
+      }
   }
   function hit(code, x, y, right, bottom) {
     glyph(x, y, 3986, code)
     glyph(right, bottom, 3986, 0)
     return { key:cp(code), x, y, w:right-x, h:bottom-y }
   }
-  return { line, hit, path, plane, paint, record, finish: () => text,
+  return { line, hit, path, plane, paint, begin, record, seal, finish: () => text,
     append: part => { text = text.concat(part) }, get recording() { return !!recording } }
 }

@@ -1,4 +1,4 @@
-import { load } from './modules.mjs'
+import { load, schedulerLibrary } from './modules.mjs'
 import { flow, position } from './flow.mjs'
 import { compose, useLines, printLines, gutter } from './text.mjs'
 import { mount, node, readBudget, useLatinTransport } from './port.mjs'
@@ -304,7 +304,8 @@ function listen() {
 
 // The very same node displays ordinary status text between layout batches.
 // Never yield to the renderer with a raw wire input in the node.
-export async function start(program, probe, status, face) {
+export async function start(program, probe, status, face, library) {
+  schedulerLibrary(library)
   example = program
   const show = async message => {
     status(message)
@@ -331,7 +332,11 @@ export async function start(program, probe, status, face) {
       })
     }
     readBudget()
-    await flow(test.project(test.initial), size())
+    // The probe runs the same Lua scheduler as a real page. A slow
+    // shaper can spend minutes here before reading the first module.
+    let batch = 0
+    const pause = scheduler(() => show('Checking font layout…\nBatch ' + ++batch + note()))
+    await flow(test.project(test.initial, pause), size(), undefined, pause)
   } catch (e) {
     throw Error('Font layout check failed. ' + e.message + '\nTry a current Chrome or Firefox.')
   }

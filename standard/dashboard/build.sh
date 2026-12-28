@@ -22,6 +22,11 @@ for line in (src / 'modules.txt').read_text().splitlines():
     parts.append(name.encode() + b'\x1f' + body)
 Path('dist/standard-dashboard/app.txt').write_bytes(b'\x1e'.join(parts))
 
+# Independent, directly callable Lua continuations, including for pasted
+# programs that do not supply a scheduler. Never splice arguments into Lua.
+library = [p.stem.encode() + b'\x1f' + p.read_bytes() for p in sorted((src/'schedule').glob('*.lua'))]
+Path('dist/standard-dashboard/schedule.txt').write_bytes(b'\x1e'.join(library))
+
 # One content version covers the complete module graph, Lua and font.
 # A revalidated document cannot silently import an older transitive module.
 import base64, hashlib, re

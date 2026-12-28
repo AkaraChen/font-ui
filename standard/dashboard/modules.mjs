@@ -1,5 +1,5 @@
 import { decode } from './decode.mjs'
-import { wire, measure, readSource, transition, layout } from './port.mjs'
+import { invoke, readSource, transition, layout } from './port.mjs'
 
 // Scalar extensions of the shared flow stream (controls.py). The names
 // are ordinal wire fields. No text from the source is inspected here.
@@ -12,6 +12,38 @@ stroke swatch labelFrom dataKey tag align bind rowFill breakAt cap selectBy divi
 function property(node, id, value) {
   if (!fields[id]) throw Error('Unsupported flow field')
   node[fields[id]] = value
+}
+
+// The library is raw Lua, just like the application's records. Pasted
+// bundles can replace any function with an @name record. A function
+// receives only its measured operands. It returns an ordered batch of
+// typed native requests, never executable text or host expressions.
+const library = new Map()
+export function schedulerLibrary(bundle) {
+  for (const line of bundle.split('\x1e')) {
+    const [name, source] = line.split('\x1f')
+    library.set(name, continuation(name, source))
+  }
+}
+
+function continuation(name, source) {
+  const calls = new Map()
+  return (...args) => {
+    const input = args.map(String)
+    const key = JSON.stringify(input)
+    if (!calls.has(key)) {
+      let reply
+      try {
+        reply = decode(invoke(source, input), property, true)
+        if (!reply) throw Error('Truncated response')
+      } catch (e) {
+        throw Error(name + ' ' + key + ' · ' + e.message)
+      }
+      if (calls.size >= 512) calls.clear()
+      calls.set(key, reply)
+    }
+    return calls.get(key)
+  }
 }
 
 const operations = ['push', 'pop', 'choose', 'toggle', 'all']
@@ -35,16 +67,25 @@ export async function load(bundle, pause, previous) {
   // Decode into fresh nodes, handlers and caches even on a hit. A failed
   // load cannot publish any of its newly read records.
   const inputs = new Map()
+  const methods = new Map(library)
+  function request(name, ...args) {
+    if (!methods.has(name)) throw Error('Missing Lua continuation ' + name)
+    return methods.get(name)(...args)
+  }
   let root
   for (const [done, record] of records.entries()) {
     const [id, source] = record.includes('\x1f') ? record.split('\x1f') : ['main', record]
     if (ids.has(id)) throw Error('Duplicate module')
+    if (id.startsWith('@')) {
+      methods.set(id.slice(1), continuation(id, source))
+      continue
+    }
     ids.add(id)
     const cache = new Map()
     function shape(key = '', input) {
       const id = Array.isArray(key) ? JSON.stringify(key) : key
       if (!cache.has(id)) {
-        const node = decode(input ?? measure(wire(source, key)), property, true)
+        const node = decode(input ?? invoke(source, key), property, true)
         if (!node) throw Error('Truncated display list')
         cache.set(id, node)
       }
@@ -119,7 +160,7 @@ export async function load(bundle, pause, previous) {
       return results
     }
     const tree = root(state.get(''))
-    return { root:tree, line:tree.active === 'wrap' && root,
+    return { request, root:tree, line:tree.active === 'wrap' && root,
       get, enabled:n => binding(n)[0], values, read, reads, fragments,
       route:route.join('|') }
   }

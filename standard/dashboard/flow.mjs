@@ -1,224 +1,312 @@
 import { layout, tuples } from './port.mjs'
 import { compose, measureText, typeset } from './text.mjs'
-import { prepare, plot } from './series.mjs'
+import { bindings, chartRequest } from './bindings.mjs'
+import { plot } from './series.mjs'
 
-const text = n => n.letters ?? n.children.map(c => c.label || text(c)).filter(Boolean).join(', ')
+// Optional read-only diagnostics. Callers observe copies, never the
+// mutable inputs or the on-screen text.
+let observer
+export function observe(listener) { observer = listener }
 
-// A slot and its mounted children can have different responsive scopes.
-// Feed the resolved width back when the parent grants a flexible slot.
-export async function flow(model, view, focus, pause = () => {}) {
-  const mount = prepare(model, view, pause)
-  const { fragments, reads, values } = model
-  function scope(n, width, demand) {
-    return layout(1, [view.width, width, n.minWidth, n.maxWidth, n.above, n.below,
-      n.wide, n.px ?? n.pad, n.horizontal, demand, n.grow], 4)
+// A reply contains concrete requests, in order. A batch supplies the
+// operands for the same requests on several immutable references. A
+// continuation inserted by Lua completes before the next sibling.
+function mailbox(request) {
+  const pending = []
+  function send(c, result) {
+    for (let i=result.children.length-1; i>=0; i--)
+      pending.push([c,result.children[i]])
   }
-  // A candidate can be hidden at the exact width of its assigned track.
-  // Probe the whole plan before opening subtrees. Each repeat removes at
-  // least one source, then asks the same Lua view to plan the survivors.
-  async function fitTracks(group, width, demand) {
-    let items = await model.get(group.item)
-    for (;;) {
-      const count = +group.grid
-      if (!Number.isInteger(count) || count < 1 || count > 128) throw Error('Invalid track count')
-      const [, basis] = scope(group, width, demand)
-      const ruler = layout(3, [basis, group.px ?? group.pad, 0, group.gap, count, count, ...Array(8*count).fill(0)],
-        2 + 3*count, 2048)
-      const edges = tuples(ruler.slice(2), 3)
-      const lanes = group.children.map(ref => {
+  function reply(c, name, ...args) { send(c,request(name,...args)) }
+  function batch(task, inputs) {
+    const ordered = []
+    for (let i=0; i<inputs.length; i+=20) {
+      const n = Math.min(inputs.length-i,20)
+      const refs = request('order',n,task.item ?? '').children
+      for (const ref of refs) {
         const index = +ref.column - 1
-        const edge = edges[+ref.inset - 1]
-        if (!items[index] || !edge || edge[2] < 0) throw Error('Invalid track')
-        return edge
-      })
-      const hidden = new Set(), children = [], tracks = []
-      for (const ref of group.children) {
-        const index = +ref.column - 1, slot = items[index]
-        // A hidden item consumes no lane. Fixed plans use the declared
-        // lane sequence too, even when they have no measurement binding.
-        const [,x,w] = lanes[children.length]
-        const child = await mount(slot, group.record, scope(slot, w)[0], w)
-        if (child === undefined || Array.isArray(child)) throw Error('Expected one track child')
-        if (child === null) hidden.add(index)
-        else {
-          tracks.push([children.length, x, w])
-          children.push(child)
-        }
+        if (!Number.isInteger(index) || index < 0 || index >= n) throw Error('Invalid batch reference')
+        ordered.push(inputs[i+index])
       }
-      if (!hidden.size || !group.binding) return { ...group, children, tracks }
-      items = items.filter((_, i) => !hidden.has(i))
-      const port = group.item
-      group = await mount(group.binding, group.record, true, width, { port, items })
-      if (group?.active !== 'tracks' || group.item !== port) throw Error('Invalid track binding')
     }
+    for (let i=ordered.length-1; i>=0; i--) send(ordered[i],task)
   }
-  // An offered width and a demand for an intrinsic measurement are
-  // separate. The font may defer a subtree until its final allocation.
-  async function open(source, width, demand = -1, depth = 0, fresh = false) {
-    await pause()
-    if (depth > 48) throw Error('Circular flow')
-    const { template, record } = source
-    const saved = template && fragments.get(record || template)
-    if (!fresh && saved && saved.template === template && saved.record === record &&
-        saved.view === view && saved.width === width && saved.demand === demand && saved.depth === depth &&
-        saved.deps.every(([k,v]) => values.get(k) === v)) {
-      for (const [k] of saved.deps) reads.push(k)
-      return { ...saved.box, saved }
-    }
-    const start = reads.length
-    const fitted = source.active === 'tracks' && scope(source, width, demand)[3] >= 0
-      ? await fitTracks(source, width, demand) : source
-    const n = { ...fitted, sourceNode:source, basis:width }
-    const [, basis, inner, request] = scope(n, width, demand)
-    n.px ??= n.pad
-    n.py ??= n.pad
-    n.flex ||= !!n.grow
-    if (request < 0) return { ...n, basis:-1 }
-    const entries = []
-    async function expand(c, parent, level) {
-      if (level > 48) throw Error('Circular slot')
-      const ref = await mount(c, parent, scope(c, basis)[0], inner)
-      if (Array.isArray(ref)) {
-        for (const child of ref) await expand(child, c.record || parent, level + 1)
-      } else if (ref) entries.push(await open(ref, inner, request, depth + 1))
-    }
-    if (n.tracks) {
-      for (const [i,,w] of n.tracks)
-        entries.push(await open(n.children[i], w, request, depth + 1))
-    } else for (const c of n.children) await expand(c, n.record, 0)
-    n.children = entries
-    if (n.letters !== undefined) measureText(n)
-    n.natural = n.wide
-    if (request === 2) {
-      const widths = n.children.map(c => c.natural)
-      ;[n.natural] = layout(2, [n.wide, n.px, n.horizontal, n.gap, n.span, n.icon !== undefined,
-        n.measured, widths.length, ...widths], 1)
-    }
-    if (template) n.entry = { template, record, view, width, demand, depth, keys:reads.slice(start) }
-    return n
-  }
+  return {pending, reply, batch, request}
+}
 
-  async function place(n, x, w) {
-    await pause()
-    // The parent can grant a different width even at a fixed viewport.
-    // Re-open the immutable source rather than mutating placed children.
-    if (n.saved) {
-      if (w === n.w) return Object.assign(n, {x})
-      const {width, demand, depth} = n.saved
-      n = await open(n.sourceNode, width, demand, depth, true)
-    }
-    const start = reads.length
-    Object.assign(n, { x, w, y:0 })
-    if (n.letters !== undefined) {
-      await typeset(n, model.line, pause)
-      return n
-    }
-    const { children, horizontal, gap } = n
-    // A placed group already carries every child rectangle in local
-    // coordinates. Its hit box still follows the same font path.
-    if (n.active === 'place') {
-      n.content = n.h = +n.high
-      n.sizes = []
-      for (const c of children) {
-        const rect = [+c.inset, +c.shift, +c.wide, +c.high]
-        if (!rect.every(Number.isSafeInteger) || rect[2] < 0 || rect[3] < 0)
-          throw Error('Invalid placement')
-        await place(c, rect[0], rect[2])
-        n.sizes.push(rect[1], rect[3])
-      }
-      return n
-    }
-    const [columns, width, ...jobs] = n.tracks ? [+n.grid, w] : layout(3, [w, n.px, horizontal, gap, n.grid, children.length,
-      ...children.flatMap(c => [c.natural, c.flex]),
-      ...children.flatMap(c => [c.natural, c.flex, c.letters !== undefined, c.wide, c.grow, c.grow && c.basis])],
-      2 + 3 * children.length, 2048)
-    for (const [ref,left,size] of n.tracks ?? tuples(jobs, 3)) {
-      const i = ref < 0 ? ~ref : ref
-      if (ref < 0) children[i] = await open(children[i].sourceNode, size)
-      children[i] = await place(children[i], left, size)
-    }
-    if (n.ticks) {
-      const sizes = n.ticks.map(measureText)
-      const anchors = layout(13, [width, n.axis, sizes.length, ...sizes], 32, 4096)
-      for (const [k, left] of tuples(anchors, 2)) {
-        const c = n.ticks[k]
-        await place(c, left, c.measured)
-        children.push(c)
-      }
-    }
-    const sizes = layout(4, [horizontal, columns, n.py, gap, n.high, n.span, n.icon !== undefined,
-      children.length, view.height, view.visibleHeight ?? view.height, n.viewport?.charCodeAt(0),
-      ...children.map(c => c.h)], 3 + 2 * children.length)
-    ;[n.content, n.h, n.sticky] = sizes.slice(-3)
-    n.sizes = sizes
-    if (n.entry) {
-      const entry = n.entry
-      entry.deps = Array.from(new Set(entry.keys.concat(reads.slice(start))), k => [k,values.get(k)])
-      entry.box = { ...n }
-      fragments.set(n.record || n.template, entry)
-    }
-    return n
-  }
+function caption(n) {
+  return n.letters ?? n.children.map(c => c.label || c.caption).filter(Boolean).join(', ')
+}
 
-  const source = await mount(model.root, null, scope(model.root, view.width)[0])
-  if (!source || Array.isArray(source)) throw Error('Expected one visible root')
-  const root = await open(source, view.width)
-  await place(root, 0, view.width)
-  const width = view.width, height = Math.max(1, root.h)
-  if (!(width > 0 && width <= 8184 && height <= 8184)) throw Error('Layout capacity')
+export async function flow(model, view, focus, pause = () => {}) {
+  const { fragments, reads, values } = model
+  const box = mailbox(model.request)
+  const { pending, reply, batch } = box
   const output = compose(view.density)
   const targets = [], runs = [], regions = []
-  async function visit(n, left, top) {
-    await pause()
-    const x = n.x + left, y = n.y + top
-    const entry = !output.recording && n.entry
-    const part = entry && entry.part
-    if (part && part.x === x && part.y === y && part.h === n.h &&
-        part.focus === focus && part.ink === root.ink && part.swatch === root.swatch) {
-      output.append(part.text)
-      for (const t of part.targets) targets.push({...t})
-      runs.push(...part.runs)
-      return
-    }
-    const first = targets.length, line = runs.length, groups = regions.length, start = output.finish().length
-    const { w, h, key, children } = n
-    const ring = key && key === focus ? root.swatch : 0
-    const order = layout(24, [n.ink, n.shadow, n.outline, ring, n.icon !== undefined,
-      !!key, !!n.layers, !!n.lines, !!children.length], 5)
-    for (const i of order) {
-      if (i === -1) output.paint(n, x, y, root.ink, ring)
-      else if (i === -2) {
-        const area = layout(19, [key.charCodeAt(0), left, top, n.x, n.y, w, h], 5)
-        if (area.length) targets.push({ ...output.hit(...area), label:n.label || text(n) })
-      } else if (i === -3) await plot(output, n, x, y, pause)
-      else if (i === -4) {
-        runs.push({ text:text(n), x, y, w, h })
-        output.line(n, x, y)
-      } else if (i === -5) {
-        const jobs = layout(5, [n.horizontal, n.py, h, n.content, children.length,
-          ...children.flatMap((c,j) => [n.sizes[2*j], n.sizes[2*j+1], c.stretch, c.flex, c.sticky])],
-          4*children.length, 2048)
-        for (const [j,dy,size,limit] of tuples(jobs, 4)) {
-          const c = { ...children[j], y:dy, h:size }
-          if (limit < 0) await visit(c, x, y)
-          else {
-            const first = targets.length, line = runs.length
-            const range = await output.record(() => visit(c, x, y))
-            regions.push({ range, y:y+dy, height:size, limit, offset:0,
-              items:[...targets.slice(first), ...runs.slice(line)] })
-          }
-        }
+  function scope(n, width) {
+    return layout(1, [view.width, width, n.minWidth, n.maxWidth, n.above, n.below,
+      n.wide, n.px ?? n.pad, n.horizontal, -1, n.grow], 4)
+  }
+  const frame = {node:model.root, available:view.width, width:view.width, w:view.width,
+    demand:-1, depth:0, dest:[], x:0, left:0, top:0}
+  const operations = {
+    ...bindings(model,view,{...box,scope}),
+    root(c) {
+      if (c.dest.length !== 1) throw Error('Expected one visible root')
+      c.sourceNode = c.dest[0]
+    },
+    measure(c) {
+      if (c.depth > 48) throw Error('Circular flow')
+      const { sourceNode:source, width, demand, depth } = c
+      const {template, record} = source
+      const saved = template && fragments.get(record || template)
+      if (!c.fresh && saved && saved.template === template && saved.record === record &&
+          saved.view === view && saved.width === width && saved.demand === demand && saved.depth === depth &&
+          saved.deps.every(([k,v]) => values.get(k) === v)) {
+        for (const [k] of saved.deps) reads.push(k)
+        c.n = { ...saved.box, saved }
+      } else {
+        const [,basis,inner] = scope(source,width)
+        c.start = reads.length
+        c.basis = basis
+        c.inner = inner
+        const n = c.n = {...source, sourceNode:source, basis:width}
+        n.px ??= n.pad
+        n.py ??= n.pad
+        n.flex ||= !!n.grow
+        reply(c,'measure', demand, +(n.horizontal===1), +!!n.wide, +!!n.grow, +(n.active==='tracks'))
+      }
+      if (c.list) c.list[c.index] = c.n
+    },
+    defer(c) { c.n.basis = -1 },
+    children(c, task) {
+      const dest = c.inputs = []
+      batch(task,c.n.children.map(node => ({node,dest,available:c.basis,width:c.inner,
+        record:c.n.record,depth:0})))
+    },
+    descend(c, task) {
+      const list = c.n.children = []
+      batch(task,c.inputs.map((sourceNode,index) => ({list,index,sourceNode,
+        width:c.n.tracks?.[index][2] ?? c.inner, demand:+task.initial, depth:c.depth+1})))
+    },
+    natural(c, task) {
+      const {n, width, demand, depth} = c
+      if (n.letters !== undefined) measureText(n)
+      n.natural = n.wide
+      if (+task.initial === 2) {
+        const widths = n.children.map(child => child.natural)
+        ;[n.natural] = layout(2, [n.wide, n.px, n.horizontal, n.gap, n.span, n.icon !== undefined,
+          n.measured, widths.length, ...widths], 1)
+      }
+      if (n.template) n.entry = {template:n.template, record:n.record, view, width, demand, depth,
+        keys:reads.slice(c.start)}
+    },
+
+    async tracks(c) {
+      c.items = await model.get(c.n.item)
+      reply(c,'tracks','start',+!!c.n.binding)
+    },
+    lanes(c, task) {
+      const {n, items} = c
+      const count = +n.grid, units = +(n.cap ?? count)
+      if (!Number.isInteger(count) || count < 1 || count > 128) throw Error('Invalid track count')
+      if (!Number.isInteger(units) || units < 1 || units > 128) throw Error('Invalid track resolution')
+      const ruler = layout(3, [c.basis, n.px, 0, n.gap, units, units, ...Array(8*units).fill(0)],
+        2 + 3*units, 2048)
+      const edges = tuples(ruler.slice(2),3)
+      c.lanes = n.children.map(ref => {
+        const index = +ref.column - 1, lane = +ref.inset
+        const first = edges[+(ref.shift ?? lane)-1], last = edges[+(ref.high ?? lane)-1]
+        if (!items[index] || !Number.isInteger(lane) || lane < 1 || lane > count ||
+            !first || !last || first[0] > last[0] || first[2] < 0 || last[2] < 0)
+          throw Error('Invalid track')
+        return [index, first[1], last[1]+last[2]-first[1]]
+      })
+      c.hidden = new Set()
+      c.inputs = []
+      n.tracks = []
+      batch(task,c.lanes.map(([index]) => ({group:c, index, node:items[index], record:n.record, dest:[], depth:0})))
+    },
+    lane(c) {
+      const [,x,w] = c.group.lanes[c.group.inputs.length]
+      c.x = x
+      c.available = c.width = w
+    },
+    accept(c) {
+      const {group,index,dest} = c
+      if (dest.length > 1 || c.node.slot) throw Error('Expected one track child')
+      if (!dest.length) group.hidden.add(index)
+      else {
+        group.n.tracks.push([group.inputs.length,c.x,c.width])
+        group.inputs.push(dest[0])
+      }
+    },
+    fitted(c) { reply(c,'tracks',+!!c.hidden.size,+!!c.n.binding) },
+    retain(c) { c.n.children = c.inputs },
+    survivors(c, task) {
+      const items = c.items.filter((_,i) => !c.hidden.has(i))
+      if (items.length >= c.items.length) throw Error('Invalid track binding')
+      batch(task,[{group:c,node:c.n.binding,width:c.width,depth:0,subset:{port:c.n.item,items}}])
+    },
+    replan(c) {
+      const {node,group,subset} = c
+      if (node.active !== 'tracks' || node.item !== subset.port) throw Error('Invalid track binding')
+      Object.assign(group.n,node,{binding:c.binding})
+      group.items = subset.items
+      reply(group,'tracks','start',+!!c.binding)
+    },
+
+    grant(c) {
+      const {n,x,w} = c
+      if (n.saved && w === n.w) {
+        n.x = x
+        return
+      }
+      c.keyStart = reads.length
+      Object.assign(n,{x,w,y:0})
+      reply(c,'place',n.active || '', +(n.letters !== undefined), +!!n.ticks, +!!n.saved,
+        +(n.horizontal===1), +!!n.grid, +(n.measured>w))
+    },
+    fresh(c) {
+      const {width,demand,depth} = c.n.saved
+      Object.assign(c,{width,demand,depth,fresh:true,sourceNode:c.n.sourceNode})
+    },
+    async typeset(c, task) {
+      await typeset(c.n, task.item === 'wrap' && model.line, pause)
+      c.n.caption = c.n.letters
+    },
+    rectangles({n}, task) {
+      n.content = n.h = +n.high
+      n.sizes = []
+      batch(task,n.children.map(child => {
+        const rect = [+child.inset, +child.shift, +child.wide, +child.high]
+        if (!rect.every(Number.isSafeInteger) || rect[2] < 0 || rect[3] < 0)
+          throw Error('Invalid placement')
+        n.sizes.push(rect[1],rect[3])
+        return {n:child,x:rect[0],w:rect[2]}
+      }))
+    },
+    distribute(c, task) {
+      const {n,w} = c
+      const {children} = n
+      const [columns, width, ...jobs] = task.item === 'tracks' ? [+n.grid, w] :
+        layout(3, [w,n.px,+(task.item==='row'),n.gap,task.item==='grid' ? n.grid : 0,children.length,
+          ...children.flatMap(child => [child.natural,child.flex]),
+          ...children.flatMap(child => [child.natural,child.flex,child.letters !== undefined,
+            child.wide,child.grow,child.grow && child.basis])],2+3*children.length,2048)
+      c.columns = columns
+      c.inner = width
+      batch(task,(n.tracks ?? tuples(jobs,3)).map(([ref,x,w]) => {
+        const index = ref < 0 ? ~ref : ref
+        const child = children[index]
+        return {list:children,index,n:child,sourceNode:child.sourceNode,x,w,width:w,demand:-1,depth:0}
+      }))
+    },
+    constraint(c) { reply(c,'constraint',+!!c.n.grow,+(+c.n.basis === c.w)) },
+    ticks({n,inner}, task) {
+      const sizes = n.ticks.map(measureText)
+      const anchors = layout(13,[inner,n.axis,sizes.length,...sizes],32,4096)
+      batch(task,tuples(anchors,2).map(([k,x]) => {
+        const child = n.ticks[k]
+        n.children.push(child)
+        return {n:child,x,w:child.measured}
+      }))
+    },
+    height(c) {
+      const {n,columns} = c
+      const sizes = layout(4,[n.horizontal,columns,n.py,n.gap,n.high,n.span,n.icon !== undefined,
+        n.children.length,view.height,view.visibleHeight ?? view.height,n.viewport?.charCodeAt(0),
+        ...n.children.map(child => child.h)],3+2*n.children.length)
+      ;[n.content,n.h,n.sticky] = sizes.slice(-3)
+      n.sizes = sizes
+      n.caption = caption(n)
+      if (n.entry) {
+        const entry = n.entry
+        entry.deps = Array.from(new Set(entry.keys.concat(reads.slice(c.keyStart))), k => [k,values.get(k)])
+        entry.box = {...n}
+        fragments.set(n.record || n.template,entry)
+      }
+    },
+    draw(c) {
+      const {n} = c
+      c.x = n.x + c.left
+      c.y = n.y + c.top
+      const entry = c.entry = !output.recording && n.entry
+      const part = entry && entry.part
+      if (part && part.x === c.x && part.y === c.y && part.h === n.h &&
+          part.focus === focus && part.ink === frame.n.ink && part.swatch === frame.n.swatch) {
+        output.append(part.text)
+        for (const t of part.targets) targets.push({...t})
+        runs.push(...part.runs)
+        return
+      }
+      Object.assign(c,{first:targets.length,line:runs.length,groups:regions.length,start:output.finish().length})
+      c.ring = n.key && n.key === focus ? frame.n.swatch : 0
+      const sinks = layout(24,[n.ink,n.shadow,n.outline,c.ring,n.icon !== undefined,
+        !!n.key,!!n.layers,!!n.lines,!!n.children.length],5)
+      reply(c,'paint',...[-1,-2,-3,-4,-5].map(i => +sinks.includes(i)))
+    },
+    surface({n,x,y,ring}) { output.paint(n,x,y,frame.n.ink,ring) },
+    hit({n,left,top}) {
+      const area = layout(19,[n.key.charCodeAt(0),left,top,n.x,n.y,n.w,n.h],5)
+      if (area.length) targets.push({...output.hit(...area),label:n.label || n.caption})
+    },
+    async plot({n,x,y}) {
+      const input = await chartRequest(n,pause)
+      const records = await plot(input,pause)
+      observer?.(structuredClone({action:'chart',x,y,input,records}))
+      for (const r of records) {
+        if (r.kind === 'plane') output.plane(r.mask,x,y+r.y,r.width,r.size,r.ink)
+        else output.path(x,y+r.y,r.points,r.ink,r.fill)
+      }
+    },
+    line({n,x,y}) {
+      runs.push({text:n.letters,x,y,w:n.w,h:n.h})
+      output.line(n,x,y)
+    },
+    align({n,x,y},task) {
+      const jobs = layout(5,[n.horizontal,n.py,n.h,n.content,n.children.length,
+        ...n.children.flatMap((child,j) => [n.sizes[2*j],n.sizes[2*j+1],child.stretch,child.flex,child.sticky])],
+        4*n.children.length,2048)
+      batch(task,tuples(jobs,4).map(([j,dy,h,limit]) =>
+        ({n:{...n.children[j],y:dy,h},left:x,top:y,limit})))
+    },
+    begin(c) {
+      if (c.limit >= 0) c.region = {stop:output.begin(),first:targets.length,line:runs.length}
+    },
+    end(c) {
+      if (!c.region) return
+      const {stop,first,line} = c.region
+      regions.push({range:stop(),y:c.y,height:c.n.h,limit:c.limit,offset:0,
+        items:[...targets.slice(first),...runs.slice(line)]})
+    },
+    save(c) {
+      if (c.entry && c.groups === regions.length) c.entry.part = {
+        x:c.x,y:c.y,h:c.n.h,focus,ink:frame.n.ink,swatch:frame.n.swatch,text:output.finish().slice(c.start),
+        targets:targets.slice(c.first).map(t => ({...t})),runs:runs.slice(c.line)
       }
     }
-    // Only reuse absolute font records. Sticky ranges own mutable offsets
-    // and hit generations belong to a commit, never to the saved output.
-    if (entry && groups === regions.length) entry.part = {
-      x, y, h:n.h, focus, ink:root.ink, swatch:root.swatch, text:output.finish().slice(start),
-      targets:targets.slice(first).map(t => ({...t})), runs:runs.slice(line)
-    }
   }
-  await visit(root, 0, 0)
-  return { width, height, targets, runs, regions, content:output.finish(), swatch:root.swatch }
+  reply(frame,'frame',view.width)
+  let steps = 0
+  while (pending.length) {
+    if (++steps > 200000) throw Error('Flow capacity')
+    await pause()
+    const [context,task] = pending.pop()
+    if (!Object.hasOwn(operations,task.active)) throw Error('Unknown request ' + task.active)
+    if (observer) {
+      const n = context.n || context.node || context.sourceNode
+      observer({action:task.active,index:context.index,depth:context.depth,width:context.width,
+        field:task.column, row:task.high, item:task.item, key:n?.key, port:n?.port, slot:n?.slot,
+        id:context.record?.dataKey ?? n?.record?.dataKey, demand:context.demand,
+        text:n?.letters, x:context.x, w:context.w})
+    }
+    await operations[task.active](context,task)
+  }
+  const width = view.width, height = Math.max(1,frame.n.h)
+  if (!(width > 0 && width <= 8184 && height <= 8184)) throw Error('Layout capacity')
+  return {width,height,targets,runs,regions,content:output.seal(),swatch:frame.n.swatch}
 }
 
 // An oversized group scrolls normally until its trailing edge is visible.

@@ -13,6 +13,8 @@ const dir = 'test-results/standard-dashboard/'
 const assets = [
   'index.html',
   'loading.lua',
+  'schedule.txt',
+  'bindings.mjs',
   'app.txt',
   'Standard.ttf',
   'app.mjs',
@@ -206,12 +208,13 @@ async function exercise(width, dpr) {
   assert.equal(traces.filter(t => !t.event).length, modules.size + 1)
   const budget = await page.evaluate(() => widths.get('\ue815'))
   assert.ok(Number.isInteger(budget) && budget > 0 && budget <= 16)
+  const library = disk('schedule.txt').toString().split('\x1e').map(row=>row.split('\x1f')[1])
   for (const entry of traces) {
     if (entry.args) assert.equal(entry.fuel, 27 * 1024)
     else assert.equal(entry.fuel, entry === traces[0] ? 2048 : budget * 1024)
     const id = entry.source === disk('loading.lua').toString() ? 'loading' :
       [...modules].find(([, v]) => v === entry.source)?.[0]
-    assert.ok(id)
+    assert.ok(id || (entry.args && library.includes(entry.source)))
     assert.equal(entry.start, 129)
     assert.equal(entry.end, 130)
     if (entry.args) {
@@ -455,7 +458,7 @@ async function exercise(width, dpr) {
       .replace('$1,250.00', '$8,004.15')
       .replace('Text("355")', 'Text("755")')
       .replace('span = "w"', 'span = "t"')
-      .replace('selectBy="except", tag="Done"', 'selectBy="except", tag="In progress"')
+      .replace('Keep(status ~= "Done")', 'Keep(status ~= "In progress")')
       .replace('Hide completed', 'Hide active')
       .replaceAll('curve=1, guides=5', 'curve=2, guides=3')
     await paste(altered, 'data and callback')
@@ -484,7 +487,18 @@ async function exercise(width, dpr) {
     // These operations are now emitted as row references by Lua.
     // Keep the original browser-vs-ot assertions on their retired ports
     // and prove that the real application didn't invoke them.
-    const retired = ['tail90','tail30','tail7','selection'].map(name => expected[name].input)
+    const retired = ['tail90','tail30','tail7','selection','first7','last7',
+      'selectedDone','hideDone','hideProgress'].map(name => expected[name].input)
+    const predicates = await page.evaluate(() => probes.filter(r => r.args && r.end===130))
+    for (const args of ['start,7','end,7','start,30','end,30','start,90','end,90'])
+      assert.ok(predicates.some(r => r.args.join()===args && r.source.includes('Range(index, index)')), args)
+    for (const status of ['Done','In progress']) {
+      const source = predicates.filter(r=>r.source.includes('Keep(status ~= "' + status + '")'))
+      assert.ok(source.some(r=>r.args.join()===status+',except' &&
+        !String.fromCharCode(...r.marks).includes('self')))
+      assert.ok(source.some(r=>r.args[0]!==status && r.args[1]==='except' &&
+        String.fromCharCode(...r.marks).includes('self')))
+    }
     const ports = await page.evaluate(async retired => {
       const keys = [...queries.keys()]
       if (keys.some(key => key.startsWith('\ue800\uf302'))) throw Error('Legacy profile requested')

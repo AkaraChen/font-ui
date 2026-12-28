@@ -35,7 +35,9 @@ jobs:
           python tests/standard-dashboard-direct.py
           node tests/standard-dashboard-layout.mjs
           node tests/standard-dashboard-tracks.mjs
-          python tests/standard-dashboard-layout.py --tracks
+          node tests/standard-dashboard-schedule.mjs
+          node tests/standard-dashboard-bounds.mjs
+          python tests/standard-dashboard-layout.py --tracks --schedule --bounds
           python tests/standard-dashboard-disable.py
           node tests/standard-dashboard-composition.mjs
           node tests/standard-dashboard-feedback.mjs
@@ -58,9 +60,39 @@ jobs:
             dist/standard-dashboard/
             test-results/standard-dashboard/
           retention-days: 7
+  firefox:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Verify long-run positioning, table values and Analytics in Firefox
+        env:
+          ENGINE: firefox
+          SHOTS: test-results/full-firefox
+        run: |
+          python -m pip install -r requirements.txt
+          bash standard/dashboard/build.sh
+          npm ci
+          npx playwright install --with-deps firefox
+          node tests/standard-dashboard-full.mjs
+          python -u tests/standard-dashboard-full.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: full-firefox
+          path: test-results/full-firefox/
+          retention-days: 7
   linux-webkit:
     runs-on: ubuntu-24.04
-    timeout-minutes: 115
+    timeout-minutes: 270
     steps:
       - uses: actions/checkout@v4
         with:
@@ -80,6 +112,12 @@ jobs:
           npx playwright install --with-deps webkit
           node tests/standard-dashboard-webkit.mjs
           python tests/standard-dashboard-webkit.py
+      - name: Load all 98 Lua modules in WPE and verify offline input, ink and glyphs
+        env:
+          SHOTS: test-results/paint/whole
+        run: |
+          node tests/standard-dashboard-full.mjs
+          python -u tests/standard-dashboard-full.py
       - uses: actions/upload-artifact@v4
         if: always()
         with:
