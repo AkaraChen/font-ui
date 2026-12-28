@@ -78,7 +78,7 @@ async function capture(name) {
       range.selectNodeContents(main.firstChild)
       advance=Array.from(range.getClientRects(),r=>r.width).reduce((a,b)=>a+b,0)
     }
-    return {f:displayed,text, info:{advance,scroll:scrollY,indent:parseFloat(css.textIndent),
+    return {f:displayed,text, info:{advance,features:css.fontFeatureSettings,scroll:scrollY,indent:parseFloat(css.textIndent),
       pitch:parseFloat(css.lineHeight),height:parseFloat(css.height),top:main.getBoundingClientRect().top,
       errors:seen.filter(x=>x.error), index:seen.length, presses:[...presses]}}
   })

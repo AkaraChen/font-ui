@@ -44,6 +44,25 @@ function width(i, j) {
   return range.getBoundingClientRect().width
 }
 
+// Only finished selector triples may skip source execution. Check that
+// the zero-advance hit marker consumes its operands (otherwise the first one
+// alone advances 65px). Older faces can keep using the full calt path.
+let placement
+export function displayRun(text) {
+  if (placement === undefined) {
+    mount.classList.add('placed')
+    node.data = '\u{100f92}\uea41\uea00'
+    placement = width(0, node.length) === 0
+  }
+  mount.classList.toggle('placed', placement)
+  if (node.data !== text) node.data = text
+}
+
+function borrow(text) {
+  mount.classList.remove('placed')
+  node.data = text
+}
+
 // Alternate ordinary and weighted cells. The first and last cells stay
 // independent, so an exhausted budget cannot masquerade as an empty row.
 function* read(input, count, incremental, packed = false) {
@@ -66,7 +85,7 @@ function* read(input, count, incremental, packed = false) {
   let prefix = []
   for (;;) {
     const run = cell + pair.repeat(count / 2 - 1) + cell + input
-    node.data = run
+    borrow(run)
     sample(0, 1)
     const result = []
     for (let i = 1; i < count; i += 2) {
@@ -90,7 +109,7 @@ function* read(input, count, incremental, packed = false) {
         throw Error('Changed OpenType prefix')
       if (incremental && performance.now() - start >= 1000) {
         yield result.length
-        node.data = run
+        borrow(run)
         start = performance.now()
       }
     }
@@ -144,7 +163,7 @@ function memo(fn, capacity = 4096) {
 export const project = memo(s => measure('\ue800' + s + '\ue801'))
 export const advance = memo(run => {
   if (!run) return 0
-  node.data = run
+  borrow(run)
   return width(0, run.length)
 })
 

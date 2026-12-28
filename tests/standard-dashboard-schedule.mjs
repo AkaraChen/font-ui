@@ -35,13 +35,16 @@ async function frame(name) {
   console.log(name,f.width,f.targets.length,steps?.length)
   return {f,steps,text}
 }
-async function paste(name,source) {
+async function replaceSource(name,source) {
   save(name+'.lua.txt',source)
   await page.evaluate(value=>{
     const clipboardData=new DataTransfer()
     clipboardData.setData('text/plain',value)
     dispatchEvent(new ClipboardEvent('paste',{clipboardData}))
   },source)
+}
+async function paste(name,source) {
+  await replaceSource(name,source)
   return frame(name)
 }
 async function click(before,key,name) {
@@ -103,6 +106,27 @@ try {
   assert.notDeepEqual(order(reverse),order(original))
   assert.equal(reverse.text,original.text)
   assert.deepEqual(reverse.f.targets,original.f.targets.map((t,i)=>({...t,generation:reverse.f.targets[i].generation})))
+  // The range codec must preserve explicit singleton visits and reject
+  // a bad endpoint or step before any partial traversal can be published.
+  const override = source+'\x1e@order\x1f'
+  const singles = await paste('singles',override+`return function(count)
+    local refs = {}
+    for i = 1, tonumber(count) do refs[i] = Row {column=i} end
+    return Column(refs)
+  end`)
+  assert.deepEqual(order(singles),order(original))
+  assert.equal(singles.text,original.text)
+  log.rejected = []
+  for (const [name,ref] of [['outside','column=1, high=21'],['backwards','column=2, high=1'],['stalled','column=1, shift=0']]) {
+    await replaceSource(name,override+'return function() return Column { Row {'+ref+'} } end')
+    await page.waitForFunction(n => seen.length>n,count,{timeout:180000})
+    const state = await page.evaluate(()=>({n:seen.length,error:seen.at(-1).error,text:document.querySelector('main').textContent}))
+    assert.equal(state.n,++count)
+    assert.equal(state.error,'Invalid batch reference')
+    assert.equal(state.text,singles.text)
+    log.rejected.push({name,error:state.error})
+    await page.evaluate(()=>trace.splice(0))
+  }
   const swap = module('@rows','lua/schedule/rows').replace('i // width + 1','rows - i // width')
   const flipped = await paste('flipped',source+swap)
   assert.ok(hit(flipped.f,'c').y > hit(flipped.f,'k').y)

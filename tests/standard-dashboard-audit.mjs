@@ -162,6 +162,8 @@ export async function controls(page, dir) {
     const n = document.querySelector('main').firstChild,
       frame = n.data,
       r = new Range()
+    const placed = n.parentElement.classList.contains('placed')
+    n.parentElement.classList.remove('placed')
     const sample = (prefix, size, payload) => {
       n.data = prefix.repeat(size) + payload
       const data = []
@@ -184,6 +186,7 @@ export async function controls(page, dir) {
       css: getComputedStyle(n.parentElement).whiteSpace
     }
     n.data = frame
+    n.parentElement.classList.toggle('placed', placed)
     return result
   })
   assert.deepEqual(boundaries.same.head, [129, 98, 130])
@@ -208,11 +211,14 @@ export async function controls(page, dir) {
           frame = n.data,
           r = new Range()
         const { prefix, input, fuel } = probes[0]
+        const placed = main.classList.contains('placed')
+        main.classList.remove('placed')
         n.data = prefix + input + '\u01b0'.repeat(fuel)
         r.setStart(n, 0)
         r.setEnd(n, 1)
         const width = r.getBoundingClientRect().width
         n.data = frame
+        main.classList.toggle('placed', placed)
         return width
       },
       [which, bytes]

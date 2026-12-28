@@ -1,12 +1,9 @@
--- A parent can request a different measurement order without changing
--- the destination index or tab order of a child.
+-- Traversal is a list of inclusive runs. A single column is still a
+-- valid reference. Reversing measurement leaves storage order intact.
 return function(count, direction)
-  local tasks = {}
   local n = tonumber(count)
-  for i = 1, n do
-    local index = i
-    if direction == "reverse" then index = n + 1 - i end
-    tasks[i] = Row {column=index}
+  if direction == "reverse" then
+    return Column {Row {column=n, high=1, shift=-1}}
   end
-  return Column(tasks)
+  return Column {Row {column=1, high=n, shift=1}}
 end

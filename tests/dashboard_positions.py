@@ -1,6 +1,24 @@
 """Decode only the position wire format and check every shaped offset."""
 
 
+import uharfbuzz as hb
+
+
+def verify_placement(font, display, shaped):
+    """Compare every default cluster, glyph and metric to the display-only path."""
+    buf = hb.Buffer()
+    buf.add_str(display)
+    buf.guess_segment_properties()
+    hb.shape(font, buf, {"calt": False, "DPLY": True}, shapers=["ot"])
+    alternate = zip(buf.glyph_infos, buf.glyph_positions, strict=True)
+    for (g, p), (other, pos) in zip(shaped, alternate, strict=True):
+        assert (g.cluster, g.codepoint) == (other.cluster, other.codepoint)
+        assert (p.x_advance, p.y_advance, p.x_offset, p.y_offset) == (
+            pos.x_advance, pos.y_advance, pos.x_offset, pos.y_offset
+        )
+        yield g, p
+
+
 def display_address(family, u, v):
     """Independent address oracle using the pre-composition cmap."""
     if family <= 10:
@@ -19,7 +37,7 @@ def display_address(family, u, v):
 def positions(font, display, shaped, *, spacing=False):
     cursor = 0
     block = frac = col = row = 0
-    for g, p in shaped:
+    for g, p in verify_placement(font, display, shaped):
         assert g.codepoint and not p.y_advance
         value = ord(display[g.cluster])
         if spacing and 0xEA00 < value < 0xEE00:

@@ -114,7 +114,7 @@ return Chart("workload", "160", {
 | 修改点 | bee18f3 中的调用 | 现在的选择与可见效果 |
 |---|---|---|
 | [Tracks](../standard/dashboard/lua/framework/tracks.lua) | 由脚本依次打开 cards，用 3 号端口分配每个子项，再按需要展开 | Lua 分开指定来源和轨道。`inset=slot` 改为 `inset=cols+1-slot` 可左右镜像。按镜像位置点 A 仍切换 A。宿主按每份计划取字体给的列坐标，按 Lua 引用在最终宽度下打开子项 |
-| [Range 和 Selected](../standard/dashboard/lua/framework/ranges.lua) | series 为每行编码尾序和所有选中键对，交给固定选择规则 | Lua 取得源键串及当前选择，返回一组从 1 开始、两端都包含的引用。遇到跳号或逆序就结束上一区间。例如传入 `cieadbghjk` 和 `jhgbdaeic` 只生成一个 1 到 9 的引用。逐条生成的版本在语言线 `457a901` 的浏览器组合试验中第九次勾选时未返回起始格。将遍历改成 `for pos = 1, #keys do local i = #keys + 1 - pos`，选中前两行后 Review 先显示目录，再显示封面，合计仍为 20 和 27。不要在同一个选择器里引用自己 |
+| [Range](../standard/dashboard/lua/framework/ranges.lua) 和 [Selected](../standard/dashboard/lua/framework/selected.lua) | series 为每行编码尾序和所有选中键对，交给固定选择规则 | Lua 取得源键串及当前选择，返回一组从 1 开始、两端都包含的引用。遇到跳号或逆序就结束上一区间。例如传入 `cieadbghjk` 和 `jhgbdaeic` 只生成一个 1 到 9 的引用。逐条生成的版本在语言线 `457a901` 的浏览器组合试验中第九次勾选时未返回起始格。将遍历改成 `for pos = 1, #keys do local i = #keys + 1 - pos`，选中前两行后 Review 先显示目录，再显示封面，合计仍为 20 和 27。不要在同一个选择器里引用自己 |
 | [Samples](../standard/dashboard/lua/graph/window.lua) | Lua 给出天数，脚本装配 tail 请求 | Lua 直接返回首尾。将最后一个区间替换为 `Range(stop-days+2,stop), Range(stop-days+1,stop-days+1)`，13 天窗口的首尾由 Dec 19、Dec 31 变成 Dec 20、Dec 19。这一改法要求至少两条样本 |
 | [Trace](../standard/dashboard/lua/framework/layers.lua) | 在首次着色时按调色板序号隐式生成同号路径 | Lua 分开发出建路径与使用路径的命令。交换两条 Trace 的第二个参数即可交换数据来源，保持文字、量程和绘制顺序。图层继续通过 initial 给出下一批工作，`cap` 控制每批的行数，行数乘以序列数不能超过 12 |
 
@@ -146,6 +146,16 @@ return Chart("workload", "160", {
 3. [回读端口](../standard/dashboard/port.mjs)把原文、事件及控制码写入同一个 Text，用 Range 测量独立的前缀字符。每次回到浏览器事件循环之前都会把节点恢复成已提交的显示串。[应用入口](../standard/dashboard/app.mjs)在首次执行和替换程序时分批让出主线程。解析失败时保留上一次成功的文字、命中区、滚动位置及焦点。有效程序仅在排版完成后提交。
 4. [通用布局](../standard/dashboard/flow.mjs)接收视口及字体输出的边界条件、布局记录、图标号、事件键与标签。[字体内的排版规则](../font/standard/layout.py)用这些输入计算固有尺寸、间距、字形度量、绝对命中矩形和图元位置。宿主沿模块树回填这些结果。坐标在宿主侧与已显示的矩形比较。事件按输入顺序处理，提交时检查目标代次。中途消失的键即使再次出现，也不会接收旧点击。切换路由时同步把文字和滚动位置切到新页。
 5. 侧栏会压缩可用宽度，滚动条还可能占用额外空间。[标题栏](../standard/dashboard/lua/header.lua)在可用宽度小于 275 时省略分隔线。[图例](../standard/dashboard/lua/graph/legend.lua)在内宽小于 240 时上下排列标签与数值。两个判断均使用通用排版约束。
+
+### 分开执行、回读与显示
+
+每次把已放置的长串写回同一 Text，浏览器会重新排版。特别是等下一次输入时的局部提示、吸附滚动和重排中的让出，都会反复提交选择符及坐标。这些输入里已经没有 Lua 原文。为此，[通用字体](../font/standard/native.py)把已有的四个末端连字查找也列入 `DPLY`。没有新造字形、查找表和页面规则。默认 `calt` 仍包含完整的 1703 次查找，普通排版和独立回放照旧。
+
+- [适配器](../standard/dashboard/port.mjs)先用一个零推进命中标记实测。若操作数未合并，会多出 65 px，继续用完整路径。仅绝对定位显示串可选择 `DPLY` 并关闭 `calt`，GPOS 仍处理位置。源文、事件、布局和度量都先恢复默认特性，WebKit 原生分行继续用原路径。所有字形由原字体输出。
+- [Lua 调度](../standard/dashboard/lua/schedule/order.lua)将相邻访问合成闭区间。比如三项逆序测量只返回一个 `Row {column=3, high=1, shift=-1}`。宿主按给定顺序传引用，检查端点、方向和步长，仍接受单个 `column`。仅文档筛选需要 Selected，按行引用图表数据的模块只加载 Range。
+- 首次点击可能触发较长的同步 Lua 执行。进入回调前先画局部提示，提交后给浏览器留出一个完整刷新间隔，再允许下一次输入借走节点。连续点击的语义结果、命中和实际画面分别检查。每次同步的字体调用本身仍无法打断。
+
+[回放](../tests/dashboard_positions.py)逐项核对默认与显示路径的字形、簇、推进量和偏移。[反证](../tests/standard-dashboard-disable.py)逐项停用 35 个显示族，双路径必须同时失效，独立布局请求仍须工作。Chromium 还在相同 Text 上分别截取两条路径的完整首屏，比对 RGBA。
 
 ### 滚动与焦点
 
@@ -304,7 +314,8 @@ node tests/standard-dashboard-profile.mjs
 - `feedback.json` 记录真实滚轮、切页和换源时的可信点击。旧点击不能跨来源改变同名计数器。
 - `composition.json` 记录首次切图期间注入的 ABA、五卡和三卡换源、旧目标失效、719/720 边界和重置。
 - `single-rule.json` 逐项清空指定入口的 MultipleSubst 序列或指定显示组的 LigatureSet，验证该请求失效且旁路样例仍可用。
-- `standard-dashboard-profile.mjs URL 目录名` 记录导航后的实际资源耗时、每串首次 Range（含同步重排）、其余 Range、长任务、可信按下到忙碌状态和提交后的双动画帧。双动画帧是可见时机的近似，不测物理屏幕。
+- `standard-dashboard-profile.mjs URL 目录名` 记录导航后的实际资源耗时、每串首次 Range（含同步重排）、其余 Range、长任务、可信按下到忙碌状态和提交后的双动画帧。双动画帧是可见时机的近似，不测物理屏幕。首次 Range 包含同步排版和第一次读数。用 `ROUNDS=1` 交替运行各个 URL，`ENGINE=firefox` 切到 Firefox，`TOUCH=1` 在 Chromium 390×844、DPR 2 记录首屏与首次轻触，`REFLOW=1` 单独保留原生滚动条并重复测量 1440 → 1370 → 1315 → 1440 窗宽。每次新开上下文，首屏后断网。卡片和勾选交替四轮，末三轮各测一次卡片和两个复选框。末尾同批派发的 ABA 用来测队列和提交，不能证明实际屏幕按序显示。
+- `ENGINE=chromium node tests/standard-dashboard-burst.mjs URL` 用可信鼠标触发首次和热 ABA，中间单步重放建立三张对照图。第二击在看到忙态或首步完成后发出。按 `burst.json` 中各次按下、提交、对应合成帧和图片逐项复核，输出目录可用 `SHOTS` 指定。Firefox 也可执行，帧时间按首帧对齐，包含采集误差。另用 Chromium 的无损合成帧测试验证连续操作中每个可见像素。
 - `layout-inputs.json` 保留 1367×851、DPR 1.25 的实际输入、前缀、输出和测量。只改 Lua 调换卡片、改网格与间距、改长短文案、设 17 天窗口、把最后两天改成双零和双 1023，再触发改过的回调。独立脚本用 ot 重放所有包，再排五条终态显示串，逐个核对字形和命中。它不运行 JS，也不自行从 Lua 求解整棵树。对照字体只从 calt 跳过排版入口，保留 Lua 与 GPOS。结果见 `layout-controls.json` 和 `layout-replay.json`。
 - `standard-dashboard-cost.mjs` 可传多个独立服务 URL，对每版开三个新上下文。按实际响应统计全部脚本，内联从首个代码行算到末行换行。active 排除空行和整行 // 注释。首帧取导航起点到首次有效 presentation，后六列取 A、B、A、30、90、7 点击前到有效提交的毫秒数。可将 eae75b0 和侧栏提交分别用 git archive 导出到独立目录，各运行构建与独立端口服务。
 
