@@ -59,7 +59,7 @@ graph/samples15
 graph/samples16
 events/rows: framework/selection events/rows
 events/select: framework/selection events/select
-docs/sources: framework/ranges docs/sources
+docs/sources: framework/ranges framework/selected docs/sources
 docs/filter: framework/records docs/filter
 docs/body
 docs/all

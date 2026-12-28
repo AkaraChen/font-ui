@@ -30,14 +30,14 @@ try {
     const source=readFileSync('tests/dashboard-lua/'+file+'.lua','utf8')
     const result = await page.evaluate(async ({source,args})=>{
       const module = performance.getEntriesByType('resource').find(e=>e.name.includes('port.mjs?'))
-      const {wire,measure,node} = await import(module.name)
+      const {wire,measure,node,displayRun} = await import(module.name)
       const committed=node.data
       try {
         const stream=measure(wire(source,args))
         const i=stream.indexOf(3)
         if (i<0 || stream.at(-1)!==0) throw Error('Not a complete text frame')
         return {text:String.fromCharCode(...stream.slice(i+4,stream.indexOf(12,i+4))), probe:probes.at(-1)}
-      } finally { node.data=committed }
+      } finally { displayRun(committed) }
     },{source,args})
     log.cases.push({file,args,expected,...result})
     assert.equal(result.probe.source,source)
@@ -48,7 +48,7 @@ try {
   // neither a successful empty string nor the page named "0".
   log.budgets=await page.evaluate(async source=>{
     const url=performance.getEntriesByType('resource').find(e=>e.name.includes('port.mjs?')).name
-    const {wire,measure,node}=await import(url)
+    const {wire,measure,node,displayRun}=await import(url)
     const before=node.data
     try {
       const raw=wire(source,'24rr').replace(/\u01b0+$/,'')
@@ -60,7 +60,7 @@ try {
           return {fuel,error:e.message}
         }
       })
-    } finally { node.data=before }
+    } finally { displayRun(before) }
   }, readFileSync('tests/dashboard-lua/replay.lua','utf8'))
   const expected=log.cases.find(c=>c.args==='24rr').probe.marks
   for (const run of log.budgets)

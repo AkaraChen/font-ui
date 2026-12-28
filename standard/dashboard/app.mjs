@@ -1,16 +1,17 @@
 import { load, schedulerLibrary } from './modules.mjs'
 import { flow, position } from './flow.mjs'
 import { compose, useLines, printLines, gutter } from './text.mjs'
-import { mount, node, readBudget, useLatinTransport } from './port.mjs'
+import { mount, node, displayRun, readBudget, useLatinTransport } from './port.mjs'
 
 let example, app, state, view, frame, focus, keyboard, regions, mark
 let generation = 0, revision = 0, current = 0, content = ''
 const emit = detail => dispatchEvent(new CustomEvent('presentation', { detail }))
 const delay = () => new Promise(resolve => setTimeout(resolve))
-function paintTurn() {
+function paintTurn(frames = 1) {
   return new Promise(resolve => {
     const timer = setTimeout(resolve, document.hidden ? 0 : 100)
-    requestAnimationFrame(() => {
+    requestAnimationFrame(function tick() {
+      if (--frames > 0) return requestAnimationFrame(tick)
       clearTimeout(timer)
       setTimeout(resolve)
     })
@@ -27,7 +28,7 @@ function restore() {
     }
     mount.style.textIndent = -buffer.indent + 'px each-line'
     if (node.data !== buffer.text) node.data = buffer.text
-  } else if (node.data !== content) node.data = content
+  } else displayRun(content)
 }
 
 // Range temporarily borrows the only text node. Restore the last commit
@@ -52,7 +53,7 @@ function scheduler(progress, key) {
           report({ repositioned:true, feedback:key })
         }
       } else restore()
-      await paintTurn()
+      await paintTurn(immediate === true ? 2 : 1)
     }
     deadline = performance.now() + (progress ? 190 : 140)
   }
@@ -216,7 +217,10 @@ function enqueue(event) {
   pending = pending.then(delay).then(async () => {
     if (tail === event) tail = undefined
     await process(event)
-    if (tail) await paintTurn()
+    // Let the committed result survive a full rendering interval before
+    // the next press borrows this same Text, even if it arrives after
+    // process() returns. Cached steps can finish in a single frame.
+    if (tail || event.type === 'click') await paintTurn(2)
   })
 }
 function send(type, fields) {

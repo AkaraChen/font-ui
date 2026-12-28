@@ -42,6 +42,7 @@ class Assembler:
         self.filters = {}
         self.passes = []
         self.execution = range(0)
+        self.placement = range(0)
         self.cmap = {}
         self.metrics = {}
 
@@ -367,6 +368,11 @@ class Assembler:
         # RUN0..RUN7 select 1, 2, ... 128 repetitions of the same VM
         # lookup. No new rules, inputs or state are added for tracing.
         tags = {b"calt": self.passes}
+        # A finished display run contains only selectors, operands and
+        # offsets. Expose its *same* ligatures without scanning the run
+        # through the lexer, VM and measurement passes. Keep calt intact.
+        if self.placement:
+            tags[b"DPLY"] = [self.passes[i] for i in self.placement]
         if self.execution:
             begin, end = self.execution.start, self.execution.stop
             tags[b"TRCE"] = self.passes[:begin] + self.passes[end:]

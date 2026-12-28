@@ -239,6 +239,19 @@ async function exercise(width, dpr) {
   const loaded = requests.length
   await context.setOffline(true)
   const png = await capture('initial')
+  // Same page, same Text and font. Rendering this exact selector stream
+  // through the complete default feature must give identical pixels.
+  const placed = await page.evaluate(() => {
+    const main = document.querySelector('main')
+    const active = getComputedStyle(main).fontFeatureSettings
+    main.classList.remove('placed')
+    return active
+  })
+  assert.match(placed, /"DPLY"/)
+  const full = PNG.sync.read(await page.screenshot({fullPage:true, path:dir+width+'-default.png'}))
+  assert.ok(png.data.equals(full.data))
+  report.placement = {features:placed, identical:true}
+  await page.evaluate(() => document.querySelector('main').classList.add('placed'))
   const a = find(frame, 'A'),
     b = find(frame, 'B')
   assert.equal(pixel(png, a.x * dpr, a.y * dpr), 'ffffff')
@@ -503,7 +516,7 @@ async function exercise(width, dpr) {
       const keys = [...queries.keys()]
       if (keys.some(key => key.startsWith('\ue800\uf302'))) throw Error('Legacy profile requested')
       const url = performance.getEntriesByType('resource').find(e => e.name.includes('/port.mjs?')).name
-      const { measure, node } = await import(url)
+      const { measure, node, displayRun } = await import(url)
       const frame = node.data
       try {
         for (const input of retired) {
@@ -515,7 +528,7 @@ async function exercise(width, dpr) {
           if (measure(s, 66).length < 64) break
         }
       } finally {
-        node.data = frame
+        displayRun(frame)
       }
       return [...new Set(keys.map(k => k.codePointAt(0) - 0xf9100).filter(i => i > 0))]
     }, retired)

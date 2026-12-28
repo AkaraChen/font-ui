@@ -40,7 +40,9 @@ def native(a, out, add):
     positioning(a, add)
     from assembly import assembly
 
+    start = len(a.passes)
     assembly(a)
+    a.placement = range(start, len(a.passes))
 
 
 def positioning(a, add):

@@ -53,11 +53,11 @@ def lookup_rows():
                     yield kind, gid, body + u16(body + 6 + n * 2)
 
 
-def shape(text, font):
+def shape(text, font, features=None):
     buf = hb.Buffer()
     buf.add_str(text)
     buf.guess_segment_properties()
-    hb.shape(font, buf, shapers=["ot"])
+    hb.shape(font, buf, features or {}, shapers=["ot"])
     return [(g.codepoint, p.x_advance) for g, p in zip(buf.glyph_infos, buf.glyph_positions)]
 
 
@@ -85,6 +85,7 @@ for name in ("unseen", "variant", "redirected", "columns"):
 assert {32, 228, 233, 3986, 4064} <= families.keys()
 rows = {(kind, gid): pos for kind, gid, pos in lookup_rows()}
 observations = []
+placement = {"calt": False, "DPLY": True}
 for kind, code, cases in ((2, 0xF9100, probes), (4, 0x100000, families)):
     for key, text in cases.items():
         gid = face.get_nominal_glyph(code + key)
@@ -98,6 +99,9 @@ for kind, code, cases in ((2, 0xF9100, probes), (4, 0x100000, families)):
             assert before[0][1] == 129 * 16 and not any(w for _, w in after)
         else:
             assert len(before) == 1 and len(after) == 3 and after[0][0] == gid
+            assert shape(text, face, placement) == before
+            assert shape(text, off, placement) == after
+            assert shape(text, face, {"calt": False}) == after
         observations.append(dict(kind=kind, key=key, input=text, at=pos,
                                  enabled=before[:3], disabled=after[:3]))
 (dest / "single-rule.json").write_text(json.dumps(dict(font=sha(FONT), tests=observations)))

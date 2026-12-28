@@ -24,9 +24,10 @@ function mailbox(request) {
       const n = Math.min(inputs.length-i,20)
       const refs = request('order',n,task.item ?? '').children
       for (const ref of refs) {
-        const index = +ref.column - 1
-        if (!Number.isInteger(index) || index < 0 || index >= n) throw Error('Invalid batch reference')
-        ordered.push(inputs[i+index])
+        const first = +ref.column, last = +(ref.high ?? first), step = +(ref.shift ?? 1)
+        if (![first,last].every(j => Number.isInteger(j) && j >= 1 && j <= n) ||
+            Math.abs(step) !== 1 || (last-first)*step < 0) throw Error('Invalid batch reference')
+        for (let j=first; j!==last+step; j+=step) ordered.push(inputs[i+j-1])
       }
     }
     for (let i=ordered.length-1; i>=0; i--) send(ordered[i],task)
