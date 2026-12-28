@@ -141,6 +141,8 @@ assert all(n in "".join(r["text"] for r in frames["selected"]["f"]["runs"])
 # Compare native frames to all raw inputs. The first ASCII probe can fail
 # on word-segmenting ports. Its Latin retry must read the identical source.
 trace = json.loads((dest/"native.json").read_text())
+library = {s.split("\x1f",1)[1] for s in (site/"schedule.txt").read_text().split("\x1e")}
+invoked = set()
 sources = []
 results = []
 for i,q in enumerate(trace["probes"]+trace["queries"]):
@@ -152,6 +154,11 @@ for i,q in enumerate(trace["probes"]+trace["queries"]):
         if i == 0 and q["start"]==0:
             assert src == (site/"loading.lua").read_text()
             continue
+        if src in library:
+            assert q["args"]
+            invoked.add(src)
+        else:
+            assert src in records or src == (site/"loading.lua").read_text()
         if not q["event"]:
             sources.append(src)
     assert q["start"] == 129 and q["end"] == 130
@@ -161,6 +168,8 @@ for i,q in enumerate(trace["probes"]+trace["queries"]):
     assert got == [(j,w if q["prefix"][j]==cell else w*128+2) for j,w in enumerate(widths)], (i,run[:30])
     results.append(dict(input=sha256(run.encode()).hexdigest(),cells=got))
 assert sources == [(site/"loading.lua").read_text(),*records]
+assert invoked == library, library - invoked
+summary["schedule"] = len(invoked)
 for run,w in trace["advances"].items():
     assert sum(p.x_advance for g,p in shape(run))/16 == w
 summary.update(records=len(records), inputs=len(results), advances=len(trace["advances"]))

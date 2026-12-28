@@ -68,7 +68,8 @@ async function waitForLayout(page, phase) {
       if (startup && stages.some(([, s]) => /[1-9]\d* \/ 98 modules/.test(s))) return { done: true }
       const current = stages.at(-1)
       const count = current?.[1].match(/(\d+) \/ \d+ modules/)
-      if (!count && !current?.[1].startsWith('Checking font layout')) return false
+      const layingOut = current?.[1].startsWith('Laying out the page')
+      if (!count && !layingOut && !current?.[1].startsWith('Checking font layout')) return false
       const bytes = current[1].match(/Reading record · (\d+) bytes/)
       // The Latin reader doubles the prefix (64, 128, ... cells) and
       // validates all earlier bytes again. Within the same module a new
@@ -77,9 +78,13 @@ async function waitForLayout(page, phase) {
       const cells = bytes ? (probes.at(-1)?.cells || 0) : 0
       // The initial font check precedes module zero. Repeated notices
       // at the same offset must not extend the five-minute stall limit.
+      // Scheduling uses real independent Lua argument frames both for
+      // the initial font check and after the last source. Require an
+      // observed end cell. Timers and layout status text do not count.
+      const direct = probes.filter(p => p.args && p.start === 129 && p.end === 130).length
       const step = count ? 1 + Number(count[1]) : 0
-      const offset = (step * 4097 + cells) * 4097 + Number(bytes?.[1] || 0)
-      return offset > previous && { offset, stage: [...current, cells] }
+      const offset = ((128 * direct + step) * 4097 + cells) * 4097 + Number(bytes?.[1] || 0)
+      return offset > previous && { offset, stage: [...current, cells, direct] }
     }, { previous: position, startup: phase === 'startup' })
     const progress = await handle.jsonValue()
     await handle.dispose()

@@ -37,8 +37,8 @@ graph/t graph/choice
 graph/w graph/choice
 graph/legend graph/desktop
 graph/legend graph/mobile
-graph/area+graph/small: framework/layers graph/area graph/small
-graph/area+graph/large: framework/layers graph/area graph/large
+graph/area+graph/small: framework/layers framework/chart graph/area graph/small
+graph/area+graph/large: framework/layers framework/chart graph/area graph/large
 graph/analytics: framework/view graph/analytics
 graph/share: framework/view graph/share
 graph/samples01

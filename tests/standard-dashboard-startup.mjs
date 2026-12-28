@@ -55,7 +55,7 @@ async function ready(page, name) {
   assert.ok(state.stages.some(([, s]) => s.includes('98 / 98')))
   assert.ok(state.stages.some(([, s]) => s.includes('Preparing')))
   const versions = state.resources.map(([s]) => s.split('?v=')[1])
-  assert.equal(versions.length, 10)
+  assert.equal(versions.length, 12)
   assert.equal(new Set(versions).size, 1)
   assert.ok(versions[0])
   await shot(page, name)
@@ -71,6 +71,7 @@ try {
   for (const [label, file, expected] of [
     ['module', 'flow.mjs', /modules/],
     ['source', 'app.txt', /source/],
+    ['schedule', 'schedule.txt', /source/],
     ['rejected', 'Standard.ttf', /font/],
     ['network', 'Standard.ttf', /font/],
     ['no-layout', 'Standard.ttf', /Layout 1/],

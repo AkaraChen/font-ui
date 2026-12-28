@@ -118,13 +118,13 @@ addEventListener('DOMContentLoaded', async () => {
   }
   try {
     report()
-    const [{ start }, [program, probe], face] = await Promise.all([
+    const [{ start }, [program, probe, library], face] = await Promise.all([
       dependency('modules', () => import('./app.mjs')),
-      dependency('source', () => Promise.all([source('./app.txt'), source('./loading.lua')])),
+      dependency('source', () => Promise.all([source('./app.txt'), source('./loading.lua'), source('./schedule.txt')])),
       dependency('font', font)
     ])
     document.fonts.add(face)
-    await start(program, probe, status, face)
+    await start(program, probe, status, face, library)
     document.title = 'Dashboard · Ready'
   } catch (e) {
     failed = true

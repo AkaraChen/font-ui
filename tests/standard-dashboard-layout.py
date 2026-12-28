@@ -1,6 +1,7 @@
 """Replay real page buffers with stock ot and disable only layout activation."""
 
 from collections import Counter
+import gzip
 import json
 from io import BytesIO
 from pathlib import Path
@@ -159,6 +160,19 @@ if "--tracks" in sys.argv:
     for kind in ("probes", "queries"):
         trace[kind].extend(extra[kind])
     frames["frames"].extend(json.loads((dest / "tracks/frames.json").read_text())["frames"])
+charts = {}
+if "--schedule" in sys.argv:
+    extra = json.loads((dest / "schedule/inputs.json").read_text())
+    for kind in ("probes", "queries"):
+        trace[kind].extend(extra[kind])
+    snapshots = json.loads((dest / "schedule/frames.json").read_text())["frames"]
+    frames["frames"].extend(snapshots)
+    for f in snapshots:
+        steps = dest / (f["name"] + ".json.gz")
+        if steps.exists():
+            log = json.loads(gzip.decompress(steps.read_bytes()))
+            charts[f["name"]] = [r for r in log if r["action"] == "chart"]
+    assert all(charts["schedule/" + name] for name in ("original", "week", "work", "filtered", "all"))
 selectors = Counter()
 samples = {}
 hits = set()
@@ -224,10 +238,24 @@ for f in frames["frames"]:
         (ord(t["key"]), t["x"], t["y"], t["x"] + t["w"], t["y"] + t["h"])
         for t in f["targets"]
     ]
+    # Trace the platform output all the way to native contour glyphs,
+    # including duplicate uses of a path for fill and stroke.
+    available = Counter(map(tuple, placements))
+    checked = 0
+    for chart in charts.get(f["name"], []):
+        for record in chart["records"]:
+            if record["kind"] == "path":
+                for dx, dy, depth, index in record["points"]:
+                    address = record["ink"] * 256 + index
+                    glyph = font.get_nominal_glyph(address)
+                    key = (glyph, chart["x"] + dx, chart["y"] + record["y"] + dy / 4)
+                    assert available[key], (f["name"], key)
+                    available[key] -= 1
+                    checked += 1
     data = json.dumps(placements).encode()
     (dest / (f["name"] + "-glyphs.json")).write_bytes(data)
     summary["frames"][f["name"]] = dict(
-        hits=len(rectangles), glyphs=len(placements), sha256=sha(data)
+        hits=len(rectangles), glyphs=len(placements), sha256=sha(data), chartPoints=checked
     )
 for name, data in [("layout-replay", summary), ("layout-controls", samples)]:
     (dest / (name + ".json")).write_text(json.dumps(data, indent=2))

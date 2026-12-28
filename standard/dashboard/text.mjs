@@ -22,7 +22,7 @@ export async function typeset(n, line, pause) {
   const { w, measured, leading, baseline, codes } = n
   const measure = (from, width) => layout(6, [w, codes.length - from, width, leading, baseline,
     ...codes.slice(from)], 4, 1024 + 24*codes.length)
-  if (!line || measured <= w) {
+  if (!line) {
     const lines = measure(0, measured)
     n.h = lines.at(-1)
     n.lines = tuples(lines.slice(0, -1), 3)
@@ -154,7 +154,7 @@ export function compose(density = 1) {
   }
   // WORD JOINER gives the shaper a zero-width boundary on either side
   // of a replaceData edit. Keep the rest of the long run intact.
-  async function record(paint) {
+  function begin() {
     if (recording) throw Error('Nested sticky regions')
     const glyphs = []
     recording = glyphs
@@ -163,7 +163,14 @@ export function compose(density = 1) {
       sealed = text.length
     }
     const start = text.length
+    return () => end(start,glyphs)
+  }
+  async function record(paint) {
+    const stop = begin()
     await paint()
+    return stop()
+  }
+  function end(start,glyphs) {
     seal()
     const length = text.length - start
     if (!lines) text += '\u2060'
@@ -234,6 +241,6 @@ export function compose(density = 1) {
     glyph(right, bottom, 3986, 0)
     return { key:cp(code), x, y, w:right-x, h:bottom-y }
   }
-  return { line, hit, path, plane, paint, record, seal, finish: () => text,
+  return { line, hit, path, plane, paint, begin, record, seal, finish: () => text,
     append: part => { text = text.concat(part) }, get recording() { return !!recording } }
 }

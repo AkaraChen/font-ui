@@ -13,6 +13,8 @@ const dir = 'test-results/standard-dashboard/'
 const assets = [
   'index.html',
   'loading.lua',
+  'schedule.txt',
+  'bindings.mjs',
   'app.txt',
   'Standard.ttf',
   'app.mjs',
@@ -206,12 +208,13 @@ async function exercise(width, dpr) {
   assert.equal(traces.filter(t => !t.event).length, modules.size + 1)
   const budget = await page.evaluate(() => widths.get('\ue815'))
   assert.ok(Number.isInteger(budget) && budget > 0 && budget <= 16)
+  const library = disk('schedule.txt').toString().split('\x1e').map(row=>row.split('\x1f')[1])
   for (const entry of traces) {
     if (entry.args) assert.equal(entry.fuel, 27 * 1024)
     else assert.equal(entry.fuel, entry === traces[0] ? 2048 : budget * 1024)
     const id = entry.source === disk('loading.lua').toString() ? 'loading' :
       [...modules].find(([, v]) => v === entry.source)?.[0]
-    assert.ok(id)
+    assert.ok(id || (entry.args && library.includes(entry.source)))
     assert.equal(entry.start, 129)
     assert.equal(entry.end, 130)
     if (entry.args) {

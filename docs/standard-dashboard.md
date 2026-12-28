@@ -50,6 +50,42 @@ review/page: framework/view ../examples/review/page
 - [Columns](../standard/dashboard/lua/framework/grid.lua) 用数量、最小列宽和间距均衡行列。[Line](../standard/dashboard/lua/framework/lines.lua) 在文字溢出时取可容纳字数和空格位置，选择断点、跳过分隔符并返回下一起点、基线和高度。[Target](../standard/dashboard/lua/framework/frame.lua) 明确给出相对命中框和子框，十个文档行均以 44 px 响应区容纳 18 px 的勾选符号。
 - [Samples](../standard/dashboard/lua/graph/window.lua) 用窗口表和实际样本数求截取长度。[Analytics](../standard/dashboard/lua/graph/analytics.lua) 与 [Share](../standard/dashboard/lua/graph/share.lua) 用 Lua 整数运算求均值和占比，显式处理零分母。[Layers](../standard/dashboard/lua/framework/layers.lua) 把参考线、填充、渐变和描边拆成多条记录，每次由 Lua 指定下一阶段。宿主只按返回的顺序解引用。同一条路径可以多次使用。
 
+### 组件树和调度
+
+[应用](../standard/dashboard/lua/modules.txt)的 98 个模块和[调度库](../standard/dashboard/lua/schedule)共用一种 Lua 源码传输格式。后者独立放在 `schedule.txt`，因此只粘贴一个组件、计数器或一整套应用都能使用同样的调度。调度函数和视图函数一样，通过独立字符串实参调用。每个回复都是完整的原生 Row / Column 记录。把返回的请求按原顺序放在待处理队列前端，当前请求产生的回复先于下一条兄弟记录完成。批量请求引用同一组子请求和不同的实参。每批最多取 20 个索引，跨批仍按原序传输。应用可以在粘贴的记录中增加 `@measure` 等原文覆盖某个同名函数，下一次换源时默认恢复整套库。
+
+对照合流点 53d5a64，过去 JS 在 `open → expand → open`、`place → open / place` 和 `visit → visit` 中主动决定子树的处理顺序。`series.mjs` 为插槽、关系和组件递归调用 `rows / resolve / mount`。当前调用顺序可以在[离线回归](../tests/standard-dashboard-schedule.mjs)和每个画面的 `.json.gz` 中检查。
+
+| 输入或测量结果 | 字体内执行的 Lua | 给宿主的结果 |
+| --- | --- | --- |
+| 视口和组件的可见性 | [frame](../standard/dashboard/lua/schedule/frame.lua) 发起整帧，[attach](../standard/dashboard/lua/schedule/attach.lua) 决定是否调用组件，[resolve](../standard/dashboard/lua/schedule/resolve.lua) 请求参数和延续 | 按返回顺序收集绑定、调用闭包或跳过隐藏项 |
+| 插槽、行及列引用 | [binding](../standard/dashboard/lua/schedule/binding.lua) 分派插槽或单元格，[sources](../standard/dashboard/lua/schedule/sources.lua) 和 [relation](../standard/dashboard/lua/schedule/relation.lua) 选择子查询、逐行映射或区间，[rows](../standard/dashboard/lua/schedule/rows.lua) 生成行和子模板配对 | 实例通过一对从 1 开始的引用取得数据和模板。每 12 对可交回下一页的偏移 |
+| 方向、固定宽、伸缩标志及父级需求 | [measure](../standard/dashboard/lua/schedule/measure.lua) 先决定是否延后，再给出展开、测量与汇总的顺序。[order](../standard/dashboard/lua/schedule/order.lua) 给出访问次序 | 分配过的宽度用需求 −1，普通容器用 0，水平行先测固定项用 1，测全部本征宽用 2 |
+| 已分配宽度、旧宽是否相同、文字是否溢出 | [place](../standard/dashboard/lua/schedule/place.lua) 指定矩形、轨道、网格、行或列，安排刻度和高度。[constraint](../standard/dashboard/lua/schedule/constraint.lua) 要求重新测量后再放置。[tracks](../standard/dashboard/lua/schedule/tracks.lua) 决定何时把隐藏后的候选集合交回 Lua | 通过字体标尺取约束、字宽和高度。需要换行时由 Line 接收能容纳的前缀及末空格，返回断点与下一行起点 |
+| 本项可用的图层 | [paint](../standard/dashboard/lua/schedule/paint.lua) 选择表面、命中、图表、文字和子项的顺序 | 宿主向同一个 Text 追加字形、记录坐标与滚动范围，不自行遍历下一层 |
+
+以 Cover page 为例，[原行](../standard/dashboard/lua/docs/c.lua)和[行组件](../standard/dashboard/lua/docs/row.lua)产生带键 c 的记录。宽表模板先取勾选框 7，测固定列 2、4、5、6，等伸缩列取得剩余宽度后才绑定标题 1。状态徽章另向第三列取值。窄屏换为 [narrow](../standard/dashboard/lua/docs/narrow.lua)，第 10 列带有 Reviewer 前缀。反转测量顺序保留输出位置，单独反转行号会让原行及其命中一起移动。替换单元格选择可以让同一个位置显示另一列。删除命中请求后仍有文字，命中列表为空。
+
+[宿主](../standard/dashboard/flow.mjs)保留一个顺序消费回复的队列、[记录和参数传输](../standard/dashboard/bindings.mjs)、依赖缓存、容量及引用校验、通用测量、定位和命中。普通 OpenType 调用间没有持久可变对象堆，所以对象保留在每次提交的宿主上下文中，Lua 接收索引、数值或是否满足约束。失败不会发布半帧。只有原始 Lua 及全部实参相同才复用该次函数的不可变回复。更换任意调度原文后重新建立应用实例与片段缓存。这里没有按请求执行表达式、拼接实参或解释 Lua 的宿主代码。
+
+### 图表平台接口
+
+[Chart](../standard/dashboard/lua/framework/chart.lua) 创建可放入插槽的双系列组件。下面的程序与 [访客视图](../standard/dashboard/lua/graph/area.lua) 共用 Chart 和 Layers。完整源码见 [文档工作量](../standard/dashboard/examples/workload.lua) 和[页面](../standard/dashboard/examples/workload-page.lua)。
+
+```lua
+return Chart("workload", "160", {
+  samples="projects", peak="capacity", maximum="5", label=4, spacing=96,
+  curve=2, guides=3, grid="tint",
+  first=Level("4", "graphite", "ink"),
+  second=Level("5", "silver", "mutedPaint")
+})
+```
+
+- Lua 选择样本关系、峰值关系与度量列串，横轴使用同一关系的第 label 列。spacing 为刻度最小间隔。每个 Level 的列串逐行累加，例如 `"23"` 是第 2、3 列之和。Lua 决定系列、填色、描边、坐标格、曲线类型和绘制顺序。可用宽度由父级分配，绘图区高度由调用方指定。刻度标签仍是布局中的文字。
+- 绑定后交给[平台适配](../standard/dashboard/series.mjs)的输入为局部宽高、上限值、网格颜色、累计模式、等长数值向量和画笔，以及有序的路径与画笔请求。路径请求给出路径号、系列下标和曲率。画笔引用已有路径，或指定水平线及渐变平面。所有行、列、日期、路由、事件、组件引用均已在接口外解析。平台没有页面对象或回调。
+- 返回本地坐标的平面和轮廓数组，按序写入统一字体显示路径。平面给出偏移、宽高和颜色。轮廓点给出横向偏移、相对基线的四分之一像素纵向偏移、填充高度和笔形索引。纵轴端点包含基线，允许在基线上画一个像素的刻度。换宿主时可替换局部几何计算和平台画笔映射，调用方不需要浏览器、JS 或排版端口知识。
+- 断网示例保留原 98 模块的来源，只从 Dashboard 的零参构造中移除 `Page(),`，追加 workload-page 和按 layers、chart、workload 顺序连接的 Lua 源码。点 Toggle completed 通过原 Lua 事件 x 更新 projects。图表上限取第 5 列峰值，曲线分别显示第 4、5 列，样本随下方行数 10 → 6 → 10 变化。测试同时检查边界、真实点击、平台输入与返回记录和独立 ot 的最终字形位置。
+
 ### 对照 bee18f3 继续用 Lua 改整页
 
 以下改动可直接应用到上述 Review 示例。用 `SKIP_FONT=1 bash standard/dashboard/build.sh` 重新打包后，只粘贴新的 `app.txt`。浏览器测试将结果保存在 `tracks-bundle.txt`。原版、额外路由和新变体都由已经加载的同一字体和脚本执行。
@@ -144,14 +180,14 @@ review/page: framework/view ../examples/review/page
 | 13–17 | 刻度间距和字宽、峰值、各层原始读数、曲线、配色 | 标签索引和起点、横坐标、累计高度、弦和描边编号、填充深度、画笔字形组 |
 | 19 | 事件键、父原点、已排子框 | 有效命中的键和两个绝对角点，合成两个无墨迹字形 |
 | 21–23 | 可见性、引用、记录作用域、列、模板数量 | 跳过、挂载、取单元格、继承底色、选择子投影、行与模板配对、度量列索引 |
-| 24 | 层标志、子项数 | 背景、命中、序列、文字和子项的访问顺序 |
+| 24 | 层标志、子项数 | 可用的背景、命中、序列、文字和子项，调度层选择访问顺序 |
 | 25 | 字体样式编号、字符 | 字形组、每个字的十六分之一像素起点和总宽 |
 | 26 | 样本数、曲线模式 | 端点与相邻点的有符号索引、重复长度、模式 |
 | 27 | 旧协议回调返回的操作字段 | 状态操作、是否为栈、是否计入路由、是否传值 |
 
 端口号与入口函数的关系见 `layout.py` 中的 `PORTS`。输入、输出的有符号整数由低、高两个七位数位组成。补位让排版引擎为较长的计算预留预算。扩容数值包时逐字节复核原前缀。例如端口 19 输入 `65 20 3 7 5 45 21`，输出 `65 27 8 72 29`。无效尺寸不产生目标。端口 16 输入两个横坐标、两个高度、邻点和曲线号，首字为 1 时将剩余字段每七个一组依次送回同一端口。首字为 0 时第二字和末字给出整批的水平起点与步长，中间每三个字段给出相对基底的四分之一像素偏移、实色深度和轮廓索引。
 
-### 对照 5ae4920 的实页调用路径
+### 历史对照 · 5ae4920 至合流点 53d5a64
 
 对照 main 的 5ae4920 和后续 5404aca，本次同时升级 Lua、TTF、入口和传递依赖。新旧版本不可混用。
 
@@ -220,6 +256,7 @@ node tests/standard-dashboard-film.mjs
 node tests/standard-dashboard-reuse.mjs
 node tests/standard-dashboard-layout.mjs
 node tests/standard-dashboard-tracks.mjs
+node tests/standard-dashboard-schedule.mjs
 node tests/standard-dashboard-composition.mjs
 node tests/standard-dashboard-feedback.mjs
 node tests/standard-dashboard-columns.mjs
@@ -230,7 +267,7 @@ node tests/standard-dashboard-columns.mjs
 ```sh
 python3 tests/standard-dashboard-native.py
 python3 tests/standard-dashboard-direct.py
-python3 tests/standard-dashboard-layout.py --tracks
+python3 tests/standard-dashboard-layout.py --tracks --schedule
 python3 tests/standard-dashboard-disable.py
 node tests/standard-dashboard-cost.mjs
 node tests/standard-dashboard-profile.mjs
