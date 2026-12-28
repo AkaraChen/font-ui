@@ -46,7 +46,7 @@ async function paste(name,source) {
 }
 async function click(before,key,name) {
   const t = hit(before.f,key)
-  assert.ok(t && t.y+t.h<=820,key)
+  assert.ok(t && t.y+t.h<=page.viewportSize().height,key)
   await page.mouse.click(t.x+t.w/2,t.y+t.h/2)
   return frame(name)
 }
@@ -54,6 +54,13 @@ function chart({steps,f},count,height) {
   const plots = steps.filter(s=>s.action==='chart')
   assert.equal(plots.length,1)
   const {x,y,input,records} = plots[0]
+  assert.deepEqual(Object.keys(input).sort(),
+    ['commands','cumulative','grid','height','maximum','series','width'])
+  for (const layer of input.series)
+    assert.deepEqual(Object.keys(layer).sort(),['fill','stroke','values'])
+  for (const op of input.commands)
+    assert.deepEqual(Object.keys(op).sort(),op.kind==='trace' ?
+      ['curve','kind','path','series'] : ['ink','kind','offset','path','series','size'])
   assert.equal(input.height,height)
   assert.ok(x>=0 && y>=0 && x+input.width<=f.width && y+height<=f.height)
   assert.deepEqual(input.series.map(s=>s.values.length),[count,count])
@@ -137,6 +144,64 @@ try {
   assert.equal(again.text,all.text)
   log.clicks = await page.evaluate(()=>clicks)
   assert.deepEqual(log.clicks.map(c=>c[0]),[true,true,true])
+
+  // Only ordinary Lua components change. In particular, keep the service
+  // and its input identical while moving the plot and its surrounding UI.
+  let edited = source
+  for (const [component, example] of [
+    ['cards/metric','summary-metric'], ['nav/menu','documents-first'],
+    ['graph/chart','stacked-graph'], ['docs/narrow','review-row']
+  ]) {
+    const body = lua('lua/'+component)
+    assert.ok(edited.includes(body),component)
+    edited = edited.replace(body, lua('examples/'+example))
+  }
+  const run = (result,label) => {
+    const r = result.f.runs.find(r=>r.text===label)
+    assert.ok(r,label)
+    return r
+  }
+  const plot = result => result.steps.find(s=>s.action==='chart')
+  const rearranged = await paste('components',edited)
+  assert.deepEqual(chart(rearranged,90,192),chart(narrow,90,192))
+  assert.deepEqual(plot(rearranged).records,plot(narrow).records)
+  assert.notEqual(plot(rearranged).y,plot(narrow).y)
+  assert.ok(hit(rearranged.f,'w').x<hit(narrow.f,'w').x)
+  assert.ok(hit(rearranged.f,'w').y>run(rearranged,'Desktop').y)
+  assert.ok(hit(rearranged.f,'2').y>hit(narrow.f,'2').y)
+  assert.ok(run(narrow,'$1,250.00').y<run(narrow,'December vs. November').y)
+  assert.ok(run(rearranged,'$1,250.00').y>run(rearranged,'December vs. November').y)
+  assert.notEqual(hit(rearranged.f,'A').h,hit(narrow.f,'A').h)
+  const previous = await click(rearranged,'A','components-month')
+  run(previous,'$1,111.11')
+  const detail = await click(previous,'2','components-analytics')
+  assert.equal(detail.f.route,'20')
+  run(detail,'Daily average')
+  const team = await click(detail,'4','components-team')
+  assert.equal(team.f.route,'420')
+  run(team,'Documents by reviewer')
+  assert.ok(!plot(team))
+  const analytics = await click(team,'r','components-return')
+  assert.equal(analytics.text,detail.text)
+  const restored = await click(analytics,'r','components-back')
+  assert.equal(restored.text,previous.text)
+  const seven = await click(restored,'w','components-week')
+  chart(seven,7,192)
+  // A tall viewport keeps the trailing checkbox in view for the click
+  // and the independent absolute-coordinate replay of the same Text.
+  await page.setViewportSize({width:390,height:3000})
+  const phone = await frame('components-phone')
+  chart(phone,7,144)
+  assert.ok(hit(phone.f,'w').y<run(phone,'Total Visitors').y)
+  assert.ok(run(phone,'Reviewer: Eddie Lake').y<run(phone,'Target 8').y)
+  assert.ok(run(phone,'Target 8').y<run(phone,'Limit 12').y)
+  assert.ok(hit(phone.f,'c').x>run(phone,'Cover page').x)
+  assert.ok(hit(narrow.f,'c').x<run(narrow,'Cover page').x)
+  const marked = await click(phone,'c','components-selected')
+  assert.equal(hit(marked.f,'c').label,'Cover page, checked')
+  assert.equal(hit(marked.f,'i').label,'Table of contents, unchecked')
+  log.componentClicks = await page.evaluate(()=>clicks.slice(3))
+  assert.deepEqual(log.componentClicks.map(c=>c[0]),[true,true,true,true,true,true,true])
   assert.deepEqual(log.requests,[])
   log.audit = await audit(page)
 } finally {
