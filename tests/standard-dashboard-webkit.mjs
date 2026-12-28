@@ -15,28 +15,51 @@ mkdirSync(dir, { recursive: true })
 const browser = await webkit.launch({ executablePath: process.env.WK })
 const report = {
   version: browser.version(), fullPage: 'not assessed', captures: [],
-  startupProgress: [], cardProgress: []
+  startupProgress: [], cardProgress: [], reads: []
 }
 const save = () => writeFileSync(dir + '/webkit.json', JSON.stringify(report, null, 2))
-async function open() {
+async function open(phase) {
   const page = await browser.newPage({ viewport: { width: 393, height: 852 }, deviceScaleFactor: 2 })
   page.setDefaultTimeout(300000)
   page.on('pageerror', e => console.error(e))
+  // Keep the last real measurement even if a single synchronous call
+  // prevents the next progress poll. These samples never reset its timeout.
+  page.on('console', message => {
+    if (!message.text().startsWith('Read ')) return
+    report.reads.push([phase, ...JSON.parse(message.text().slice(5))])
+    save()
+  })
   await page.addInitScript(() => {
     Object.defineProperty(globalThis, 'WebAssembly', { value: undefined, configurable: true })
     window.stages = []
+    window.checkBatches = []
     addEventListener('presentation', ({ detail }) => {
       if (detail.pending) stages.push([Math.round(performance.now()), detail.message])
+      if (detail.message?.startsWith('Checking font layout…\nBatch '))
+        checkBatches.push(probes.filter(p => p.args && p.start === 129 && p.end === 130).length)
     })
   })
   await instrument(page)
+  await page.addInitScript(() => {
+    const read = Range.prototype.getBoundingClientRect
+    let last = 0
+    Range.prototype.getBoundingClientRect = function () {
+      const rect = read.call(this)
+      const now = Math.round(performance.now())
+      if (now - last >= 20000) {
+        console.log('Read ' + JSON.stringify([now, probes.length, queries.size, this.startOffset, rect.width]))
+        last = now
+      }
+      return rect
+    }
+  })
   return page
 }
 async function check(page) {
   return {
     ...await audit(page),
     ...await page.evaluate(() => ({
-      stages, screens: seen.map(s => [s.at, s.targets?.length, s.error]),
+      stages, checkBatches, screens: seen.map(s => [s.at, s.targets?.length, s.error]),
       starts: probes.map(p => [p.cells, p.fuel, p.start]),
       arguments: probes.filter(p => p.args)
     }))
@@ -101,7 +124,7 @@ async function waitForLayout(page, phase) {
 }
 try {
   const records = readFileSync('dist/standard-dashboard/app.txt', 'utf8').split('\x1e')
-  const full = await open()
+  const full = await open('startup')
   await full.goto(url, { waitUntil: 'domcontentloaded' })
   await waitForLayout(full, 'startup')
   report.startup = await check(full)
@@ -109,6 +132,9 @@ try {
   save()
   assert.ok(report.startup.starts.some(([, , w]) => w === 129))
   assert.ok(report.startup.stages.some(([, s]) => /[1-9]\d* \/ 98 modules/.test(s)))
+  const replies = report.startup.arguments.filter(p => p.end === 130)
+  assert.ok(report.startup.checkBatches.some(n => n > 0 && n < replies.length),
+    'No progress between startup Lua replies')
   // The startup probe also returns a valid record. Require the actual
   // root source and its terminator, including on the alternate cmap.
   report.root = await full.evaluate(source => {
@@ -127,7 +153,7 @@ try {
     ...records.filter(r => r.startsWith('events/period\x1f') || r.startsWith('cards/a+'))
   ]
   assert.equal(bundle.length, 3)
-  const page = await open()
+  const page = await open('card')
   await page.route('**/app.txt*', route => route.fulfill({ contentType: 'text/plain', body: bundle.join('\x1e') }))
   await page.goto(url, { waitUntil: 'domcontentloaded' })
   await waitForLayout(page, 'card')
